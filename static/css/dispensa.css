@@ -1,0 +1,84 @@
+/* ============ DISPENSE IN PDF DEL TUTOR ============
+   Pagina stampata da Chrome (vedi pdf.py): A4, testo con grazie per leggere a lungo, titoli puliti,
+   riquadri colorati per definizioni, teoremi ed esempi. --accent è il colore dell'esame. */
+@page {
+  size: A4;
+  margin: 20mm 19mm 22mm;
+  @bottom-left { font: 7.5pt -apple-system, "Helvetica Neue", Arial, sans-serif; color: #8a8580; vertical-align: top; padding-top: 6mm }
+  @bottom-right { content: counter(page) " / " counter(pages); font: 7.5pt -apple-system, "Helvetica Neue", Arial, sans-serif; color: #8a8580; vertical-align: top; padding-top: 6mm }
+}
+@page :first { @bottom-left { content: none } }
+
+:root { --ink: #1d1c1a; --ink-2: #4a4743; --ink-3: #8a8580; --hair: #e6e1da; --paper: #fff; --accent: #e0705a;
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+  --serif: "Iowan Old Style", "Charter", "Palatino", "Georgia", serif; --mono: "SF Mono", Menlo, Consolas, monospace }
+* { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact }
+html { background: var(--paper) }
+body { margin: 0; color: var(--ink); font: 10.6pt/1.58 var(--serif); font-kerning: normal; hyphens: auto;
+  font-variant-numeric: oldstyle-nums proportional-nums; text-rendering: optimizeLegibility }
+
+/* ---- intestazione ---- */
+.cover { padding: 2mm 0 7mm; margin-bottom: 7mm; border-bottom: 1px solid var(--hair) }
+.kicker { display: flex; gap: 10px; align-items: center; font: 600 7.8pt/1 var(--sans); letter-spacing: .14em;
+  text-transform: uppercase; color: var(--accent) }
+.kicker span + span { color: var(--ink-3); padding-left: 10px; border-left: 1px solid var(--hair) }
+.cover h1 { font: 700 25pt/1.12 var(--sans); letter-spacing: -.02em; margin: 9px 0 8px; color: var(--ink); hyphens: manual }
+.byline { font: 8.6pt/1.4 var(--sans); color: var(--ink-3) }
+
+/* ---- testo ---- */
+.doc > :first-child { margin-top: 0 }
+.doc h2, .doc h3, .doc h4, .doc h5 { font-family: var(--sans); color: var(--ink); hyphens: manual; break-after: avoid; page-break-after: avoid }
+.doc h2 { font-size: 15.5pt; line-height: 1.2; font-weight: 700; letter-spacing: -.01em; margin: 9mm 0 3mm }
+.doc h2::before { content: ""; display: block; width: 26px; height: 3px; border-radius: 2px; background: var(--accent); margin-bottom: 7px }
+.doc h3 { font-size: 12pt; font-weight: 650; margin: 6mm 0 2mm }
+.doc h4, .doc h5 { font-size: 10.6pt; font-weight: 650; margin: 4mm 0 1.5mm; color: var(--ink-2) }
+.doc p { margin: 0 0 2.6mm; orphans: 3; widows: 3 }
+.doc ul, .doc ol { margin: 0 0 3mm; padding-left: 6mm }
+.doc li { margin: 0 0 1.2mm; padding-left: 1mm }
+.doc li::marker { color: var(--accent); font-family: var(--sans); font-weight: 600 }
+.doc strong { font-weight: 700; color: #111 }
+.doc em { font-style: italic }
+.doc a { color: inherit; text-decoration: underline; text-decoration-color: var(--hair) }
+.doc hr { border: 0; border-top: 1px solid var(--hair); margin: 6mm 0 }
+.doc code { font: 8.8pt var(--mono); background: #f4f1ec; border-radius: 4px; padding: 1px 4px }
+.doc pre { font: 8.6pt/1.5 var(--mono); background: #f7f5f1; border: 1px solid var(--hair); border-radius: 8px;
+  padding: 3mm 4mm; white-space: pre-wrap; break-inside: avoid }
+.doc pre code { background: none; padding: 0 }
+
+/* formule */
+.doc .katex { font-size: 1.08em }
+.doc .katex-display { margin: 3.2mm 0; break-inside: avoid; page-break-inside: avoid; overflow: visible }
+
+/* tabelle */
+.doc table { width: 100%; border-collapse: collapse; margin: 2mm 0 4mm; font: 9.2pt/1.45 var(--sans); break-inside: avoid }
+.doc th { text-align: left; font-weight: 650; background: #f6f3ee; border-bottom: 1.5px solid #d9d3ca }
+.doc th, .doc td { padding: 2mm 3mm; vertical-align: top }
+.doc td { border-bottom: 1px solid var(--hair) }
+
+/* ---- riquadri: definizioni, teoremi, esempi… ---- */
+.doc blockquote { margin: 3.5mm 0 4.5mm; padding: 3.2mm 4.5mm 3.4mm; border-radius: 9px; break-inside: avoid; page-break-inside: avoid;
+  --c: #64748b; background: color-mix(in srgb, var(--c) 7%, white); border: 1px solid color-mix(in srgb, var(--c) 20%, white);
+  border-left: 3px solid var(--c) }
+.doc blockquote .co-label { display: block; font: 700 7.6pt/1 var(--sans); letter-spacing: .12em; text-transform: uppercase;
+  color: var(--c); margin-bottom: 2mm }
+.doc blockquote .co-label + br { display: none }
+.doc blockquote .co-name { font-family: var(--sans); font-weight: 650; font-size: .96em }
+.doc blockquote.co-def { --c: #2563eb }
+.doc blockquote.co-teo { --c: #7c3aed }
+.doc blockquote.co-es { --c: #15803d }
+.doc blockquote.co-ex { --c: #0d9488 }
+.doc blockquote.co-sol { --c: #0f766e }
+.doc blockquote.co-int { --c: #c2410c }
+.doc blockquote.co-oss { --c: #475569 }
+.doc blockquote.co-att { --c: #dc2626 }
+.doc blockquote.co-rie { --c: var(--accent) }
+
+/* ---- figure: grafici e disegni ---- */
+.doc { counter-reset: fig }
+.doc figure { margin: 4mm 0 5mm; text-align: center; break-inside: avoid; page-break-inside: avoid; counter-increment: fig }
+.doc figure img { max-width: 100%; max-height: 98mm; object-fit: contain; display: block; margin: 0 auto }
+.doc figure.svg img { max-width: 80%; border: 1px solid var(--hair); border-radius: 8px; padding: 3mm; background: #fff }
+.doc figcaption { font: italic 8.6pt/1.4 var(--serif); color: var(--ink-3); margin-top: 2mm }
+.doc figcaption::before { content: "Figura " counter(fig) " · "; font: 600 7.6pt var(--sans); font-style: normal; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--ink-2) }
+.doc figure.err { font: 9pt var(--sans); color: var(--ink-3); border: 1px dashed var(--hair); border-radius: 8px; padding: 5mm }

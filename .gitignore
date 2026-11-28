@@ -1,0 +1,12 @@
+# Dati personali: MAI su GitHub
+data/
+
+# Ambiente Python e cache (si ricreano da soli)
+.venv/
+__pycache__/
+*.pyc
+
+# Copie di lavoro e file di sistema
+backup-stile/
+.DS_Store
+*.log

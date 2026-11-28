@@ -1,0 +1,113 @@
+"""Dispense in PDF create dal tutor.
+
+Il tutor scrive la dispensa in markdown dentro <dispensa titolo="…">…</dispensa>. Il browser la trasforma in HTML
+(formule già impaginate da KaTeX, grafici e disegni già trasformati in immagini: vedi static/js/dispensa.js) e la manda
+qui. Il server la mette dentro una pagina con lo stile di static/css/dispensa.css e la fa stampare in PDF da Google
+Chrome (o Edge, Brave, Chromium) in modalità invisibile, senza interfaccia.
+
+Chrome apre la pagina da http://127.0.0.1 con un indirizzo usa e getta: niente file locali a portata della pagina,
+e la pagina non può leggere nient'altro dell'app (non ha la sessione del PIN). Una Content-Security-Policy (PRINT_CSP)
+vieta script, cornici e collegamenti: solo i fogli di stile dell'app, i suoi font e le immagini già incorporate.
+"""
+import datetime, html, os, re, secrets, shutil, subprocess, tempfile, threading, time
+
+CANDIDATES = [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "~/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
+]
+MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre",
+        "novembre", "dicembre"]
+
+PRINT_CSP = ("default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; "
+             "base-uri 'none'; form-action 'none'")
+JOBS = {}            # token -> (html, scadenza): pagine da stampare, servite una sola volta a Chrome
+JOBS_LOCK = threading.Lock()
+RUN_LOCK = threading.Lock()   # una stampa alla volta: Chrome è pesante
+
+
+class PdfError(Exception):
+    pass
+
+
+def chrome_bin():
+    for c in CANDIDATES:
+        p = os.path.expanduser(c)
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return None
+
+
+def take_job(token):
+    """La pagina da stampare, una volta sola."""
+    with JOBS_LOCK:
+        now = time.time()
+        for k in [k for k, (_, exp) in JOBS.items() if exp < now]:
+            JOBS.pop(k, None)
+        job = JOBS.pop(token, None)
+    return job[0] if job else None
+
+
+def _css_str(s):
+    return '"' + re.sub(r'[\\"\n\r]', " ", s) + '"'
+
+
+def _hex(c):
+    return c if isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c) else "#e0705a"
+
+
+def page(course, title, fragment):
+    """La pagina completa della dispensa: intestazione, corpo e piè di pagina con i numeri."""
+    today = datetime.date.today()
+    when = f"{today.day} {MESI[today.month - 1]} {today.year}"
+    name = course.get("name") or "Corso"
+    # il corpo arriva dal browser: niente script, niente cornici o oggetti incorporati
+    body = re.sub(r"<\s*(script|iframe|object|embed|link|meta|base|form)\b[\s\S]*?(?:</\s*\1\s*>|/?>)", "", fragment,
+                  flags=re.I)
+    return f"""<!doctype html>
+<html lang="it"><head><meta charset="utf-8"><title>{html.escape(title)}</title>
+<link rel="stylesheet" href="/vendor/katex/katex.min.css"><link rel="stylesheet" href="/css/dispensa.css">
+<style>:root{{--accent:{_hex(course.get("color"))}}}
+@page{{@bottom-left{{content:{_css_str(name + " · " + title)}}}}}</style></head>
+<body><header class="cover">
+  <div class="kicker"><span>{html.escape(name)}</span><span>Dispensa</span></div>
+  <h1>{html.escape(title)}</h1>
+  <div class="byline">Scritta dal tutor AI della Life Suite · {when}</div>
+</header>
+<main class="doc">{body}</main></body></html>"""
+
+
+def render(page_html, port, timeout=120):
+    """Stampa la pagina in PDF con Chrome senza interfaccia. Restituisce i byte del PDF."""
+    exe = chrome_bin()
+    if not exe:
+        raise PdfError("Per creare i PDF serve Google Chrome (o Edge, Brave, Chromium) installato sul Mac.")
+    token = secrets.token_urlsafe(24)
+    with JOBS_LOCK:
+        JOBS[token] = (page_html, time.time() + timeout + 30)
+    tmp = tempfile.mkdtemp(prefix="ls-pdf-")
+    out = os.path.join(tmp, "dispensa.pdf")
+    cmd = [exe, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+           "--disable-extensions", "--disable-sync", "--use-mock-keychain", "--password-store=basic",
+           f"--user-data-dir={os.path.join(tmp, 'profilo')}",
+           "--no-pdf-header-footer", "--generate-pdf-document-outline", "--virtual-time-budget=15000",
+           f"--print-to-pdf={out}", f"http://127.0.0.1:{port}/_print/{token}"]
+    try:
+        with RUN_LOCK:
+            try:
+                r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout,
+                                   stdin=subprocess.DEVNULL)
+            except subprocess.TimeoutExpired:
+                raise PdfError("Chrome ci sta mettendo troppo a creare il PDF. Riprova.")
+        if not os.path.isfile(out) or os.path.getsize(out) < 500:
+            err = (r.stderr or b"").decode(errors="replace").strip().splitlines()[-1:] or [""]
+            raise PdfError(f"Chrome non è riuscito a creare il PDF. {err[0][:200]}".strip())
+        with open(out, "rb") as f:
+            return f.read()
+    finally:
+        with JOBS_LOCK:
+            JOBS.pop(token, None)
+        shutil.rmtree(tmp, ignore_errors=True)

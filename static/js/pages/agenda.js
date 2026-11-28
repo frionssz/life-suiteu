@@ -1,0 +1,172 @@
+// ============ AGENDA ============
+import { S, db, catColor, courseColor } from '../store.js';
+import { $, $$, esc, I, today, parse, iso, addDays, mondayOf, GIORNI, GIORNI_BREVI, MESI, fmtLong, fmtShort, toMin, nowHM, hexA } from '../util.js';
+import { eventForm, eventView } from '../forms.js';
+import { goalProgress } from './suite.js';
+import { eventCard, handleEventClick } from '../components.js';
+
+const st = { mode: 'mese', anchor: today(), sel: today(), q: '', hidden: new Set(JSON.parse(localStorageGet('ls_hidden_cats') || '[]')) };
+function localStorageGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
+function localStorageSet(k, v) { try { localStorage.setItem(k, v); } catch { } }
+const HOUR = 52;
+
+const visible = () => S.events.filter(e => !st.hidden.has(e.category));
+const evOn = d => visible().filter(e => e.date === d).sort((a, b) => (b.all_day - a.all_day) || (a.start || '').localeCompare(b.start || ''));
+const hl = (text, q) => { const s = esc(text || ''); if (!q) return s; const i = s.toLowerCase().indexOf(esc(q).toLowerCase()); return i < 0 ? s : s.slice(0, i) + '<mark>' + s.slice(i, i + esc(q).length) + '</mark>' + s.slice(i + esc(q).length); };
+
+function headerTitle() {
+  const a = parse(st.anchor);
+  if (st.mode === 'mese') return `${MESI[a.getMonth()]} ${a.getFullYear()}`;
+  if (st.mode === 'giorno') return fmtLong(a);
+  const m = mondayOf(a), e = addDays(m, 6);
+  return m.getMonth() === e.getMonth() ? `${m.getDate()}–${e.getDate()} ${MESI[m.getMonth()]} ${m.getFullYear()}` : `${m.getDate()} ${MESI[m.getMonth()].slice(0, 3)} – ${e.getDate()} ${MESI[e.getMonth()].slice(0, 3)} ${e.getFullYear()}`;
+}
+
+function monthHTML() {
+  const a = parse(st.anchor), first = new Date(a.getFullYear(), a.getMonth(), 1), start = mondayOf(first), t = today();
+  let h = ['lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'].map(d => `<div class="dow">${d}</div>`).join('');
+  for (let i = 0; i < 42; i++) {
+    const d = addDays(start, i), k = iso(d), evs = evOn(k);
+    const tasks = S.tasks.filter(x => !x.done && x.due === k).length;
+    const exam = S.courses.find(c => c.exam_date === k);
+    h += `<div class="mcell ${d.getMonth() !== a.getMonth() ? 'other' : ''} ${k === t ? 'today' : ''} ${k === st.sel ? 'sel' : ''} ${evs.length ? 'has' : ''}" data-day="${k}">
+      <div class="row" style="gap:4px"><span class="n">${d.getDate()}</span>${exam ? `<span class="pill" style="background:${courseColor(exam)};color:#fff;font-size:9.5px;padding:2px 6px">Esame</span>` : ''}${tasks ? `<span class="muted" style="font-size:10.5px;margin-left:auto">${tasks} task</span>` : ''}</div>
+      ${evs.slice(0, 3).map(e => `<div class="ev-chip ${e.done ? 'done' : ''}" data-ev="${e.id}" style="background:${hexA(catColor(e.category), .2)};border-color:${catColor(e.category)}">${e.start && !e.all_day ? `<b>${e.start}</b> ` : ''}${esc(e.title)}</div>`).join('')}
+      ${evs.length > 3 ? `<span class="more">+${evs.length - 3} altri</span>` : ''}</div>`;
+  }
+  return `<div class="month">${h}</div>`;
+}
+
+function lanes(evs) {
+  const timed = evs.filter(e => !e.all_day && e.start).map(e => ({ e, s: toMin(e.start), f: Math.max(toMin(e.end || e.start) || 0, toMin(e.start) + 30) })).sort((a, b) => a.s - b.s);
+  const ends = [];
+  timed.forEach(x => { let l = ends.findIndex(end => end <= x.s); if (l < 0) { l = ends.length; ends.push(0); } ends[l] = x.f; x.lane = l; });
+  timed.forEach(x => x.n = ends.length);
+  return timed;
+}
+
+function gridHTML(days) {
+  const t = today(), nowM = toMin(nowHM());
+  let heads = `<div class="head hcol"></div>`, cols = '';
+  for (const k of days) {
+    const d = parse(k), evs = evOn(k), allday = evs.filter(e => e.all_day || !e.start);
+    heads += `<div class="head ${k === t ? 'today' : ''}" data-day="${k}">${GIORNI_BREVI[d.getDay()]}<b>${d.getDate()}</b>
+      ${allday.length ? `<div class="allday">${allday.map(e => `<div class="ev-chip ${e.done ? 'done' : ''}" data-ev="${e.id}" style="background:${hexA(catColor(e.category), .22)};border-color:${catColor(e.category)}">${esc(e.title)}</div>`).join('')}</div>` : ''}</div>`;
+    cols += `<div class="daycol" data-slot="${k}" style="height:${24 * HOUR}px">
+      ${lanes(evs).map(x => { const c = catColor(x.e.category); return `<div class="blk ${x.e.done ? 'done' : ''}" data-ev="${x.e.id}" style="top:${x.s / 60 * HOUR}px;height:${Math.max(24, (x.f - x.s) / 60 * HOUR - 2)}px;left:calc(${x.lane / x.n * 100}% + 3px);width:calc(${100 / x.n}% - 6px);right:auto;background:${hexA(c, .24)};border-color:${c}">
+        <b>${esc(x.e.title)}</b>${x.e.start}${x.e.end ? '–' + x.e.end : ''}${x.e.location ? '<br>' + esc(x.e.location) : ''}</div>`; }).join('')}
+      ${k === t ? `<div class="nowbar" style="top:${nowM / 60 * HOUR}px"></div>` : ''}</div>`;
+  }
+  const hours = `<div class="hours hcol">${[...Array(24)].map((_, h) => `<div>${h ? String(h).padStart(2, '0') + ':00' : ''}</div>`).join('')}</div>`;
+  return `<div class="tgrid" id="tgrid" style="--cols:${days.length};grid-template-rows:auto 1fr">${heads}${hours}${cols}</div>`;
+}
+
+function calendarHTML() {
+  if (st.mode === 'mese') return monthHTML();
+  if (st.mode === 'giorno') return gridHTML([st.anchor]);
+  const m = mondayOf(parse(st.anchor));
+  return gridHTML([...Array(7)].map((_, i) => iso(addDays(m, i))));
+}
+
+// la data arriva dalla settimana della Suite (#/agenda/2026-11-18)
+export function setRoute(params) {
+  if (params[0] && /^\d{4}-\d{2}-\d{2}$/.test(params[0])) { st.sel = st.anchor = params[0]; st.q = ''; }
+}
+
+const evCard = e => eventCard(e);
+
+function dayPanelHTML() {
+  if (st.q.trim()) return searchHTML();
+  const d = parse(st.sel), k = st.sel, evs = evOn(k);
+  const tasks = S.tasks.filter(x => x.due === k);
+  const goals = S.goals.filter(g => g.deadline === k);
+  const exams = S.courses.filter(c => c.exam_date === k);
+  return `<div class="dp-date"><div class="big">${String(d.getDate()).padStart(2, '0')}</div><div><b>${GIORNI[d.getDay()]}</b><span class="muted">${MESI[d.getMonth()]} ${d.getFullYear()} · ${evs.length} event${evs.length === 1 ? 'o' : 'i'}</span></div>
+      <button class="icon-btn" style="margin-left:auto" data-new-on="${k}" title="Nuovo evento in questo giorno">${I.plus}</button></div>
+    <div class="list scroll" style="gap:10px;flex:1">
+      ${exams.map(c => `<a class="exam" href="#/studio/${c.id}" style="text-decoration:none;color:inherit"><div class="days" style="background:${courseColor(c)}">🎓</div><div class="grow"><b>Esame: ${esc(c.name)}</b><div class="muted" style="font-size:12px">Apri il corso nello Studio</div></div></a>`).join('')}
+      ${evs.map(evCard).join('') || (exams.length ? '' : `<div class="empty"><b>Nessun evento</b>Clicca + per aggiungerne uno.</div>`)}
+      ${tasks.length ? `<h4 class="muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.06em;margin-top:4px">Attività in scadenza</h4>${tasks.map(x => `<div class="task ${x.done ? 'done' : ''}" data-id="${x.id}"><button class="chk" data-toggle>${I.check}</button><span class="dot prio-${x.priority}"></span><span class="t">${esc(x.title)}</span></div>`).join('')}` : ''}
+      ${goals.length ? `<h4 class="muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.06em;margin-top:4px">Scadenze obiettivi</h4>${goals.map(g => `<div class="goal"><div class="goal-top">${I.target.replace('<svg', '<svg width="16" height="16"')}<b>${esc(g.title)}</b><span class="muted">${goalProgress(g)}%</span></div><div class="prog"><i style="width:${goalProgress(g)}%"></i></div></div>`).join('')}` : ''}
+    </div>`;
+}
+
+function searchHTML() {
+  const q = st.q.trim().toLowerCase(), has = (...f) => f.some(v => (v || '').toLowerCase().includes(q));
+  const evs = S.events.filter(e => has(e.title, e.location, e.notes, e.category, S.courses.find(c => c.id === e.course_id)?.name)).sort((a, b) => b.date.localeCompare(a.date));
+  const goals = S.goals.filter(g => has(g.title, g.description, g.category));
+  const tasks = S.tasks.filter(x => has(x.title, x.notes));
+  const courses = S.courses.filter(c => has(c.name, c.professor, c.code));
+  const n = evs.length + goals.length + tasks.length + courses.length;
+  const item = (kind, title, sub, attrs) => `<div class="res-item" ${attrs}><span class="k">${kind}</span><div class="grow"><b>${hl(title, st.q.trim())}</b><div class="muted" style="font-size:12px">${sub}</div></div></div>`;
+  return `<div class="card-h"><h3>Risultati</h3><span class="sub">${n} per “${esc(st.q)}”</span><div class="right"><button class="btn ghost sm" data-clear-q>Chiudi</button></div></div>
+    <div class="list scroll" style="flex:1">
+      ${goals.map(g => item('Obiettivo', g.title, `${goalProgress(g)}% · ${g.deadline ? 'scadenza ' + fmtShort(g.deadline) : 'senza scadenza'}`, g.deadline ? `data-go="${g.deadline}"` : '')).join('')}
+      ${evs.map(e => item('Evento', e.title, `${fmtShort(e.date)} ${parse(e.date).getFullYear()}${e.start ? ' · ' + e.start : ''}${e.location ? ' · ' + hl(e.location, st.q.trim()) : ''}`, `data-go="${e.date}"`)).join('')}
+      ${tasks.map(x => item('Attività', x.title, `${x.done ? 'completata' : 'aperta'}${x.due ? ' · ' + fmtShort(x.due) : ''}`, x.due ? `data-go="${x.due}"` : '')).join('')}
+      ${courses.map(c => item('Corso', c.name, c.exam_date ? 'esame ' + fmtShort(c.exam_date) : 'nessuna data d\'esame', c.exam_date ? `data-go="${c.exam_date}"` : '')).join('')}
+      ${n ? '' : '<div class="empty">Nessun risultato.</div>'}
+    </div>`;
+}
+
+export function render(view) {
+  const cats = S.settings.categories || [];
+  view.innerHTML = `<section class="cal-wrap glass">
+      <div class="cal-tools">
+        <h2>${headerTitle()}</h2>
+        <div class="row" style="gap:4px"><button class="icon-btn sm" data-nav="-1" title="Precedente">${I.left}</button><button class="btn ghost sm" data-today>Oggi</button><button class="icon-btn sm" data-nav="1" title="Successivo">${I.right}</button></div>
+        <div class="seg" data-viewmode>${['mese', 'settimana', 'giorno'].map(m => `<button data-m="${m}" class="${m === st.mode ? 'on' : ''}">${m[0].toUpperCase() + m.slice(1)}</button>`).join('')}</div>
+        <label class="search">${I.search}<input class="in" id="agq" placeholder="Cerca eventi, obiettivi, attività…" value="${esc(st.q)}" autocomplete="off"></label>
+      </div>
+      <div class="cat-filter">${cats.map(c => `<button data-cat="${esc(c.name)}" class="${st.hidden.has(c.name) ? 'off' : ''}"><span class="dot" style="background:${c.color}"></span>${esc(c.name)}</button>`).join('')}</div>
+      <div id="calbody" style="flex:1;display:flex;flex-direction:column;min-height:0">${calendarHTML()}</div>
+    </section>
+    <aside class="day-panel glass" id="daypanel">${dayPanelHTML()}</aside>`;
+  const g = $('#tgrid', view);
+  if (g) g.scrollTop = Math.max(0, ((toMin(nowHM()) / 60) - 2) * HOUR);
+}
+
+function shift(dir) {
+  const a = parse(st.anchor);
+  if (st.mode === 'mese') st.anchor = iso(new Date(a.getFullYear(), a.getMonth() + dir, 1));
+  else st.anchor = iso(addDays(a, dir * (st.mode === 'settimana' ? 7 : 1)));
+  if (st.mode === 'giorno') st.sel = st.anchor;
+}
+
+export function bind(view, rerender) {
+  view.addEventListener('click', async e => {
+    const el = e.target;
+    if (await handleEventClick(el)) return;                 // schede evento nel pannello del giorno
+    if (el.closest('[data-stop]')) return;
+    const evEl = el.closest('[data-ev]'); if (evEl) { e.stopPropagation(); const ev = S.events.find(x => x.id === evEl.dataset.ev); st.sel = ev.date; rerender(); return eventView(ev); }
+    const nav = el.closest('[data-nav]'); if (nav) { shift(+nav.dataset.nav); return rerender(); }
+    if (el.closest('[data-today]')) { st.anchor = st.sel = today(); return rerender(); }
+    // solo i pulsanti Mese/Settimana/Giorno (la pagina intera ha data-mode per il tema: non va usato qui)
+    const m = el.closest('[data-viewmode] button[data-m]'); if (m) { st.mode = m.dataset.m; st.anchor = st.sel; return rerender(); }
+    const cat = el.closest('[data-cat]'); if (cat) { const n = cat.dataset.cat; st.hidden.has(n) ? st.hidden.delete(n) : st.hidden.add(n); localStorageSet('ls_hidden_cats', JSON.stringify([...st.hidden])); return rerender(); }
+    const nd = el.closest('[data-new-on]'); if (nd) return eventForm(null, { date: nd.dataset.newOn });
+    const go = el.closest('[data-go]'); if (go) { st.sel = st.anchor = go.dataset.go; st.q = ''; return rerender(); }
+    if (el.closest('[data-clear-q]')) { st.q = ''; return rerender(); }
+    const tk = el.closest('.task [data-toggle]'); if (tk) { const x = S.tasks.find(t => t.id === tk.closest('.task').dataset.id); return db.set('tasks', x.id, { done: !x.done }); }
+    const day = el.closest('[data-day]'); if (day) { st.sel = day.dataset.day; if (st.mode !== 'mese') st.anchor = st.sel; $$('.mcell.sel', view).forEach(c => c.classList.remove('sel')); day.classList.add('sel'); $('#daypanel').innerHTML = dayPanelHTML(); return; }
+    const slot = el.closest('[data-slot]');
+    if (slot) {
+      const y = e.clientY - slot.getBoundingClientRect().top, mins = Math.floor(y / HOUR * 2) * 30;
+      const hm = m2 => `${String(Math.floor(m2 / 60) % 24).padStart(2, '0')}:${String(m2 % 60).padStart(2, '0')}`;
+      st.sel = slot.dataset.slot; $('#daypanel').innerHTML = dayPanelHTML();
+      return eventForm(null, { date: slot.dataset.slot, start: hm(mins), end: hm(Math.min(mins + 60, 23 * 60 + 59)) });
+    }
+  });
+  view.addEventListener('dblclick', e => { const d = e.target.closest('.mcell'); if (d && !e.target.closest('[data-ev]')) eventForm(null, { date: d.dataset.day }); });
+  view.addEventListener('input', e => { if (e.target.id === 'agq') { st.q = e.target.value; $('#daypanel').innerHTML = dayPanelHTML(); } });
+  view.addEventListener('keydown', e => { if (e.target.id === 'agq' && e.key === 'Escape') { st.q = ''; e.target.value = ''; $('#daypanel').innerHTML = dayPanelHTML(); } });
+}
+
+export function keys(e, rerender) {
+  if (e.key === 'ArrowLeft') { shift(-1); rerender(); }
+  if (e.key === 'ArrowRight') { shift(1); rerender(); }
+  if (e.key === 't') { st.anchor = st.sel = today(); rerender(); }
+}
+
+export const title = 'Agenda';
+export const subtitle = 'Il tuo calendario';
