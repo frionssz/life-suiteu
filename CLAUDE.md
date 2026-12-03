@@ -1,0 +1,74 @@
+# Life Suite: istruzioni per Claude Code
+
+Web app personale di Francesco (studente di ingegneria al Politecnico di Torino) per organizzare giornata, agenda e studio, con un tutor AI per ogni esame. Gira interamente in locale sul Mac. Interfaccia e commenti in **italiano**.
+
+## Regole fisse (valgono sempre, anche se il prompt non le ripete)
+
+1. **`data/` è sacra.** Contiene i dati veri: database SQLite (`life-suite.db` con `-wal` e `-shm`), file caricati, backup, cestino, sfondi. Non leggerla, modificarla o cancellarla. Eccezioni solo se il prompt lo chiede esplicitamente, e mai cancellazioni. Le nuove colonne si aggiungono con `MIGRATIONS` in `db.py`, le nuove tabelle con `CREATE TABLE IF NOT EXISTS`: mai toccare i dati esistenti.
+2. **Backup prima di modificare.** Prima di cambiare un file copialo in `backup-stile/<AAAA-MM-GG>-prima-di-<cosa>/`, mantenendo il percorso relativo. La cartella non ha git: questa è l'unica rete di sicurezza.
+3. **Il server vero gira sempre** sulla porta **8790** (avviato da launchd). Non fermarlo e non usarlo per le prove. Per provare avvia una copia: `PORT=8799 LS_DATA_DIR=<cartella temporanea> .venv/bin/python server.py`.
+   **Riavviarlo** (per far arrivare le modifiche di Python) si può, ma solo così:
+   1. dopo che tutte le prove sono verdi (sezione «Prove»);
+   2. avvisa prima con una riga: «riavvio tra poco, non usare l'app»;
+   3. riavvia con `launchctl kickstart -k gui/$(id -u)/local.life-suite`;
+   4. controlla che risponda (`GET http://localhost:8790/api/auth/status`) e leggi **solo le ultime righe** di `data/server.log` per gli errori di avvio;
+   5. se non riparte, rimetti subito i file da `backup-stile/`, riavvia di nuovo e dillo.
+4. **Piano prima del codice** per i lavori grandi: mostra il piano e aspetta l'ok. Lavora **a fasi** e fermati alla fine di ognuna dicendo cosa hai fatto e come provarlo.
+5. **Chiedi prima** quando una scelta ha compromessi (librerie nuove, struttura dei dati, sicurezza).
+6. **Niente dipendenze nuove senza chiedere.** Il server usa solo la libreria standard di Python (più `anthropic` e `certifi`). Il frontend è JavaScript senza framework. Le librerie esterne stanno in `static/vendor/` (offline, niente CDN) con il loro file di licenza e una riga in `static/vendor/LEGGIMI.md`, e si caricano solo quando servono.
+7. **Non rompere quello che esiste**: i quattro laboratori (circuiti, molecole, fisica, codice), i blocchi del tutor (```grafico, ```svg, ```circuito, ```molecola, ```fisica, blocchi di codice), quiz, flashcard, PDF.
+8. **Documentazione**: se cambi il funzionamento, aggiorna `LEGGIMI.md` e la guida `../Come-funziona-la-Life-Suite.md`.
+
+## Git (dal 3 dicembre 2026)
+
+- La cartella è un repository git **solo locale**: serve a tornare indietro. Non aggiungere remoti e non fare push: la pubblicazione su GitHub passa dalla copia `../life-suite-github` (la aggiorna Francesco).
+- Prima di iniziare un lavoro controlla `git status`: se ci sono modifiche non salvate, chiedi prima di procedere.
+- Alla fine di ogni fase (con le prove verdi) fai un commit con un messaggio chiaro in italiano, es. `Memoria: palazzi, fase 3 (stanze e postazioni)`.
+- Mai `git add -f` su file ignorati, mai `git reset --hard`, `git clean` o riscritture della storia senza chiedere.
+- `.gitignore` tiene fuori `data/`, `.venv/`, `backup-stile/` e i file locali: non modificarlo per far entrare dati.
+- `backup-stile/` resta valido come rete di sicurezza in più per i file toccati.
+
+## Struttura
+
+```
+server.py       server HTTP (libreria standard), PIN e sessioni, API, meteo, file
+db.py           SQLite: SCHEMA, MIGRATIONS, JSON_COLS, FEATURES (funzioni per esame), cestino, backup, export/import
+ai.py           Claude Code (piano Pro), API Anthropic, Ollama; prompt di assistente e tutor (course_context, *_protocol)
+pdf.py          PDF con Chrome senza interfaccia (dispense, guide)
+coderun.py      Laboratorio codice lato server (input di Python, esecuzione C/C++ solo da localhost)
+strumenti/      script di servizio (es. crea-guida-codice.py)
+static/         index.html, css/app.css, js/ (pagine in js/pages/), docs/ (guide PDF), vendor/, icons/, manifest.json
+backup-stile/   copie dei file prima di ogni modifica
+data/           DATI VERI: non toccare
+```
+
+## Come è fatta (convenzioni da rispettare)
+
+- **Funzioni per esame**: `courses.features` (JSON) con le chiavi di `FEATURES` in `db.py` (circuiti, molecole, fisica, codice). Ognuna ha `abilitato` (attivata in Modifica esame) e `on` (accesa dal pannello del tutor). Spenta, l'esame resta identico a prima.
+- **Il tutor disegna con blocchi di codice**: l'AI scrive JSON o testo, il codice lo trasforma (`visual.js` → `hydrate`). Le istruzioni dei blocchi vanno nel prompt solo per gli esami che le usano.
+- **L'AI descrive, l'app calcola**: valori scientifici (correnti, masse molari, geometrie, dati degli elementi, moti e campi) vengono dal codice e da dati verificati (`elements.js`, `static/js/fisica/catalogo.json` con le sue prove), mai inventati dall'AI. Le scene di fisica nuove si sviluppano in un file a parte e si uniscono al catalogo solo alla fine: il catalogo lo leggono dal vivo sia l'app sia `ai.py`.
+- **Formule**: sempre impaginate con KaTeX (`md()` e `mathText()` in `util.js`).
+- **Salvataggi nei materiali**: i file creati nei laboratori (`.circuito.svg`, `.molecola.svg`, `.fisica.json`, codice) portano dentro la loro descrizione e si riaprono nel laboratorio; al tutor arriva la descrizione (`lab_text` in `ai.py`), non il file grezzo.
+- **Stile**: variabili CSS in `app.css`, tema chiaro e scuro, stile icone Opaco o Vetro (`.sb-ic`, `[data-sbar]`), divisori trascinabili con `split.js`. Deve funzionare anche sul telefono.
+- **Cancellazioni**: passano sempre dal cestino dell'app (tabella `trash`, file in `data/trash-files/`).
+- **Sicurezza**: di base il server ascolta solo su 127.0.0.1; con «Accesso dalla rete» acceso (`security.lan`, vale dal riavvio) anche sulla rete, e da lì si entra solo con il PIN. L'API risponde solo alle pagine della Life Suite (controlli su Host, Origin e Sec-Fetch-Site) e i file dei materiali stanno sempre dentro `data/uploads` (`db.upload_path`). Tutto quello che arriva da AI, importazioni o API si mostra con `esc()`, i link con `safeUrl()`, i colori con `safeColor()`. L'esecuzione di codice C/C++ è permessa solo da localhost, in una sandbox che non lascia avviare altri programmi.
+- **Scritture nel database**: sempre dentro `with db.tx():` (tutto o niente; annidabile), mai `commit()` a mano.
+
+## Prove
+
+Le prove automatiche stanno in `tests/` (Python `unittest` e Chrome senza interfaccia, nessuna libreria nuova). Usano una
+copia del server sulla porta 8799 con dati finti in una cartella temporanea e un `claude` finto: non toccano `data/`,
+non usano il server vero e non chiamano l'AI vera.
+
+- **Tutte:** doppio clic su `strumenti/prova-tutto.command`, oppure `.venv/bin/python tests/esegui.py` (circa 3 minuti).
+- **Più veloce:** `.venv/bin/python tests/esegui.py --veloce` (senza Chrome), oppure solo alcune: `… tests/esegui.py db server`.
+- Il riepilogo finale dice quante sono passate e, per ogni prova fallita, cosa controlla e perché è fallita; resta anche in
+  `tests/ultimo-risultato.txt`. Le prove marcate `[BUG]` mostrano un problema ancora aperto di `tests/RAPPORTO.md` o
+  `tests/RAPPORTO-2.md`.
+- **Regola:** dopo ogni modifica rilancia tutte le prove; nessuna prova che passava deve fallire. Per ogni bug corretto
+  aggiungi una prova che l'avrebbe trovato. Quello che le prove non possono vedere è in `tests/CONTROLLI-A-MANO.md`.
+
+## Comunicazione
+
+- Rispondi in italiano, in modo chiaro e conciso.
+- Alla fine di ogni fase: cosa hai cambiato (file per file), come provarlo e cosa resta da fare.

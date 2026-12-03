@@ -4,22 +4,41 @@
 Avvio:  ./avvia.command   (oppure: .venv/bin/python server.py)
 Apri:   http://localhost:8790
 """
-import hashlib, hmac, ipaddress, json, mimetypes, os, re, secrets, socket, sys, threading, time, urllib.parse, urllib.request
+import atexit, email.utils, hashlib, hmac, ipaddress, json, math, mimetypes, os, re, secrets, shutil, signal, socket, sqlite3, sys, tempfile, threading, time, traceback, urllib.parse, urllib.request
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from http.cookies import SimpleCookie
 
 import ai
+import coderun
 import db
+import memoria
+import borsa
+import palazzi
 import pdf
 
 PORT = int(os.environ.get("PORT", 8790))
-HOST = os.environ.get("HOST", "0.0.0.0")
+# su quali reti ascolta il server: di base solo su questo Mac (127.0.0.1). Con «Accesso dalla rete» acceso in
+# Impostazioni → PIN e sicurezza (security.lan) ascolta su tutte le reti (0.0.0.0), dal riavvio successivo: vedi main().
+# La variabile HOST, se c'è, prevale (le prove la usano)
+HOST_ENV = os.environ.get("HOST")
+HOST = HOST_ENV or "127.0.0.1"
 STATIC = os.path.join(db.BASE, "static")
 MAX_UPLOAD = 200 * 1024 * 1024
+MAX_IMPORT_ZIP = 4 * 1024 * 1024 * 1024   # un'esportazione .zip con le immagini della Memoria
+# i formati degli sfondi che il modulo mimetypes di Python non sempre conosce
+mimetypes.add_type("image/webp", ".webp")
+mimetypes.add_type("image/avif", ".avif")
 COOKIE = "ls_session"
-FAILS = {}  # ip -> [count, until]
+# tentativi del PIN sbagliati: chiave (ip, o "*" per tutta la rete) -> [errori, bloccato fino a, blocchi già subiti].
+# Il controllo e il conteggio avvengono sotto PIN_LOCK, uno alla volta: con richieste parallele non si prova di più
+FAILS = {}
+PIN_LOCK = threading.Lock()
+PIN_MAX = 5           # errori di fila da uno stesso indirizzo prima dell'attesa
+PIN_MAX_RETE = 15     # errori in tutto dagli altri dispositivi (indirizzi diversi) prima dell'attesa per tutta la rete
 mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("text/javascript", ".mjs")
 mimetypes.add_type("text/css", ".css")
+mimetypes.add_type("application/wasm", ".wasm")   # Python nel browser (vendor/pyodide): il browser la compila mentre arriva
 
 
 # ---------------------------------------------------------------- sicurezza
@@ -43,13 +62,11 @@ def valid_session(token):
     if not r:
         return False
     if time.time() - r["last_seen"] > session_ttl():
-        with db.WRITE_LOCK:
+        with db.tx():
             db.conn().execute("DELETE FROM sessions WHERE token=?", (token,))
-            db.conn().commit()
         return False
-    with db.WRITE_LOCK:
+    with db.tx():
         db.conn().execute("UPDATE sessions SET last_seen=? WHERE token=?", (time.time(), token))
-        db.conn().commit()
     return True
 
 
@@ -58,6 +75,33 @@ def is_local(ip):
         return ipaddress.ip_address(ip).is_loopback
     except ValueError:
         return False
+
+
+def _pin_keys(ip):
+    # dalla rete conta anche il totale: chi cambia indirizzo (IPv6) non ottiene altri tentativi
+    return [ip] if is_local(ip) else [ip, "*"]
+
+
+def pin_wait(ip):
+    """Secondi di attesa prima di poter provare di nuovo il PIN da questo indirizzo (0 = si può provare)."""
+    now = time.time()
+    return max([0] + [int(FAILS[k][1] - now) + 1 for k in _pin_keys(ip) if k in FAILS and FAILS[k][1] > now])
+
+
+def pin_check(ip, pin):
+    """Controlla il PIN contando i tentativi. Da chiamare con PIN_LOCK preso. True se giusto."""
+    if hmac.compare_digest(hash_pin(pin, db.get_raw("pin_salt")), db.get_raw("pin_hash")):
+        for k in _pin_keys(ip):
+            FAILS.pop(k, None)
+        return True
+    for k in _pin_keys(ip):
+        f = FAILS.setdefault(k, [0, 0, 0])
+        f[0] += 1
+        if f[0] >= (PIN_MAX if k != "*" else PIN_MAX_RETE):
+            # attesa crescente: 1 minuto, poi 2, 4, 8… fino a un'ora
+            f[0], f[2] = 0, f[2] + 1
+            f[1] = time.time() + min(3600, 60 * 2 ** (f[2] - 1))
+    return False
 
 
 # ---------------------------------------------------------------- meteo (Open-Meteo, gratuito, senza chiave)
@@ -87,6 +131,45 @@ def geocode(q):
              "lat": r["latitude"], "lon": r["longitude"]} for r in res]
 
 
+# il meteo di un'altra città (widget Meteo con la sua città): coordinate arrotondate, al massimo 6 città in memoria,
+# 15 minuti ciascuna. Solo Open-Meteo, solo numeri: il server non chiama altri indirizzi
+_WX_CITTA, _WX_LOCK = {}, threading.Lock()
+
+
+def _coord(v, lim):
+    try:
+        x = round(float(v), 2)
+    except (TypeError, ValueError):
+        raise ValueError("Coordinate non valide")
+    if not -lim <= x <= lim or x != x:
+        raise ValueError("Coordinate non valide")
+    return x
+
+
+def weather_at(lat, lon, force=False):
+    lat, lon = _coord(lat, 90), _coord(lon, 180)
+    key = f"{lat},{lon}"
+    with _WX_LOCK:
+        c = _WX_CITTA.get(key)
+    if c and not force and time.time() - c["t"] < 900:
+        return {"configured": True, **c["data"]}
+    data = http_json(_wx_url(lat, lon))
+    with _WX_LOCK:
+        _WX_CITTA[key] = {"t": time.time(), "data": data}
+        for k in sorted(_WX_CITTA, key=lambda k: _WX_CITTA[k]["t"])[:-6]:
+            _WX_CITTA.pop(k, None)
+    return {"configured": True, **data}
+
+
+def _wx_url(lat, lon):
+    return "https://api.open-meteo.com/v1/forecast?" + urllib.parse.urlencode({
+        "latitude": lat, "longitude": lon, "timezone": "auto", "forecast_days": 6,
+        "current": "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day,precipitation",
+        "hourly": "temperature_2m,weather_code,precipitation_probability,is_day",
+        "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset",
+    })
+
+
 def weather(force=False):
     city = db.get_settings()["city"]
     if city.get("lat") is None:
@@ -108,12 +191,53 @@ def weather(force=False):
 
 
 # ---------------------------------------------------------------- handler
-COLLECTIONS = set(db.TABLES)
+class TooBig(ValueError):
+    """Corpo della richiesta oltre il limite (risposta 413)."""
+
+
+def _finiti(x):
+    """Una copia dei dati con i numeri non finiti (NaN, infinito) al posto di null."""
+    if isinstance(x, float):
+        return x if math.isfinite(x) else None
+    if isinstance(x, dict):
+        return {k: _finiti(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_finiti(v) for v in x]
+    return x
+
+
+class Interrupted(ValueError):
+    """Il corpo della richiesta è arrivato a metà (connessione interrotta): risposta 400, niente salvato."""
+
+
+# i nomi con cui si può aprire la Life Suite: localhost, un indirizzo IP (quello del Mac nella rete di casa), il nome
+# Bonjour del Mac (…​.local). Un nome di dominio qualsiasi no: un sito che fa puntare il suo nome a 127.0.0.1
+# (DNS rebinding) leggerebbe i dati come se fosse la Life Suite stessa
+def host_name_ok(host):
+    try:
+        name = urllib.parse.urlsplit("//" + (host or "")).hostname or ""
+    except ValueError:
+        return False
+    if not name:
+        return False
+    if name == "localhost" or name.endswith(".local") or name == socket.gethostname().lower():
+        return True
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        return False
+
+
+# la galleria degli sfondi e il secondo cervello (schede e ripassi) hanno le loro rotte, non il CRUD generico
+COLLECTIONS = set(db.TABLES) - {"backgrounds"} - db.MEMORIA_TABLES - db.AI_TABLES
 
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "LifeSuite/1.0"
     protocol_version = "HTTP/1.1"
+    # una connessione che resta ferma (niente dati per 60 s) viene chiusa: non occupa un thread per sempre
+    timeout = 60
 
     def log_message(self, fmt, *args):
         if os.environ.get("LS_DEBUG"):
@@ -129,7 +253,11 @@ class Handler(BaseHTTPRequestHandler):
         return c[COOKIE].value if COOKIE in c else None
 
     def send_json(self, code, obj, headers=None):
-        body = json.dumps(obj, ensure_ascii=False).encode()
+        # mai NaN o Infinity nelle risposte (non sono JSON valido per il browser): se ce ne sono nei dati, diventano null
+        try:
+            body = json.dumps(obj, ensure_ascii=False, allow_nan=False).encode()
+        except ValueError:
+            body = json.dumps(_finiti(obj), ensure_ascii=False, allow_nan=False).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -139,37 +267,138 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_zip(self, scrivi, filename):
+        """Un archivio .zip preparato in un file temporaneo (può essere grande: le immagini) e mandato a pezzi."""
+        with tempfile.TemporaryFile() as f:
+            scrivi(f)
+            size = f.tell()
+            f.seek(0)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Length", str(size))
+            self.send_header("Content-Disposition", f"attachment; filename={filename}")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            while chunk := f.read(1024 * 1024):
+                self.wfile.write(chunk)
+
     def err(self, code, msg, extra=None):
         self.send_json(code, {"error": msg, **(extra or {})})
 
-    def body_json(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > 20 * 1024 * 1024:
-            raise ValueError("Richiesta troppo grande")
-        raw = self.rfile.read(n) if n else b""
-        return json.loads(raw or b"{}")
+    def length(self):
+        """La lunghezza del corpo della richiesta (Content-Length): un numero valido, mai negativo."""
+        v = (self.headers.get("Content-Length") or "0").strip()
+        if not v.isdigit():
+            self.close_connection = True
+            raise ValueError("Content-Length non valido")
+        return int(v)
 
-    def send_file(self, path, download_name=None, cache=True):
+    def body_json(self, limit=20 * 1024 * 1024):
+        """Il corpo JSON della richiesta: deve essere un oggetto {…} inviato come application/json."""
+        n = self.length()
+        if n > limit:
+            self.close_connection = True   # il corpo non viene letto: la connessione non si può riusare
+            raise TooBig("Richiesta troppo grande")
+        raw = self.rfile.read(n) if n else b""
+        if raw.strip() and not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
+            raise ValueError("i dati devono essere inviati come application/json")
+        v = db.json_rigoroso(raw or b"{}")         # niente NaN, Infinity, 1e999 (X2)
+        if not isinstance(v, dict):
+            raise ValueError("i dati devono essere un oggetto JSON")
+        return v
+
+    # i tipi di file che il browser potrebbe eseguire come pagina (script dentro un svg o un html caricato)
+    ACTIVE_TYPES = ("text/html", "image/svg+xml", "application/xhtml+xml", "text/xml", "application/xml")
+
+    def send_file(self, path, download_name=None, cache=True, untrusted=False):
+        """untrusted = un file caricato (materiali): il browser non deve indovinarne il tipo e, se è una pagina o un
+        svg, lo apre in una sandbox senza script e senza i permessi dell'app."""
         if not os.path.isfile(path):
             return self.err(404, "File non trovato")
         ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
-        size = os.path.getsize(path)
+        st = os.stat(path)
+        size = st.st_size
+        # "no-cache" = il browser chiede ogni volta se il file è cambiato: se è uguale (stessa impronta) risponde
+        # «304, non modificato» e non lo riscarica (Python nel browser pesa 14 MB). Le modifiche si vedono subito lo stesso
+        tag = f'"{st.st_mtime_ns:x}-{size:x}"'
+        if cache and tag in (self.headers.get("If-None-Match") or ""):
+            self.send_response(304)
+            self.send_header("ETag", tag)
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            return
         self.send_response(200)
         self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith("text/") else ""))
         self.send_header("Content-Length", str(size))
         self.send_header("Cache-Control", "no-cache" if cache else "no-store")
+        if cache:
+            self.send_header("ETag", tag)
+            self.send_header("Last-Modified", email.utils.formatdate(st.st_mtime, usegmt=True))
         if download_name:
             q = urllib.parse.quote(download_name)
             self.send_header("Content-Disposition", f"inline; filename*=UTF-8''{q}")
+        if untrusted:
+            self.send_header("X-Content-Type-Options", "nosniff")
+            if ctype in self.ACTIVE_TYPES:
+                self.send_header("Content-Security-Policy", "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'")
         self.end_headers()
         with open(path, "rb") as f:
             while chunk := f.read(256 * 1024):
                 self.wfile.write(chunk)
 
+    def read_all(self, n):
+        """Il corpo della richiesta, tutto: se la connessione si interrompe prima (Interrupted) non si salva niente."""
+        data = self.rfile.read(n) if n > 0 else b""
+        if len(data) != n:
+            self.close_connection = True
+            raise Interrupted("Caricamento interrotto: il file non è arrivato completo, riprova")
+        return data
+
+    def drain(self, limit=64 * 1024 * 1024):
+        """Legge e butta il corpo della richiesta (fino a 64 MB), così la connessione resta pulita."""
+        left = min(self.length(), limit)
+        while left > 0 and (chunk := self.rfile.read(min(left, 1024 * 1024))):
+            left -= len(chunk)
+
     def authorized(self):
         if not pin_set():
             return is_local(self.ip)
         return valid_session(self.cookie_token())
+
+    # la pagina è stata aperta da questo computer (localhost), e non da un altro indirizzo con un nome qualsiasi:
+    # l'indirizzo vero di chi chiama è di loopback E il nome nella barra degli indirizzi è localhost. Il nome da solo
+    # non basta a dire che una richiesta è locale; serve solo a rifiutarne di più (DNS rebinding, proxy come tailscale serve)
+    def host_local(self):
+        host = (self.headers.get("Host") or "").strip().lower()
+        m = re.fullmatch(r"(localhost|127\.0\.0\.1|\[::1\])(?::(\d+))?", host)
+        return bool(m) and int(m.group(2) or 80) == PORT
+
+    def code_local(self):
+        return is_local(self.ip) and self.host_local()
+
+    # la richiesta viene da una pagina della Life Suite stessa, non da un altro sito aperto nel browser (né da un'altra
+    # porta di localhost). I browser mandano Sec-Fetch-Site (e Origin sulle richieste che modificano); un programma
+    # sul Mac (o le prove) può non mandarli: in quel caso decide il PIN, come sempre
+    def same_origin(self):
+        site = self.headers.get("Sec-Fetch-Site")
+        if site and site not in ("same-origin", "none"):
+            return False
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return True
+        return origin != "null" and urllib.parse.urlparse(origin).netloc.lower() == (self.headers.get("Host") or "").lower()
+
+    # eseguire C, C++ e Octave: solo da questo computer (indirizzo vero di loopback e nome localhost), dalla pagina della
+    # Life Suite (Origin uguale, X-LS-Code e JSON: da un altro sito servirebbe un preflight, che il server non concede)
+    def code_gate(self):
+        if not self.code_local():
+            return "C e C++ si eseguono solo dal computer dove gira la Life Suite, non dal telefono o da un altro dispositivo."
+        origin = self.headers.get("Origin") or ""
+        if not origin or urllib.parse.urlparse(origin).netloc.lower() != (self.headers.get("Host") or "").lower():
+            return "Richiesta non permessa"
+        if self.headers.get("X-LS-Code") != "1" or not (self.headers.get("Content-Type") or "").startswith("application/json"):
+            return "Richiesta non permessa"
+        return None
 
     def deny(self):
         if not pin_set() and not is_local(self.ip):
@@ -182,25 +411,47 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         path, qs = u.path, urllib.parse.parse_qs(u.query)
         q = {k: v[0] for k, v in qs.items()}
+        if not host_name_ok(self.headers.get("Host")):
+            self.close_connection = True
+            return self.err(403, "Indirizzo non riconosciuto: apri la Life Suite da http://localhost:%d "
+                                 "o dall'indirizzo IP del Mac" % PORT)
         if path.startswith("/_print/") and method == "GET":
             return self.print_page(path[len("/_print/"):])
         if not path.startswith("/api/"):
             if method != "GET":
                 return self.err(405, "Metodo non consentito")
             return self.static(path)
+        # l'API risponde solo alle pagine della Life Suite: un altro sito aperto nel browser non può né scrivere né leggere
+        if not self.same_origin():
+            self.close_connection = True
+            return self.err(403, "Richiesta non permessa (arriva da un altro sito)")
         parts = [p for p in path[5:].split("/") if p]
         try:
             if parts and parts[0] == "auth":
                 return self.auth(method, parts[1:] if len(parts) > 1 else [""])
             if not self.authorized():
+                self.close_connection = True   # il corpo non viene letto
                 return self.deny()
             return self.api(method, parts, q)
         except ai.AIError as e:
             return self.err(502, str(e))
+        except TooBig as e:
+            return self.err(413, str(e))
+        except sqlite3.IntegrityError as e:
+            m = re.match(r"NOT NULL constraint failed: \w+\.(\w+)", str(e))
+            return self.err(400, f"Manca un dato obbligatorio: {m.group(1)}" if m else f"Dati non validi: {e}")
         except (ValueError, KeyError, TypeError) as e:
             return self.err(400, f"Richiesta non valida: {e}")
-        except BrokenPipeError:
+        except (BrokenPipeError, ConnectionResetError):
             pass
+        except Exception as e:
+            # qualunque altro errore: una risposta chiara invece di una connessione chiusa (e il dettaglio nel registro)
+            traceback.print_exc()
+            self.close_connection = True
+            try:
+                self.err(500, f"Errore del server: {e}")
+            except OSError:
+                pass
 
     def static(self, path):
         if path in ("/", ""):
@@ -231,48 +482,44 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {"pin_set": pin_set(), "unlocked": self.authorized(),
                                         "local": is_local(self.ip)})
         if action == "unlock" and method == "POST":
-            f = FAILS.get(self.ip, [0, 0])
-            if f[1] > time.time():
-                return self.err(429, f"Troppi tentativi. Riprova tra {int(f[1] - time.time())} secondi.")
-            pin = str(self.body_json().get("pin", ""))
-            h, salt = db.get_raw("pin_hash"), db.get_raw("pin_salt")
-            if not h:
+            pin = str(self.body_json(limit=1024).get("pin", ""))
+            if not pin_set():
                 return self.send_json(200, {"ok": True})
-            if not hmac.compare_digest(hash_pin(pin, salt), h):
-                f[0] += 1
-                if f[0] >= 5:
-                    f[0], f[1] = 0, time.time() + 60
-                FAILS[self.ip] = f
-                return self.err(403, "PIN errato")
-            FAILS.pop(self.ip, None)
+            with PIN_LOCK:      # un tentativo alla volta: il limite vale anche con tante richieste insieme
+                wait = pin_wait(self.ip)
+                if wait:
+                    return self.err(429, f"Troppi tentativi. Riprova tra {wait} secondi.")
+                if not pin_check(self.ip, pin):
+                    return self.err(403, "PIN errato")
             token = secrets.token_urlsafe(32)
-            with db.WRITE_LOCK:
+            with db.tx():
                 db.conn().execute("INSERT INTO sessions VALUES (?,?,?)", (token, time.time(), time.time()))
                 db.conn().execute("DELETE FROM sessions WHERE last_seen < ?", (time.time() - 7 * 86400,))
-                db.conn().commit()
             return self.send_json(200, {"ok": True},
                                   {"Set-Cookie": f"{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict"})
         if action == "lock" and method == "POST":
             t = self.cookie_token()
             if t:
-                with db.WRITE_LOCK:
+                with db.tx():
                     db.conn().execute("DELETE FROM sessions WHERE token=?", (t,))
-                    db.conn().commit()
             return self.send_json(200, {"ok": True}, {"Set-Cookie": f"{COOKIE}=; Path=/; Max-Age=0"})
         if action == "pin" and method == "POST":
             if not self.authorized():
                 return self.deny()
-            b = self.body_json()
+            b = self.body_json(limit=1024)
             if pin_set():
                 cur = str(b.get("current", ""))
-                if not hmac.compare_digest(hash_pin(cur, db.get_raw("pin_salt")), db.get_raw("pin_hash")):
-                    return self.err(403, "PIN attuale errato")
+                with PIN_LOCK:   # stesso limite di tentativi dello sblocco
+                    wait = pin_wait(self.ip)
+                    if wait:
+                        return self.err(429, f"Troppi tentativi. Riprova tra {wait} secondi.")
+                    if not pin_check(self.ip, cur):
+                        return self.err(403, "PIN attuale errato")
             new = str(b.get("new", ""))
             if new == "":
-                with db.WRITE_LOCK:
+                with db.tx():
                     db.conn().execute("DELETE FROM settings WHERE key IN ('pin_hash','pin_salt')")
                     db.conn().execute("DELETE FROM sessions")
-                    db.conn().commit()
                 return self.send_json(200, {"ok": True, "pin_set": False})
             if not re.fullmatch(r"\d{4,8}", new):
                 return self.err(400, "Il PIN deve avere da 4 a 8 cifre")
@@ -280,10 +527,9 @@ class Handler(BaseHTTPRequestHandler):
             db.set_setting("pin_salt", salt)
             db.set_setting("pin_hash", hash_pin(new, salt))
             token = secrets.token_urlsafe(32)
-            with db.WRITE_LOCK:
+            with db.tx():
                 db.conn().execute("DELETE FROM sessions")
                 db.conn().execute("INSERT INTO sessions VALUES (?,?,?)", (token, time.time(), time.time()))
-                db.conn().commit()
             return self.send_json(200, {"ok": True, "pin_set": True},
                                   {"Set-Cookie": f"{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict"})
         return self.err(404, "Non trovato")
@@ -295,17 +541,48 @@ class Handler(BaseHTTPRequestHandler):
         if head == "bootstrap" and method == "GET":
             today = time.strftime("%Y-%m-%d")
             out = {"settings": db.public_settings(), "today": db.get_daylog(today), "ai": ai.status(),
-                   "server": {"lan_ip": lan_ip() if HOST == "0.0.0.0" else None, "port": PORT}}
+                   "server": {"lan_ip": lan_ip() if HOST == "0.0.0.0" else None, "port": PORT,
+                              # adesso ascolta anche sulla rete (l'impostazione «Accesso dalla rete» vale dal riavvio)
+                              "lan": HOST != "127.0.0.1",
+                              # le funzioni facoltative degli esami che questo server sa salvare (dopo un aggiornamento,
+                              # finché il server non viene riavviato, il browser sa che una funzione nuova non si salva ancora)
+                              "features": list(db.FEATURES),
+                              # aperta da questo computer: solo qui il Laboratorio codice può eseguire C, C++ e Octave
+                              "local": self.code_local(),
+                              # i compilatori trovati (None finché il rilevamento, che parte all'avvio, non è finito)
+                              "code": coderun.stato(attendi=False)}}
             for t in ("events", "tasks", "goals", "courses", "topics", "links", "folders", "materials"):
                 out[t] = db.list_rows(t)
             out["maps"] = db.list_rows("maps", order="created_at DESC")
+            out["backgrounds"] = db.list_backgrounds()
+            # il secondo cervello: solo il riassunto (quante schede da ripassare per esame), le schede si chiedono a parte
+            out["memoria"] = memoria.summary()
             return self.send_json(200, out)
 
         if head == "settings" and method == "PUT":
             b = self.body_json()
             for k in ("name", "city", "theme", "categories", "security"):
                 if k in b:
-                    db.set_setting(k, b[k])
+                    v = b[k]
+                    if k == "security" and isinstance(v, dict):
+                        # si cambia una voce alla volta (blocco automatico, accesso dalla rete): le altre restano
+                        v = {**db.get_settings()["security"], **v}
+                        v["lan"] = v.get("lan") is True
+                    db.set_setting(k, v)
+            if isinstance(b.get("code"), dict):
+                db.set_setting("code", coderun.limiti(b["code"]))
+            if "widgets" in b:
+                try:
+                    db.set_setting("widgets", db.clean_widgets(b["widgets"], db.get_settings().get("widgets")))
+                except ValueError as e:
+                    return self.err(400, str(e))
+            if isinstance(b.get("borsa"), dict):
+                try:
+                    db.set_setting("borsa", borsa.pulisci_impostazioni(b["borsa"], db.get_settings().get("borsa")))
+                except ValueError as e:
+                    return self.err(400, str(e))
+            if isinstance(b.get("memoria"), dict):
+                db.set_setting("memoria", memoria.clean_settings({**memoria.settings(), **b["memoria"]}))
             if isinstance(b.get("ai"), dict):
                 cur = db.get_settings()["ai"]
                 new = dict(b["ai"])
@@ -315,6 +592,8 @@ class Handler(BaseHTTPRequestHandler):
                 if b["ai"].get("clear_api_key"):
                     new["api_key"] = ""
                 new.pop("clear_api_key", None)
+                if "tasks" in new:
+                    new["tasks"] = db.clean_ai_tasks(new["tasks"])
                 cur.update(new)
                 db.set_setting("ai", cur)
             return self.send_json(200, db.public_settings())
@@ -326,9 +605,24 @@ class Handler(BaseHTTPRequestHandler):
             if method == "PUT":
                 return self.send_json(200, db.set_daylog(date, self.body_json()))
 
+        # widget «Utilizzo»: il browser segna i minuti in cui usi l'app (POST, senza corpo), il widget legge i giorni
+        if head == "uso" and len(parts) == 1:
+            if method == "POST":
+                return self.send_json(200, db.uso_segna())
+            if method == "GET":
+                try:
+                    n = int(q.get("giorni", "280"))
+                except ValueError:
+                    return self.err(400, "Numero di giorni non valido")
+                return self.send_json(200, db.uso_giorni(n))
+
         if head == "weather" and method == "GET":
             try:
+                if "lat" in q or "lon" in q:
+                    return self.send_json(200, weather_at(q.get("lat"), q.get("lon"), force="refresh" in q))
                 return self.send_json(200, weather(force="refresh" in q))
+            except ValueError as e:
+                return self.err(400, str(e))
             except Exception as e:
                 return self.err(502, f"Meteo non disponibile: {e}")
 
@@ -337,6 +631,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, geocode(q.get("q", "")))
             except Exception as e:
                 return self.err(502, f"Ricerca città non riuscita: {e}")
+
+        if head == "export" and method == "GET" and q.get("formato") == "zip":
+            # l'esportazione delle Impostazioni: il JSON di sempre più le immagini della Memoria, in un .zip
+            return self.send_zip(db.export_zip, f"life-suite-{time.strftime('%Y-%m-%d')}.zip")
 
         if head == "export" and method == "GET":
             data = json.dumps(db.export_all(), ensure_ascii=False, indent=2).encode()
@@ -349,6 +647,27 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
 
+        if head == "import" and method == "POST" and (self.headers.get("Content-Type") or "").lower().startswith("application/zip"):
+            mode = q.get("mode", "merge")
+            if mode not in ("merge", "replace"):
+                self.drain()
+                return self.err(400, "Modalità di importazione non valida")
+            n = self.length()
+            if n <= 0 or n > MAX_IMPORT_ZIP:
+                self.close_connection = True
+                return self.err(413, "Archivio vuoto o troppo grande")
+            with tempfile.TemporaryFile() as f:
+                left = n
+                while left > 0 and (chunk := self.rfile.read(min(left, 1024 * 1024))):
+                    f.write(chunk)
+                    left -= len(chunk)
+                if left:
+                    self.close_connection = True
+                    raise Interrupted("Caricamento interrotto: l'archivio non è arrivato completo, riprova")
+                f.seek(0)
+                counts = db.import_zip(f, mode)
+            return self.send_json(200, {"ok": True, "counts": counts})
+
         if head == "import" and method == "POST":
             b = self.body_json()
             mode = b.get("mode", "merge")
@@ -360,33 +679,80 @@ class Handler(BaseHTTPRequestHandler):
         if head == "upload" and method == "POST":
             return self.upload(q)
 
+        # doppioni al caricamento: le impronte dei materiali di un esame con certe dimensioni (quelle dei file che stai
+        # per caricare), calcolate ora se mancano. Il browser confronta l'impronta dei suoi file solo con questi
+        if head == "impronte" and method == "POST":
+            b = self.body_json()
+            cid, sizes = b.get("course_id"), b.get("sizes")
+            if not isinstance(cid, str) or not db.get_row("courses", cid):
+                return self.err(400, "Corso mancante")
+            if not isinstance(sizes, list):
+                return self.err(400, "Dimensioni mancanti")
+            return self.send_json(200, db.hashes_for(cid, sizes))
+
+        # il Laboratorio codice salva di nuovo un programma: contenuto nuovo, la versione di prima va nel cestino
+        if head == "files" and method == "PUT" and len(parts) > 1:
+            n = self.length()
+            if n > db.MAX_REPLACE:
+                # si legge (e butta) quello che arriva, così il messaggio giunge al browser invece di una connessione chiusa
+                left = min(n, 64 * 1024 * 1024)
+                while left > 0 and (chunk := self.rfile.read(min(left, 1024 * 1024))):
+                    left -= len(chunk)
+                return self.err(413, "File troppo grande per il laboratorio (al massimo 2 MB)")
+            data = self.read_all(n)
+            mime = (self.headers.get("X-Mime") or "").strip()[:80]
+            if not db.get_row("materials", parts[1]):
+                return self.err(404, "Materiale non trovato")
+            row, tid = db.replace_file(parts[1], data, mime if re.fullmatch(r"[\w.+-]+/[\w.+-]+", mime) else None)
+            return self.send_json(200, {"material": row, "trash_id": tid})
+
         if head == "files" and method == "GET" and len(parts) > 1:
             m = db.get_row("materials", parts[1])
             if not m:
                 return self.err(404, "Materiale non trovato")
-            return self.send_file(os.path.join(db.UPLOADS, m["stored"]), m.get("filename"))
+            try:
+                path = db.upload_path(m.get("stored"))   # solo file dentro data/uploads
+            except ValueError:
+                return self.err(404, "File non trovato")
+            return self.send_file(path, m.get("filename"), untrusted=True)
 
-        if head == "background":
-            bg = os.path.join(db.UPLOADS, "_background")
-            if method == "GET":
-                return self.send_file(bg, cache=False) if os.path.exists(bg) else self.err(404, "Nessuno sfondo")
-            if method == "POST":
-                n = int(self.headers.get("Content-Length") or 0)
-                if n > 15 * 1024 * 1024:
-                    return self.err(413, "Immagine troppo grande (max 15 MB)")
-                with open(bg, "wb") as f:
-                    f.write(self.rfile.read(n))
-                return self.send_json(200, {"ok": True})
-            if method == "DELETE":
-                if os.path.exists(bg):
-                    os.remove(bg)
-                return self.send_json(200, {"ok": True})
+        # lo sfondo attivo (rotta di prima, per compatibilità): l'immagine scelta nella galleria
+        if head == "background" and method == "GET":
+            bid = db.get_settings()["theme"].get("bg_image")
+            b = db.get_row("backgrounds", bid) if bid else None
+            return self.send_file(db.bg_path(b["stored"]), cache=False) if b else self.err(404, "Nessuno sfondo")
+
+        if head == "backgrounds":
+            return self.backgrounds_api(method, parts[1:])
 
         if head == "ai":
             return self.ai_api(method, parts[1:], q)
 
+        if head == "code":
+            return self.code_api(method, parts[1:], q)
+
         if head == "trash":
             return self.trash_api(method, parts[1:])
+
+        if head == "memoria":
+            return self.memoria_api(method, parts[1:], q)
+
+        # widget di borsa: solo lettura, solo simboli e periodi validi, verso due indirizzi fissi (borsa.py)
+        if head == "borsa" and method == "GET" and len(parts) == 2:
+            if not borsa.entrata_ok():
+                return self.err(429, "Troppe richieste: riprova tra un minuto")
+            try:
+                forza = q.get("aggiorna") == "1"
+                if parts[1] == "prezzi":
+                    return self.send_json(200, {"titoli": borsa.prezzi(borsa.simboli(q.get("s")), forza)})
+                if parts[1] == "storico":
+                    return self.send_json(200, borsa.storico(borsa.simbolo(q.get("s")), borsa.periodo(q.get("periodo")), forza))
+                if parts[1] == "cerca":
+                    return self.send_json(200, borsa.cerca(q.get("q", "")))
+            except ValueError as e:
+                return self.err(400, str(e))
+            except borsa.Errore as e:
+                return self.err(502, str(e))
 
         if head == "backups":
             return self.backups_api(method, parts[1:])
@@ -396,6 +762,10 @@ class Handler(BaseHTTPRequestHandler):
 
         return self.err(404, "Non trovato")
 
+    # campi che decide solo il server: l'id (diventa anche il nome di una cartella) e, per i materiali, il file sul disco,
+    # la dimensione e da dove viene. Arrivando dal browser potrebbero puntare a un file qualsiasi del Mac
+    SERVER_FIELDS = ("id", "stored", "size", "origin", "source_key", "sha256", "conversation_id")
+
     def crud(self, method, table, rid, q):
         if method == "GET":
             if rid:
@@ -404,6 +774,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, db.list_rows(table))
         if method == "POST":
             b = self.body_json()
+            for k in self.SERVER_FIELDS:
+                b.pop(k, None)
             problem = db.folder_problem(table, None, b) if table == "folders" else None
             if problem:
                 return self.err(400, problem)
@@ -414,6 +786,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.err(404, "Non trovato")
         if method == "PUT":
             b = self.body_json()
+            for k in self.SERVER_FIELDS:
+                b.pop(k, None)
             problem = db.folder_problem(table, rid, b) if table in ("folders", "materials") else None
             if problem:
                 return self.err(400, problem)
@@ -425,8 +799,267 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {"ok": True, "trash_id": db.soft_delete(table, rid)})
         return self.err(405, "Metodo non consentito")
 
+    # ---- galleria degli sfondi: ogni immagine caricata resta (data/backgrounds); eliminarne una passa dal cestino
+    def backgrounds_api(self, method, parts):
+        bid = parts[0] if parts else None
+        if method == "GET" and not bid:
+            return self.send_json(200, db.list_backgrounds())
+        if method == "POST" and not bid:
+            n = self.length()
+            if n <= 0:
+                return self.err(400, "Il file è vuoto")
+            if n > db.MAX_BACKGROUND:
+                # si legge (e butta) quello che arriva, così il messaggio giunge al browser invece di una connessione chiusa
+                left = min(n, 64 * 1024 * 1024)
+                while left > 0 and (chunk := self.rfile.read(min(left, 1024 * 1024))):
+                    left -= len(chunk)
+                return self.err(413, f"Immagine troppo grande ({n / 1048576:.1f} MB): al massimo 15 MB")
+            data = self.read_all(n)
+            kind = db.image_kind(data[:32])
+            if not kind:
+                return self.err(415, "Formato non supportato: usa un'immagine JPG, PNG, WebP, GIF o AVIF "
+                                     "(le foto HEIC dell'iPhone vanno prima convertite in JPG)")
+            name = urllib.parse.unquote(self.headers.get("X-Filename") or "sfondo")[:200]
+            tmp = os.path.join(db.BACKGROUNDS, f".in-{db.new_id()}")
+            with open(tmp, "wb") as f:
+                f.write(data)
+            row = db.add_background(tmp, name, kind, n)
+            dims = {k: self.headers.get(h) for k, h in (("width", "X-Width"), ("height", "X-Height")) if self.headers.get(h)}
+            if dims:
+                row = db.update("backgrounds", row["id"], dims)
+            row["has_thumb"] = False
+            return self.send_json(201, row)
+        b = db.get_row("backgrounds", bid) if bid else None
+        if not b:
+            return self.err(404, "Sfondo non trovato")
+        sub = parts[1] if len(parts) > 1 else None
+        if method == "GET" and sub == "file":
+            return self.send_file(db.bg_path(b["stored"]))
+        if method == "GET" and sub == "thumb":
+            t = db.bg_path(f"{bid}.thumb.jpg")
+            return self.send_file(t) if os.path.isfile(t) else self.send_file(db.bg_path(b["stored"]))
+        if method == "PUT" and sub == "thumb":
+            # la miniatura (JPG piccolo) la fa il browser; insieme arrivano le misure vere dell'immagine
+            n = self.length()
+            if n <= 0 or n > 600 * 1024:
+                return self.err(413, "Miniatura non valida")
+            data = self.read_all(n)
+            if db.image_kind(data[:32]) != ("jpg", "image/jpeg"):
+                return self.err(415, "La miniatura deve essere un JPG")
+            with open(db.bg_path(f"{bid}.thumb.jpg"), "wb") as f:
+                f.write(data)
+            dims = {k: self.headers.get(h) for k, h in (("width", "X-Width"), ("height", "X-Height")) if self.headers.get(h)}
+            row = db.update("backgrounds", bid, dims) if dims else b
+            row["has_thumb"] = True
+            return self.send_json(200, row)
+        if method == "DELETE" and not sub:
+            return self.send_json(200, {"ok": True, "trash_id": db.soft_delete("backgrounds", bid)})
+        return self.err(405, "Metodo non consentito")
+
+    # ---- il secondo cervello (memoria.py): schede, ripasso, immagini delle schede
+    def memoria_api(self, method, parts, q):
+        try:
+            return self._memoria(method, parts, q)
+        except KeyError as e:
+            return self.err(404, str(e.args[0]) if e.args else "Non trovato")
+        except ValueError as e:
+            return self.err(400, str(e))
+
+    def _memoria(self, method, parts, q):
+        head = parts[0] if parts else ""
+        if head == "oggi" and method == "GET":
+            return self.send_json(200, memoria.summary())
+        if head == "stats" and method == "GET":
+            return self.send_json(200, memoria.stats(q.get("course_id") or None))
+        if head == "tags" and method == "GET":
+            return self.send_json(200, memoria.tags(q.get("course_id") or None))
+        if head == "titoli" and method == "GET":
+            return self.send_json(200, memoria.titles(q.get("course_id"), q.get("q", ""), q.get("limit", 30)))
+        if head == "suggerisci" and method == "POST":
+            # «Suggerisci collegamenti»: il tutor sceglie tra le schede dello stesso esame (anche per una scheda non
+            # ancora salvata). Si escludono la scheda stessa, quelle già collegate e quelle indicate dalla pagina
+            b = self.body_json()
+            cid = str(b.get("course_id") or "")
+            if not db.get_row("courses", cid):
+                return self.err(400, "Esame non trovato")
+            card = {k: str(b.get(k) or "")[:20000] for k in ("title", "front", "back", "essence", "content")}
+            esclusi = [str(x) for x in (b.get("escludi") or []) if isinstance(x, str)][:500]
+            if b.get("card_id") and db.get_row("cards", str(b["card_id"])):
+                L = memoria.links_of(str(b["card_id"]))
+                esclusi += [str(b["card_id"])] + [x["id"] for x in L["uscenti"] + L["entranti"]]
+            cand = memoria.link_candidates(cid, esclusi)
+            return self.send_json(200, {"proposte": ai.suggest_links(cid, card, cand), "candidati": len(cand)})
+        if head == "sessione" and method == "GET":
+            return self.send_json(200, memoria.session(q.get("course_id") or None))
+        if head == "reviews" and len(parts) == 3 and parts[2] == "undo" and method == "POST":
+            return self.send_json(200, {"card": memoria.undo(parts[1])})
+        if head == "img" and method == "GET" and len(parts) > 1:
+            return self.send_file(db.mem_path("/".join(parts[1:])))
+        if head in ("palazzi", "stanze", "postazioni", "vivido"):
+            return self._palazzi(method, parts, q)
+        if head != "cards":
+            return self.err(404, "Non trovato")
+        cid = parts[1] if len(parts) > 1 else None
+        sub = parts[2] if len(parts) > 2 else None
+        if not cid:
+            if method == "GET":
+                return self.send_json(200, memoria.list_cards(q))
+            if method == "POST":
+                return self.send_json(201, memoria.create_card(self.body_json()))
+            return self.err(405, "Metodo non consentito")
+        if cid == "batch" and method == "POST":
+            b = self.body_json()
+            made, skipped = memoria.create_batch(b.get("course_id"), b.get("cards") or [], str(b.get("source") or "")[:200],
+                                                 b.get("topic_id"))
+            return self.send_json(201, {"cards": made, "skipped": skipped})
+        if not db.get_row("cards", cid):
+            self.drain()   # il corpo non letto rovinerebbe la richiesta dopo sulla stessa connessione
+            return self.err(404, "Scheda non trovata")
+        if sub == "review" and method == "POST":
+            b = self.body_json()
+            return self.send_json(200, memoria.review(cid, b.get("rating"), b.get("mode") or "schede"))
+        if sub == "grafo" and method == "GET":
+            return self.send_json(200, memoria.graph(cid, q.get("livelli", 1)))
+        if sub == "links":
+            # «Collega» a mano (POST {dst_id}) e togli (DELETE …/links/<dst>: va nel cestino)
+            if method == "POST" and len(parts) == 3:
+                return self.send_json(200, {"links": memoria.add_link(cid, str(self.body_json().get("dst_id") or ""))})
+            if method == "DELETE" and len(parts) == 4:
+                tid = memoria.remove_link(cid, parts[3])
+                return self.send_json(200, {"links": memoria.links_of(cid), "trash_id": tid})
+            return self.err(405, "Metodo non consentito")
+        if sub == "image":
+            if method == "DELETE":
+                card, tid = memoria.remove_image(cid)
+                return self.send_json(200, {"card": card, "trash_id": tid})
+            if method == "POST":
+                n = self.length()
+                if n <= 0:
+                    return self.err(400, "Il file è vuoto")
+                if n > memoria.MAX_IMAGE:
+                    left = min(n, 64 * 1024 * 1024)
+                    while left > 0 and (chunk := self.rfile.read(min(left, 1024 * 1024))):
+                        left -= len(chunk)
+                    return self.err(413, f"Immagine troppo grande ({n / 1048576:.1f} MB): al massimo 15 MB")
+                data = self.read_all(n)
+                kind = db.image_kind(data[:32])
+                if not kind:
+                    return self.err(415, "Formato non supportato: usa un'immagine JPG, PNG, WebP, GIF o AVIF "
+                                         "(le foto HEIC dell'iPhone vanno prima convertite in JPG)")
+                card, tid = memoria.set_image(cid, data, kind)
+                return self.send_json(200, {"card": card, "trash_id": tid})
+            return self.err(405, "Metodo non consentito")
+        if sub:
+            return self.err(404, "Non trovato")
+        if method == "GET":
+            return self.send_json(200, memoria.get_card(cid))
+        if method == "PUT":
+            return self.send_json(200, memoria.update_card(cid, self.body_json()))
+        if method == "DELETE":
+            # niente sparisce davvero: la scheda (con la sua immagine) va nel cestino
+            return self.send_json(200, {"ok": True, "trash_id": db.soft_delete("cards", cid)})
+        return self.err(405, "Metodo non consentito")
+
+    def _image_body(self):
+        """Il corpo di un caricamento d'immagine (sfondo di una stanza, immagine vivida). (dati, tipo) oppure None, dopo
+        aver già risposto con l'errore."""
+        n = self.length()
+        if n <= 0:
+            self.err(400, "Il file è vuoto")
+            return None
+        if n > palazzi.MAX_IMAGE:
+            self.drain()
+            self.err(413, f"Immagine troppo grande ({n / 1048576:.1f} MB): al massimo 15 MB")
+            return None
+        data = self.read_all(n)
+        kind = db.image_kind(data[:32])
+        if not kind:
+            self.err(415, "Formato non supportato: usa un'immagine JPG, PNG, WebP, GIF o AVIF "
+                          "(le foto HEIC dell'iPhone vanno prima convertite in JPG)")
+            return None
+        return data, kind
+
+    def _palazzi(self, method, parts, q):
+        """I palazzi della memoria (palazzi.py): /api/memoria/palazzi[/<id>[/stanze|ordine|passeggiata]],
+        /stanze/<id>[/foto|postazioni|ordine], /postazioni/<id>[/foto], /vivido. Le eliminazioni vanno nel cestino."""
+        head, rid = parts[0], (parts[1] if len(parts) > 1 else None)
+        sub = parts[2] if len(parts) > 2 else None
+        if head == "vivido" and method == "POST":
+            b = self.body_json()
+            return self.send_json(200, ai.vivid_image(palazzi.vivid_context(str(b.get("locus_id") or ""))))
+        if head == "palazzi":
+            if not rid:
+                if method == "GET":
+                    return self.send_json(200, palazzi.list_palaces(q.get("course_id") or None))
+                if method == "POST":
+                    return self.send_json(201, palazzi.create_palace(self.body_json()))
+                return self.err(405, "Metodo non consentito")
+            if not db.get_row("palaces", rid):
+                self.drain()
+                return self.err(404, "Palazzo non trovato")
+            if sub == "stanze" and method == "POST":
+                palazzi.add_room(rid, self.body_json())
+                return self.send_json(201, palazzi.get_palace(rid))
+            if sub == "ordine" and method == "POST":
+                return self.send_json(200, palazzi.reorder_rooms(rid, self.body_json().get("ids")))
+            if sub == "passeggiata" and method == "GET":
+                return self.send_json(200, palazzi.walk(rid, solo_da_fare=q.get("solo") == "1"))
+            if sub:
+                return self.err(404, "Non trovato")
+            if method == "GET":
+                return self.send_json(200, palazzi.get_palace(rid))
+            if method == "PUT":
+                return self.send_json(200, palazzi.update_palace(rid, self.body_json()))
+            if method == "DELETE":
+                return self.send_json(200, {"ok": True, "trash_id": db.soft_delete("palaces", rid)})
+            return self.err(405, "Metodo non consentito")
+        table = "palace_rooms" if head == "stanze" else "palace_loci"
+        if not rid or not db.get_row(table, rid):
+            self.drain()
+            return self.err(404, "Stanza non trovata" if head == "stanze" else "Postazione non trovata")
+        if head == "stanze":
+            if sub == "foto" and method == "POST":
+                got = self._image_body()
+                if not got:
+                    return
+                room, tid = palazzi.set_room_photo(rid, *got, self.headers.get("X-Width"), self.headers.get("X-Height"))
+                return self.send_json(200, {"room": room, "trash_id": tid})
+            if sub == "postazioni" and method == "POST":
+                return self.send_json(201, palazzi.add_locus(rid, self.body_json()))
+            if sub == "ordine" and method == "POST":
+                return self.send_json(200, palazzi.reorder_loci(rid, self.body_json().get("ids")))
+            if sub:
+                return self.err(404, "Non trovato")
+            if method == "PUT":
+                room, tid = palazzi.update_room(rid, self.body_json())
+                return self.send_json(200, {"room": room, "trash_id": tid})
+            if method == "DELETE":
+                return self.send_json(200, {"ok": True, "trash_id": db.soft_delete("palace_rooms", rid)})
+            return self.err(405, "Metodo non consentito")
+        if sub == "foto":
+            if method == "POST":
+                got = self._image_body()
+                if not got:
+                    return
+                locus, tid = palazzi.set_locus_photo(rid, *got)
+                return self.send_json(200, {"locus": locus, "trash_id": tid})
+            if method == "DELETE":
+                locus, tid = palazzi.remove_locus_photo(rid)
+                return self.send_json(200, {"locus": locus, "trash_id": tid})
+            return self.err(405, "Metodo non consentito")
+        if sub:
+            return self.err(404, "Non trovato")
+        if method == "PUT":
+            return self.send_json(200, palazzi.update_locus(rid, self.body_json()))
+        if method == "DELETE":
+            return self.send_json(200, {"ok": True, "trash_id": db.soft_delete("palace_loci", rid)})
+        return self.err(405, "Metodo non consentito")
+
     def trash_api(self, method, parts):
-        tid = int(parts[0]) if parts and parts[0].isdigit() else None
+        # solo DELETE /api/trash (senza nient'altro) svuota tutto il cestino; un id sbagliato («undefined», 0) è un errore
+        if parts and not (parts[0].isdigit() and int(parts[0]) > 0):
+            return self.err(400, "Elemento del cestino non valido")
+        tid = int(parts[0]) if parts else None
         if method == "GET" and tid is None:
             return self.send_json(200, db.list_trash())
         if method == "POST" and tid and len(parts) > 1 and parts[1] == "restore":
@@ -434,7 +1067,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, {"ok": True, **db.restore_trash(tid)})
             except KeyError as e:
                 return self.err(404, str(e.args[0]))
-        if method == "DELETE":
+            except ValueError as e:      # es. l'esame di questo elemento è nel cestino: va ripristinato prima
+                return self.err(409, str(e))
+        if method == "DELETE" and len(parts) <= 1:
             return self.send_json(200, {"ok": True, "removed": db.purge_trash(tid)})
         return self.err(404, "Non trovato")
 
@@ -449,14 +1084,8 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, KeyError) as e:
             return self.err(404, str(e.args[0]))
         if method == "GET":
-            self.send_response(200)
-            self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Length", str(os.path.getsize(path)))
-            self.send_header("Content-Disposition", f"attachment; filename={name}")
-            self.end_headers()
-            with open(path, "rb") as f:
-                self.wfile.write(f.read())
-            return
+            # la copia che esce dal Mac: un .zip con il database senza chiavi, PIN e sessioni e le immagini della Memoria
+            return self.send_zip(lambda f: db.backup_zip(name, f), name[:-3] + ".zip")
         if method == "POST" and len(parts) > 1 and parts[1] == "restore":
             return self.send_json(200, {"ok": True, "safety_backup": db.restore_backup(name)})
         return self.err(404, "Non trovato")
@@ -465,24 +1094,48 @@ class Handler(BaseHTTPRequestHandler):
         course_id = q.get("course_id")
         if not course_id or not db.get_row("courses", course_id):
             return self.err(400, "Corso mancante")
-        n = int(self.headers.get("Content-Length") or 0)
+        n = self.length()
         if n <= 0 or n > MAX_UPLOAD:
             return self.err(413, "File vuoto o troppo grande (max 200 MB)")
         name = urllib.parse.unquote(self.headers.get("X-Filename") or "file")
         safe = re.sub(r"[^\w.\- ]+", "_", os.path.basename(name))[:120] or "file"
-        folder = os.path.join(db.UPLOADS, course_id)
-        os.makedirs(folder, exist_ok=True)
+        # «Sostituisci» (doppioni al caricamento): il file nuovo prende il posto di un materiale dello stesso esame
+        old = db.get_row("materials", q.get("replace")) if q.get("replace") else None
+        if q.get("replace") and (not old or old["course_id"] != course_id):
+            self.close_connection = True
+            return self.err(404, "Il materiale da sostituire non c'è più")
         stored = f"{course_id}/{db.new_id()}_{safe}"
-        dest = os.path.join(db.UPLOADS, stored)
-        left = n
-        with open(dest, "wb") as f:
-            while left > 0:
-                chunk = self.rfile.read(min(left, 256 * 1024))
-                if not chunk:
-                    break
-                f.write(chunk)
-                left -= len(chunk)
+        try:
+            dest = db.upload_path(stored)     # la cartella dell'esame deve stare dentro data/uploads
+        except ValueError:
+            self.close_connection = True
+            return self.err(400, "Esame non valido")
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        # il file arriva in «<nome>.part» e prende il suo nome solo se è arrivato tutto: un caricamento interrotto
+        # (telefono che perde il Wi-Fi, pagina chiusa) non diventa un materiale rovinato
+        part, left, h = dest + ".part", n, hashlib.sha256()
+        try:
+            with open(part, "wb") as f:
+                while left > 0:
+                    chunk = self.rfile.read(min(left, 256 * 1024))
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    h.update(chunk)
+                    left -= len(chunk)
+            if left > 0:
+                raise Interrupted
+            os.replace(part, dest)
+        except (Interrupted, OSError):
+            if os.path.exists(part):
+                os.remove(part)
+            self.close_connection = True
+            return self.err(400, "Caricamento interrotto: il file non è arrivato completo, riprova")
         mime = self.headers.get("X-Mime") or mimetypes.guess_type(safe)[0] or "application/octet-stream"
+        if old:
+            # la versione di prima va nel cestino (si ripristina); il materiale resta dov'era, con il suo titolo
+            row, tid = db.replace_stored(old["id"], stored, n, mime[:80], h.hexdigest(), name)
+            return self.send_json(200, {"material": row, "trash_id": tid})
         # ogni materiale appartiene a un solo esame: l'argomento deve essere di quello stesso esame
         topic = db.get_row("topics", q.get("topic_id")) if q.get("topic_id") else None
         topic_id = topic["id"] if topic and topic["course_id"] == course_id else None
@@ -491,10 +1144,88 @@ class Handler(BaseHTTPRequestHandler):
         folder_id = fold["id"] if fold and fold["course_id"] == course_id else None
         m = db.insert("materials", {"course_id": course_id, "topic_id": topic_id, "folder_id": folder_id,
                                     "title": q.get("title") or os.path.splitext(name)[0], "filename": name,
-                                    "stored": stored, "mime": mime, "size": n - left,
-                                    # i grafici e i disegni salvati dalla chat del tutor
-                                    "origin": "tutor" if q.get("origin") == "tutor" else None})
+                                    "stored": stored, "mime": mime, "size": n, "sha256": h.hexdigest(),
+                                    # i grafici e i disegni salvati dalla chat del tutor (con la conversazione da cui vengono)
+                                    "origin": "tutor" if q.get("origin") == "tutor" else None,
+                                    "conversation_id": self.tutor_conv(course_id, q.get("conversation_id")) if q.get("origin") == "tutor" else None})
         return self.send_json(201, m)
+
+    # ---- Laboratorio codice (coderun.py)
+    def code_api(self, method, parts, q=None):
+        q = q or {}
+        if not self.same_origin():
+            return self.err(403, "Richiesta non permessa")
+        # input di Python: il browser esegue, il server passa solo il testo tra la console e il worker
+        if parts[:1] == ["stdin"] and len(parts) in (2, 3) and method == "POST":
+            body = self.body_json()   # va letto sempre: altrimenti resta nella connessione e rovina la richiesta dopo
+            if len(parts) == 3 and parts[2] == "wait":
+                return self.send_json(200, coderun.stdin_wait(parts[1]))
+            if len(parts) == 2:
+                coderun.stdin_send(parts[1], body)
+                return self.send_json(200, {"ok": True})
+        # i compilatori trovati (refresh=1: «Controlla di nuovo», solo da questo computer)
+        if parts == ["status"] and method == "GET":
+            return self.send_json(200, coderun.stato(forza=bool(q.get("refresh")) and self.code_local()))
+        # C e C++: compila ed esegue, con l'output in streaming; l'input e Ferma arrivano con altre richieste
+        if parts[:1] == ["run"] and method == "POST":
+            problema = self.code_gate()
+            if problema:
+                self.drain()          # il corpo si legge sempre, anche quando si rifiuta (la connessione resta pulita)
+                return self.err(403, problema)
+            body = self.body_json()
+            if len(parts) == 3 and parts[2] in ("input", "stop", "ping"):
+                corsa = coderun.corsa(parts[1])
+                if not corsa:
+                    return self.err(404, "Il programma non è più in esecuzione")
+                corsa.ping = time.monotonic()
+                if parts[2] == "stop":
+                    return self.send_json(200, {"ok": coderun.ferma(parts[1])})
+                if parts[2] == "ping":
+                    return self.send_json(200, {"ok": True})
+                return self.send_json(200, {"ok": corsa.scrivi(body)})
+            if len(parts) != 1:
+                return self.err(404, "Non trovato")
+            return self.code_run(body)
+        return self.err(404, "Non trovato")
+
+    def code_run(self, body):
+        c = db.get_row("courses", str(body.get("course_id") or ""))
+        f = ((c or {}).get("features") or {}).get("codice") or {}
+        if not c or not f.get("on"):
+            return self.err(403, "Il Laboratorio codice è spento per questo esame")
+        if not f.get("cpp"):
+            return self.err(403, "C e C++ non sono accesi per questo esame")
+        if not f.get("avvertenze"):
+            return self.err(403, "Prima leggi le avvertenze e spunta «Ho letto le avvertenze» nel riquadro del laboratorio")
+        try:
+            spec = coderun.valida(body)
+        except coderun.Errore as e:
+            return self.err(400, str(e))
+        if coderun.occupato():
+            return self.err(409, "C'è già un programma in esecuzione: fermalo prima di avviarne un altro")
+        lim = coderun.limiti(db.get_settings().get("code"))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+
+        def emit(o):
+            # un battito ogni secondo: se la pagina si è chiusa la scrittura fallisce e il programma viene chiuso
+            self.wfile.write(b": .\n\n" if o.get("t") == "beat" else f"data: {json.dumps(o, ensure_ascii=False)}\n\n".encode())
+            self.wfile.flush()
+        try:
+            coderun.esegui(spec, emit, lim, db.DATA_DIR)
+        except coderun.Occupato:
+            emit({"t": "exit", "motivo": "occupato"})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as e:
+            try:
+                emit({"t": "exit", "motivo": "errore", "msg": str(e)[:300]})
+            except Exception:
+                pass
 
     # ---- AI
     def ai_api(self, method, parts, q):
@@ -503,22 +1234,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, ai.status())
         if action == "models" and method == "GET":
             return self.send_json(200, ai.models())
-        if action == "history":
-            scope = q.get("scope", "global")
-            if method == "GET":
-                return self.send_json(200, db.chat_history(scope, 200))
-            if method == "DELETE":
-                label = "Assistente AI"
-                if scope.startswith("course:"):
-                    c = db.get_row("courses", scope.split(":", 1)[1])
-                    label = f"Tutor di {c['name']}" if c else "Tutor"
-                return self.send_json(200, {"ok": True, "trash_id": db.trash_chat(scope, label)})
+        if action == "conversations":
+            return self.conversations_api(method, parts[1:], q)
+        if action == "allegati":
+            return self.allegati_api(method, parts[1:], q)
         if action == "chat" and method == "POST":
             return self.ai_chat(self.body_json())
         if action == "generate" and method == "POST":
             b = self.body_json()
             data = ai.generate(b.get("kind"), b.get("course_id"), b.get("topic_id"), b.get("extra", ""),
-                               b.get("material_ids") or [], int(b.get("n") or 8))
+                               b.get("material_ids") or [], int(b.get("n") or 8),
+                               override=b.get("model") if isinstance(b.get("model"), dict) else None)
             if b.get("kind") == "map":
                 topic = db.get_row("topics", b["topic_id"]) if b.get("topic_id") else None
                 title = data.get("title") or (topic["title"] if topic else "Mappa del corso")
@@ -532,6 +1258,97 @@ class Handler(BaseHTTPRequestHandler):
             text = ai.complete("Rispondi in modo brevissimo.", "Scrivi solo: 'Connessione riuscita' e una emoji.")
             return self.send_json(200, {"ok": True, "reply": text.strip(), "status": ai.status()})
         return self.err(404, "Non trovato")
+
+    def conversations_api(self, method, parts, q):
+        """La cronologia delle conversazioni: elenco e ricerca di uno scope, una conversazione con i suoi messaggi,
+        rinomina e fissa, elimina (va nel cestino, da cui torna intera)."""
+        if not parts:
+            scope = q.get("scope", "global")
+            if method != "GET":
+                return self.err(405, "Metodo non consentito")
+            if not db.SCOPE_RE.fullmatch(scope):
+                return self.err(400, "Ambito non valido")
+            return self.send_json(200, db.conv_list(scope, q.get("q", "")))
+        conv = db.conv_get(parts[0])
+        if not conv or len(parts) > 1:
+            return self.err(404, "La conversazione non c'è più (forse è nel cestino)")
+        if method == "GET":
+            return self.send_json(200, {**conv, "messages": db.conv_messages(conv["id"], 200)})
+        if method == "PUT":
+            return self.send_json(200, db.conv_update(conv["id"], self.body_json()))
+        if method == "DELETE":
+            return self.send_json(200, {"ok": True, "trash_id": db.soft_delete("conversations", conv["id"])})
+        return self.err(405, "Metodo non consentito")
+
+    def allegati_api(self, method, parts, q):
+        """Gli allegati della chat: caricamento (prima di inviare il messaggio), lettura, «Salva nei materiali»."""
+        if not parts and method == "POST":
+            scope = q.get("scope", "global")
+            if not db.SCOPE_RE.fullmatch(scope) or (scope.startswith("course:") and not db.get_row("courses", scope[7:])):
+                self.drain()
+                return self.err(400, "Ambito non valido")
+            n = self.length()
+            if n <= 0 or n > db.ALLEGATO_MAX["pdf"]:
+                self.drain()
+                return self.err(413, "File vuoto o troppo grande (immagini fino a 10 MB, PDF fino a 30 MB)")
+            data = self.read_all(n)
+            # il tipo dai primi byte: il nome del file e il tipo dichiarato dal browser non contano
+            kind = db.allegato_kind(data[:32])
+            if not kind:
+                return self.err(415, "Si possono allegare solo immagini (PNG, JPEG, WebP, GIF) e PDF")
+            if kind[0] != "pdf" and n > db.ALLEGATO_MAX["image"]:
+                return self.err(413, "Immagine troppo grande (al massimo 10 MB)")
+            name = db.allegato_nome(urllib.parse.unquote(self.headers.get("X-Filename") or ""))
+            if os.path.splitext(name)[1].lower().lstrip(".") not in (kind[0], "jpeg" if kind[0] == "jpg" else kind[0]):
+                name = os.path.splitext(name)[0][:70] + "." + kind[0]      # il nome dice il tipo vero
+            fid = db.new_id()
+            stored = f"{time.strftime('%Y-%m')}/{fid}.{kind[0]}"
+            dest = db.allegato_path(stored)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with open(dest + ".part", "wb") as f:
+                f.write(data)
+            os.replace(dest + ".part", dest)
+            r = db.insert("chat_files", {"scope": scope, "filename": name, "stored": stored, "mime": kind[1], "size": n,
+                                         "sha256": hashlib.sha256(data).hexdigest()}, rid=fid)
+            return self.send_json(201, {"id": r["id"], "name": r["filename"], "mime": r["mime"], "size": r["size"]})
+        r = db.get_row("chat_files", parts[0]) if parts else None
+        if not r:
+            return self.err(404, "Allegato non trovato (forse la sua conversazione è nel cestino)")
+        if len(parts) == 1 and method == "GET":
+            try:
+                return self.send_file(db.allegato_path(r["stored"]), r["filename"], untrusted=True)
+            except ValueError:
+                return self.err(404, "File non trovato")
+        if parts[1:] == ["materiale"] and method == "POST":
+            # «Salva nei materiali»: una copia nel materiale dell'esame scelto (cartella dello stesso esame)
+            b = self.body_json()
+            course = db.get_row("courses", str(b.get("course_id") or ""))
+            if not course:
+                return self.err(400, "Scegli l'esame")
+            fold = db.get_row("folders", str(b.get("folder_id") or "")) if b.get("folder_id") else None
+            if b.get("folder_id") and (not fold or fold["course_id"] != course["id"]):
+                return self.err(400, "La cartella non è di questo esame")
+            try:
+                src = db.allegato_path(r["stored"])
+            except ValueError:
+                return self.err(404, "File non trovato")
+            if not os.path.isfile(src):
+                return self.err(404, "File non trovato")
+            safe = re.sub(r"[^\w.\- ]+", "_", r["filename"])[:120] or "allegato"
+            stored = f"{course['id']}/{db.new_id()}_{safe}"
+            dest = db.upload_path(stored)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            shutil.copyfile(src, dest)
+            m = db.insert("materials", {"course_id": course["id"], "folder_id": fold["id"] if fold else None,
+                                        "title": os.path.splitext(r["filename"])[0] or "Allegato", "filename": r["filename"],
+                                        "stored": stored, "mime": r["mime"], "size": r["size"], "sha256": r.get("sha256")})
+            return self.send_json(201, m)
+        return self.err(405, "Metodo non consentito")
+
+    def tutor_conv(self, course_id, conv_id):
+        """La conversazione da ricordare in un file «Creato dal tutor»: solo se c'è ed è di quell'esame."""
+        conv = db.conv_get(str(conv_id or ""))
+        return conv["id"] if conv and conv["scope"] == f"course:{course_id}" else None
 
     def ai_pdf(self, b):
         """Stampa in PDF una dispensa del tutor e la salva tra i materiali dell'esame (riquadro "Creati dal tutor")."""
@@ -552,27 +1369,59 @@ class Handler(BaseHTTPRequestHandler):
         except pdf.PdfError as e:
             return self.err(502, str(e))
         safe = re.sub(r"[^\w.\- ]+", "_", title).strip(" ._")[:100] or "Dispensa"
-        os.makedirs(os.path.join(db.UPLOADS, course["id"]), exist_ok=True)
         stored = f"{course['id']}/{db.new_id()}_{safe}.pdf"
-        with open(os.path.join(db.UPLOADS, stored), "wb") as f:
+        dest = db.upload_path(stored)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest, "wb") as f:
             f.write(data)
         m = db.insert("materials", {"course_id": course["id"], "title": title, "filename": f"{safe}.pdf",
                                     "stored": stored, "mime": "application/pdf", "size": len(data),
-                                    "origin": "tutor", "source_key": key})
+                                    "sha256": hashlib.sha256(data).hexdigest(), "origin": "tutor", "source_key": key,
+                                    "conversation_id": self.tutor_conv(course["id"], b.get("conversation_id"))})
         return self.send_json(201, m)
 
     def ai_chat(self, b):
-        scope = b.get("scope") or "global"
+        scope = str(b.get("scope") or "global")
         message = str(b.get("message") or "").strip()
         if not message:
             return self.err(400, "Messaggio vuoto")
+        if not db.SCOPE_RE.fullmatch(scope):
+            return self.err(400, "Ambito non valido")
+        # gli allegati di QUESTO messaggio: caricati appena prima, dello stesso scope, mai usati da un altro messaggio
+        try:
+            allegati = db.allegati_da_usare(b.get("attachments") or [], scope)
+        except ValueError as e:
+            return self.err(400, str(e))
+        cfg_ai = db.get_settings()["ai"]
+        if cfg_ai.get("provider") == "ollama":
+            problema = ai.problema_ollama(allegati, cfg_ai)
+            if problema:
+                return self.err(400, problema)
+        # la conversazione aperta (deve essere di questo esame, o dell'assistente); senza, ne nasce una nuova con questo
+        # primo messaggio, ma solo se arriva una risposta: niente conversazioni vuote
+        conv = None
+        if b.get("conversation_id"):
+            conv = db.conv_get(str(b["conversation_id"]))
+            if not conv:
+                return self.err(404, "La conversazione non c'è più (forse è nel cestino): aprine un'altra o iniziane una nuova")
+            if conv["scope"] != scope:
+                return self.err(400, "La conversazione non è di questo tutor")
         if scope.startswith("course:"):
             system, mats = ai.course_context(scope.split(":", 1)[1], b.get("material_ids") or [])
             snapshot = ""
         else:
             # lo stato di oggi riletto adesso dal database: prevale su ciò che dice la conversazione salvata
             system, mats, snapshot = ai.global_context(), [], ai.today_snapshot()
-        history = db.chat_history(scope, 20)
+        # il contesto: solo i messaggi di QUESTA conversazione, con il tetto di caratteri di trim_history. Gli allegati dei
+        # messaggi di prima non tornano: l'AI legge solo che c'erano
+        vecchi = [{**h, "content": h["content"] + ("\n" + ai.nota_allegati(h["attachments"]) if h.get("attachments") else "")}
+                  for h in (db.conv_messages(conv["id"], 20) if conv else [])]
+        history = ai.trim_history(vecchi)
+        mats = list(mats) + [ai.allegato_come_materiale(r) for r in allegati]
+        # l'attività si riconosce dal percorso: la chat dell'assistente, quella del tutor, e per il tutor le richieste che
+        # la pagina segna come «dispensa» o «argomenti» (pulsante Dispensa PDF, Suggerisci gli argomenti)
+        task = "assistente" if scope == "global" else b.get("task") if b.get("task") in ("dispensa", "argomenti") else "tutor"
+        res = ai.resolve(task, b.get("model") if isinstance(b.get("model"), dict) else None)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
@@ -585,26 +1434,47 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
 
         parts = []
+        gen = ai.stream(system, history, message, mats, snapshot, res=res)
+
+        def salva(risposta):
+            """Domanda e risposta nella conversazione (creata adesso, se è la prima domanda). L'id della conversazione."""
+            nonlocal conv
+            if conv is None:
+                conv = db.conv_create(scope, message)
+            db.conv_add(conv["id"], "user", message, attachments=[{"id": r["id"], "name": r["filename"], "mime": r["mime"],
+                                                                     "size": r["size"]} for r in allegati])
+            db.allegati_lega(allegati, conv["id"])
+            db.conv_add(conv["id"], "assistant", risposta, res["label"])
+            return conv["id"]
+
         try:
-            emit({"t": "start"})
-            for piece in ai.stream(system, history, message, mats, snapshot):
+            emit({"t": "start", "conversation_id": conv["id"] if conv else None, "model": res["label"], "task": res["task"]})
+            for piece in gen:
                 parts.append(piece)
                 emit({"t": "delta", "text": piece})
             full = "".join(parts).strip()
-            db.chat_add(scope, "user", message)
-            db.chat_add(scope, "assistant", full)
-            emit({"t": "done", "status": ai.status()})
+            cid = salva(full)
+            emit({"t": "done", "status": ai.status(), "conversation_id": cid, "title": conv["title"], "model": res["label"]})
         except ai.AIError as e:
-            emit({"t": "error", "msg": str(e)})
+            # un errore a metà risposta (es. il limite delle 5 ore): domanda e testo già arrivato restano nella
+            # conversazione, con una nota, invece di sparire
+            cid = None
+            if "".join(parts).strip():
+                cid = salva("".join(parts).strip() + f"\n\n⚠️ *Risposta interrotta: {e}*")
+            try:
+                emit({"t": "error", "msg": str(e), "conversation_id": cid, "title": conv["title"] if conv else None})
+            except OSError:
+                pass
         except (BrokenPipeError, ConnectionResetError):
             if parts:
-                db.chat_add(scope, "user", message)
-                db.chat_add(scope, "assistant", "".join(parts).strip() + " …")
+                salva("".join(parts).strip() + " …")
         except Exception as e:
             try:
                 emit({"t": "error", "msg": f"Errore inatteso: {e}"})
             except Exception:
                 pass
+        finally:
+            gen.close()   # pagina chiusa o Ferma: il fornitore (es. il processo claude) si chiude subito
 
     def do_GET(self): self.route("GET")
     def do_POST(self): self.route("POST")
@@ -635,9 +1505,38 @@ def backup_loop():
         time.sleep(3600)
 
 
+def hash_loop():
+    """Una volta, all'avvio: l'impronta dei materiali di prima (per riconoscere i doppioni), in sottofondo, un file alla
+    volta con una piccola sosta: l'app resta pronta. Se un caricamento ne chiede alcune prima, le calcola lui."""
+    time.sleep(5)
+    try:
+        n = db.fill_hashes(pause=0.02)
+        if n:
+            print(f"    Impronte dei materiali calcolate: {n}", flush=True)
+    except Exception as e:
+        print(f"    Impronte dei materiali non calcolate: {e}", flush=True)
+
+
 def main():
+    global HOST
     db.init()
+    if not HOST_ENV:
+        HOST = "0.0.0.0" if db.get_settings()["security"].get("lan") is True else "127.0.0.1"
+    # Laboratorio codice: cerca i compilatori C e C++ (qualche secondo, in sottofondo) e chiude i programmi rimasti da prima;
+    # quando il server si ferma, chiude quelli che stanno girando
+    coderun.rileva_in_sottofondo(PORT)
+    atexit.register(coderun.chiudi_tutto)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     threading.Thread(target=backup_loop, daemon=True).start()
+    threading.Thread(target=hash_loop, daemon=True).start()
+    # gli allegati mai partiti con un messaggio (più di 24 ore) e le cartelle delle richieste rimaste a metà (A2)
+    try:
+        n = db.allegati_orfani()
+        if n:
+            print(f"    Allegati mai inviati tolti: {n}", flush=True)
+        ai.pulisci_richieste()
+    except Exception as e:
+        print(f"    Pulizia degli allegati non riuscita: {e}", flush=True)
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     srv.daemon_threads = True
     ip = lan_ip()
@@ -645,6 +1544,8 @@ def main():
     print(f"    Su questo Mac:   http://localhost:{PORT}", flush=True)
     if ip and HOST == "0.0.0.0":
         print(f"    In rete locale:  http://{ip}:{PORT}  (richiede un PIN impostato)", flush=True)
+    elif HOST == "127.0.0.1":
+        print("    Accesso dalla rete spento: si apre solo da questo Mac (Impostazioni → PIN e sicurezza)", flush=True)
     print(f"    Database:        {db.DB_PATH}", flush=True)
     print("    Per fermarla premi Ctrl+C\n", flush=True)
     try:

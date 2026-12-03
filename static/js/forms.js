@@ -1,7 +1,11 @@
 // ============ form: eventi, obiettivi, corsi ============
-import { S, db, catColor } from './store.js';
-import { $, $$, esc, I, modal, toast, today, confirmBox, toMin, parse, GIORNI, MESI } from './util.js';
+import { S, db, catColor, courseColor, shownColor } from './store.js';
+import { $, $$, esc, safeUrl, I, modal, toast, today, confirmBox, toMin, parse, GIORNI, MESI, guardForm, unaVolta } from './util.js';
 import { linkKind, hostOf, cpill, prio } from './components.js';
+import { labFormHTML, bindLabForm, labFormValue } from './lab.js';
+import { molFormHTML, bindMolForm, molFormValue } from './mollab.js';
+import { codeFormHTML, bindCodeForm, codeFormValue } from './codelab.js';
+import { fisFormHTML, bindFisForm, fisFormValue } from './fislab.js';
 
 const PRIOS = [['alta', 'Alta'], ['media', 'Media'], ['bassa', 'Bassa']];
 const prioOpts = sel => PRIOS.map(([v, l]) => `<option value="${v}" ${v === sel ? 'selected' : ''}>${l}</option>`).join('');
@@ -62,7 +66,7 @@ export function eventForm(ev = null, preset = {}) {
       course_id: f.course_id.value || null, done: f.done.checked,
     };
   };
-  const save = async () => {
+  const save = unaVolta(async () => {
     if (!f.reportValidity()) return;
     const data = collect();
     if (data.start && data.end && toMin(data.end) < toMin(data.start)) return toast('La fine è prima dell\'inizio', 'err');
@@ -70,15 +74,16 @@ export function eventForm(ev = null, preset = {}) {
       if (isEdit) await db.set('events', ev.id, data); else await db.add('events', data);
       m.close(); toast(isEdit ? 'Evento aggiornato' : 'Evento creato ✓');
     } catch (err) { toast(err.message, 'err'); }
-  };
+  }, $('[data-save]', m.el));
   f.addEventListener('submit', x => { x.preventDefault(); save(); });
   $('[data-save]', m.el).onclick = save;
   if (isEdit) {
     $('[data-del]', m.el).onclick = async () => {
       await db.del('events', ev.id, { label: 'Evento eliminato' }); m.close();
     };
-    $('[data-dup]', m.el).onclick = async () => { const d = collect(); await db.add('events', { ...d, title: d.title + ' (copia)' }); m.close(); toast('Evento duplicato'); };
+    $('[data-dup]', m.el).onclick = unaVolta(async () => { const d = collect(); await db.add('events', { ...d, title: d.title + ' (copia)' }); m.close(); toast('Evento duplicato'); }, $('[data-dup]', m.el));
   }
+  guardForm(m);
   return m;
 }
 
@@ -99,10 +104,10 @@ export function eventView(ev) {
         ${cpill(p.ic + p.label, p.c)}
         ${ev.done ? cpill('Fatto', '#22c55e', { icon: I.check }) : ''}
       </div>
-      <div class="ev-when">${I.clock}<div><b>${when}</b><span>${ev.all_day || !ev.start ? 'Tutto il giorno' : `${ev.start}${ev.end ? ' – ' + ev.end : ''}`}</span></div></div>
+      <div class="ev-when">${I.clock}<div><b>${when}</b><span>${ev.all_day || !ev.start ? 'Tutto il giorno' : `${esc(ev.start)}${ev.end ? ' – ' + esc(ev.end) : ''}`}</span></div></div>
       ${ev.location ? `<div class="ev-when">${I.pin}<div><b>${esc(ev.location)}</b><span>Luogo</span></div></div>` : ''}
-      ${course ? `<a class="ev-course" href="#/studio/${course.id}" data-close style="--c:${course.color || '#e0705a'}"><span class="badge">${esc(course.name.slice(0, 2).toUpperCase())}</span><div class="grow"><b>${esc(course.name)}</b><span>Apri la pagina dell'esame</span></div>${I.right}</a>` : ''}
-      ${links.length ? `<div class="ev-links">${links.map(l => { const k = linkKind(l); return `<a class="ev-link" href="${esc(l.url)}" target="_blank" rel="noopener" style="--c:${k.c}"><span class="ev-link-ic">${k.icon()}</span><div class="grow"><b>${esc(l.title || hostOf(l.url))}</b><span>${k.name} · ${esc(hostOf(l.url))}</span></div>${I.ext}</a>`; }).join('')}</div>` : ''}
+      ${course ? `<a class="ev-course" href="#/studio/${course.id}" data-close style="--c:${courseColor(course)}"><span class="badge">${esc(course.name.slice(0, 2).toUpperCase())}</span><div class="grow"><b>${esc(course.name)}</b><span>Apri la pagina dell'esame</span></div>${I.right}</a>` : ''}
+      ${links.length ? `<div class="ev-links">${links.map(l => { const k = linkKind(l); return `<a class="ev-link" href="${esc(safeUrl(l.url))}" target="_blank" rel="noopener" style="--c:${k.c}"><span class="ev-link-ic">${k.icon()}</span><div class="grow"><b>${esc(l.title || hostOf(l.url))}</b><span>${k.name} · ${esc(hostOf(l.url))}</span></div>${I.ext}</a>`; }).join('')}</div>` : ''}
       ${ev.notes ? `<div class="note" style="white-space:pre-wrap">${esc(ev.notes)}</div>` : ''}
     </div>`,
     footer: `<button class="btn danger left" data-del title="Sposta nel cestino">${I.trash}</button><button class="btn ghost" data-edit>${I.edit} Modifica</button>
@@ -131,17 +136,18 @@ export function goalForm(g = null) {
   });
   const f = $('#gf', m.el);
   f.progress.oninput = () => $('#pv', m.el).textContent = f.progress.value + '%';
-  const save = async () => {
+  const save = unaVolta(async () => {
     if (!f.reportValidity()) return;
     const data = { title: f.title.value.trim(), description: f.description.value.trim(), deadline: f.deadline.value, category: f.category.value, progress: +f.progress.value, status: +f.progress.value >= 100 ? 'completato' : 'attivo' };
     if (isEdit) await db.set('goals', g.id, data); else await db.add('goals', data);
     m.close(); toast('Obiettivo salvato');
-  };
+  }, $('[data-save]', m.el));
   f.addEventListener('submit', x => { x.preventDefault(); save(); });
   $('[data-save]', m.el).onclick = save;
   if (isEdit) $('[data-del]', m.el).onclick = async () => {
     await db.del('goals', g.id, { label: 'Obiettivo eliminato' }); m.close();
   };
+  guardForm(m);
 }
 
 const COURSE_COLORS = ['#e0705a', '#7b61ff', '#2a7de1', '#3f9c74', '#e2962f', '#d4508a', '#1f9fb0', '#8a6d3b'];
@@ -159,26 +165,44 @@ export function courseForm(c = null, onSaved) {
       <label class="f">Data esame<input class="in" type="date" name="exam_date" value="${esc(c.exam_date || '')}"></label>
       <label class="switch" style="cursor:pointer;align-self:end">Esame superato<input type="checkbox" name="passed" ${c.passed ? 'checked' : ''}></label>
       <label class="f">Voto<input class="in" name="grade" value="${esc(c.grade || '')}" placeholder="Es. 28 o 30L"></label>
-      <label class="f">Colore<div class="row">${COURSE_COLORS.map(col => `<button type="button" class="cc" data-c="${col}" style="width:28px;height:28px;border-radius:50%;border:3px solid ${col === c.color ? 'var(--ink)' : 'transparent'};background:${col}"></button>`).join('')}</div></label>
+      <label class="f">Colore<div class="row">${COURSE_COLORS.map(col => `<button type="button" class="cc" data-c="${col}" style="width:28px;height:28px;border-radius:50%;border:3px solid ${col === c.color ? 'var(--ink)' : 'transparent'};background:${shownColor(col)}"></button>`).join('')}</div></label>
       <label class="f full">Note sul corso<textarea class="in" name="notes" placeholder="Modalità d'esame, testi consigliati, orari di ricevimento…">${esc(c.notes || '')}</textarea></label>
+      ${labFormHTML(c)}
+      ${molFormHTML(c)}
+      ${fisFormHTML(c)}
+      ${codeFormHTML(c)}
     </form>`,
     footer: `${isEdit ? `<button class="btn danger left" data-del>${I.trash} Elimina corso</button>` : ''}<button class="btn ghost" data-close>Annulla</button><button class="btn accent" data-save>Salva</button>`,
   });
   const f = $('#cf', m.el);
   let color = c.color;
   $$('.cc', m.el).forEach(b => b.onclick = () => { color = b.dataset.c; $$('.cc', m.el).forEach(x => x.style.borderColor = x === b ? 'var(--ink)' : 'transparent'); });
-  const save = async () => {
+  bindLabForm(f);
+  bindMolForm(f);
+  bindFisForm(f);
+  bindCodeForm(f);
+  const save = unaVolta(async () => {
     if (!f.reportValidity()) return;
     const data = { name: f.name.value.trim(), code: f.code.value.trim(), professor: f.professor.value.trim(), cfu: f.cfu.value, semester: f.semester.value.trim(), exam_date: f.exam_date.value, notes: f.notes.value.trim(), color, passed: f.passed.checked, grade: f.grade.value.trim() };
+    // le funzioni dell'esame: i laboratori, ognuno con le sue impostazioni (le altre chiavi restano come sono)
+    let features = labFormValue(f, c);
+    const mol = molFormValue(f, c);
+    if (mol) features = { ...(features || c?.features || {}), molecole: mol };
+    const fis = fisFormValue(f, c);
+    if (fis) features = { ...(features || c?.features || {}), fisica: fis };
+    const code = codeFormValue(f, c);
+    if (code) features = { ...(features || c?.features || {}), codice: code };
+    if (features) data.features = features;
     const r = isEdit ? await db.set('courses', c.id, data) : await db.add('courses', data);
     m.close(); toast('Corso salvato'); onSaved && onSaved(r);
-  };
+  }, $('[data-save]', m.el));
   f.addEventListener('submit', x => { x.preventDefault(); save(); });
   $('[data-save]', m.el).onclick = save;
   if (isEdit) $('[data-del]', m.el).onclick = async () => {
     if (!await confirmBox(`Eliminare <b>${esc(c.name)}</b>? Finirà nel cestino insieme ai suoi argomenti, materiali, link, mappe e alla conversazione con il tutor. Potrai ripristinarlo da Impostazioni → Dati e backup.`, { ok: 'Sposta nel cestino' })) return;
     await db.del('courses', c.id, { label: 'Esame eliminato' }); m.close(); location.hash = '#/studio';
   };
+  guardForm(m);
 }
 
 export { prioOpts, catOpts, catColor };

@@ -3,6 +3,7 @@
 // Una cartella trascinata dal Mac viene ricreata uguale, con le sue sottocartelle e i file.
 import { S, api, changed } from './store.js';
 import { $, esc, I, toast, modal, fmtSize } from './util.js';
+import { impronta } from './impronta.js';
 
 export const natural = (a, b) => String(a || '').localeCompare(String(b || ''), 'it', { numeric: true, sensitivity: 'base' });
 export const foldersOf = cid => S.folders.filter(f => f.course_id === cid);
@@ -100,8 +101,98 @@ export function fromInput(list) {
 const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '');
 const MAX = 200 * 1024 * 1024;
 
-// anteprima prima di caricare una cartella: cosa verrà creato e dove
-function confirmPlan(c, files, dirs, destId) {
+// ---------- doppioni ----------
+// «nome (2).pdf», «nome (3).pdf»…: il primo nome libero nell'esame (taken: i nomi già usati, in minuscolo). Un nome
+// che finisce già con « (n)» riparte da lì
+export function nomeLibero(name, taken) {
+  const m = /^(.*?)(\.[^.]*)?$/.exec(name), ext = m[2] || '';
+  const base = m[1].replace(/ \((\d+)\)$/, '');
+  for (let n = 2; ; n++) { const x = `${base} (${n})${ext}`; if (!taken.has(x.toLowerCase())) return x; }
+}
+// i file che sono già nell'esame: stessa impronta (tipo «uguale»), oppure stesso nome con contenuto diverso («nome»).
+// files: [{ file, sha }] (sha solo per quelli con la dimensione di un materiale dell'esame); esistenti: i materiali
+// dell'esame con la loro impronta (sha256, null se non si conosce). Restituisce [{ i, tipo, m }]
+export function classificaDoppioni(files, esistenti) {
+  const out = [];
+  files.forEach((x, i) => {
+    const uguale = x.sha && esistenti.find(m => m.size === x.file.size && m.sha256 && m.sha256 === x.sha);
+    if (uguale) return out.push({ i, tipo: 'uguale', m: uguale });
+    const nome = x.file.name.toLowerCase(), stesso = esistenti.find(m => (m.filename || '').toLowerCase() === nome);
+    if (stesso) out.push({ i, tipo: 'nome', m: stesso });
+  });
+  return out;
+}
+// cerca i doppioni dei file da caricare: chiede al server le impronte dei materiali con le stesse dimensioni (le
+// calcola se mancano) e calcola qui solo quelle dei file che hanno la dimensione di un materiale dell'esame
+async function cercaDoppioni(c, files) {
+  const mats = S.materials.filter(m => m.course_id === c.id), dims = new Set(mats.map(m => m.size));
+  const dubbi = files.filter(x => dims.has(x.file.size) && x.file.size <= MAX);
+  let imp = {};
+  if (dubbi.length) imp = await api('impronte', { method: 'POST', body: { course_id: c.id, sizes: [...new Set(dubbi.map(x => x.file.size))] } });
+  const esistenti = mats.map(m => ({ ...m, sha256: imp[m.id] || m.sha256 || null }));
+  const bar = dubbi.length > 3 || dubbi.some(x => x.file.size > 20 * 1024 * 1024) ? progress() : null;
+  const conImpronta = [];
+  try {
+    for (const [k, x] of files.entries()) {
+      let sha = null;
+      if (dubbi.includes(x)) { bar?.set(`Controllo i doppioni · ${k + 1} di ${files.length}`); sha = await impronta(x.file); }
+      conImpronta.push({ file: x.file, sha });
+    }
+  } finally { bar?.done(); }
+  return classificaDoppioni(conImpronta, esistenti);
+}
+const doveE = m => (m.folder_id && folderPath(m.folder_id) ? `nella cartella «${folderPath(m.folder_id)}»` : m.origin === 'tutor' ? 'tra i creati dal tutor' : 'fuori dalle cartelle');
+const SCELTE = [['salta', 'Salta'], ['sostituisci', 'Sostituisci'], ['entrambi', 'Tieni entrambi']];
+function doppioniHTML(files, doppi) {
+  const n = doppi.length;
+  return `<div class="dup"><div class="dup-h"><b>${n === 1 ? 'Un file è già' : `${n} file sono già`} in questo esame</b>
+      ${n > 1 ? `<span class="dup-all">Applica a tutti: ${SCELTE.map(([k, t]) => `<button type="button" class="linkish" data-dup-all="${k}">${t}</button>`).join(' · ')}</span>` : ''}</div>
+    <div class="dup-list">${doppi.map((d, k) => `<div class="dup-row" data-dup-row="${k}"><span class="dup-n"><b>${esc(files[d.i].file.name)}</b>
+        <small>${d.tipo === 'uguale' ? `identico a «${esc(d.m.title || d.m.filename)}»` : `stesso nome di «${esc(d.m.title || d.m.filename)}», contenuto diverso`}, ${esc(doveE(d.m))}</small></span>
+      <span class="seg dup-seg" role="radiogroup" aria-label="Cosa fare con ${esc(files[d.i].file.name)}">${SCELTE.map(([v, t]) => `<button type="button" role="radio" data-dup="${v}" aria-checked="false">${t}</button>`).join('')}</span></div>`).join('')}</div>
+    <p class="dup-nota">Sostituisci: il file nuovo prende il posto di quello già presente (stessa cartella e stesso titolo); la versione vecchia va nel cestino e si può ripristinare. Tieni entrambi: il nuovo entra con un altro nome, es. «nome (2).pdf».</p></div>`;
+}
+// collega le scelte nella finestra: i contenuti identici partono da «Salta», gli altri aspettano una scelta (il pulsante
+// Carica resta spento finché ne manca una). Restituisce () => Map(indice del file → scelta)
+function legaDoppioni(m, doppi, ok, testoOk) {
+  const scelte = new Map(doppi.filter(d => d.tipo === 'uguale').map(d => [d.i, 'salta']));
+  const sync = () => {
+    $$(m.el, '.dup-row').forEach(r => {
+      const v = scelte.get(doppi[+r.dataset.dupRow].i);
+      r.querySelectorAll('[data-dup]').forEach(b => { const on = b.dataset.dup === v; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
+      r.classList.toggle('manca', !v);
+    });
+    const mancano = doppi.filter(d => !scelte.has(d.i)).length;
+    ok.disabled = mancano > 0;
+    ok.innerHTML = mancano ? `Scegli per ${mancano} file` : testoOk(scelte);
+  };
+  m.el.addEventListener('click', e => {
+    const b = e.target.closest('[data-dup]'), all = e.target.closest('[data-dup-all]');
+    if (b) scelte.set(doppi[+b.closest('[data-dup-row]').dataset.dupRow].i, b.dataset.dup);
+    if (all) doppi.forEach(d => scelte.set(d.i, all.dataset.dupAll));
+    if (b || all) sync();
+  });
+  sync();
+  return () => scelte;
+}
+const $$ = (root, sel) => [...root.querySelectorAll(sel)];
+// i doppioni di file sciolti (senza cartelle): solo la finestra delle scelte
+function confermaDoppioni(files, doppi) {
+  return new Promise(res => {
+    let done = false;
+    const m = modal({
+      title: doppi.length === 1 ? 'File già presente' : 'File già presenti',
+      body: doppioniHTML(files, doppi),
+      footer: `<button class="btn ghost" data-close>Annulla</button><button class="btn accent" data-ok></button>`,
+      onClose: () => { if (!done) res(null); },
+    });
+    const ok = $('[data-ok]', m.el), scelte = legaDoppioni(m, doppi, ok, () => `${I.upload} Continua`);
+    ok.onclick = () => { done = true; m.close(); res({ unwrap: false, scelte: scelte() }); };
+  });
+}
+
+// anteprima prima di caricare una cartella: cosa verrà creato e dove (e i file già presenti, con le scelte)
+function confirmPlan(c, files, dirs, destId, doppi = []) {
   const roots = [...new Set([...files.filter(x => x.dirs.length).map(x => x.dirs[0]), ...dirs.map(d => d[0])])];
   const loose = files.filter(x => !x.dirs.length).length;
   const single = roots.length === 1 && !loose ? roots[0] : null;
@@ -121,15 +212,17 @@ function confirmPlan(c, files, dirs, destId) {
     let done = false;
     const m = modal({
       title: single ? `Carica la cartella «${esc(single)}»` : `Carica ${roots.length} cartell${roots.length === 1 ? 'a' : 'e'}`,
-      body: `<p class="muted" style="font-size:13px;line-height:1.5">${files.length} file · ${fmtSize(size)}, ${dest}. Le cartelle vengono ricreate uguali; i file già presenti (stesso nome e stessa dimensione) vengono saltati.</p>
+      body: `<p class="muted" style="font-size:13px;line-height:1.5">${files.length} file · ${fmtSize(size)}, ${dest}. Le cartelle vengono ricreate uguali.</p>
         ${hasSub ? `<label class="plan-opt"><input type="checkbox" id="unwrap" ${norm(single) === norm(c.name) ? 'checked' : ''}><span>Non creare la cartella «${esc(single)}»: metti direttamente le cartelle che contiene</span></label>` : ''}
-        <div class="plan" id="plan">${summary(false)}</div>`,
+        <div class="plan" id="plan">${summary(false)}</div>${doppi.length ? doppioniHTML(files, doppi) : ''}`,
       footer: `<button class="btn ghost" data-close>Annulla</button><button class="btn accent" data-ok>${I.upload} Carica ${files.length} file</button>`,
       onClose: () => { if (!done) res(null); },
     });
     const box = $('#unwrap', m.el), redraw = () => { $('#plan', m.el).innerHTML = summary(!!box?.checked); };
     if (box) { box.onchange = redraw; redraw(); }
-    $('[data-ok]', m.el).onclick = () => { done = true; m.close(); res({ unwrap: !!box?.checked }); };
+    const ok = $('[data-ok]', m.el);
+    const scelte = doppi.length ? legaDoppioni(m, doppi, ok, sc => { const n = files.length - [...sc.values()].filter(v => v === 'salta').length; return `${I.upload} Carica ${n} file`; }) : () => new Map();
+    ok.onclick = () => { done = true; m.close(); res({ unwrap: !!box?.checked, scelte: scelte() }); };
   });
 }
 
@@ -145,12 +238,18 @@ function progress() {
 export async function uploadItems(c, { files, dirs = [] }, { destId = null, topicId = '' } = {}) {
   files = files.filter(x => !JUNK.test(x.file.name));
   if (!files.length && !dirs.length) { toast('Nessun file da caricare in quello che hai trascinato', 'err'); return []; }
-  let unwrap = false;
-  if (dirs.length || files.some(x => x.dirs.length)) {
-    const plan = await confirmPlan(c, files, dirs, destId);
+  // i file già presenti nell'esame (stesso contenuto, o stesso nome con contenuto diverso): si sceglie cosa farne
+  let doppi = [];
+  try { doppi = await cercaDoppioni(c, files); } catch (e) { toast('Non riesco a controllare i doppioni: ' + e.message, 'err'); }
+  let unwrap = false, scelte = new Map();
+  if (dirs.length || files.some(x => x.dirs.length) || doppi.length) {
+    const plan = dirs.length || files.some(x => x.dirs.length) ? await confirmPlan(c, files, dirs, destId, doppi) : await confermaDoppioni(files, doppi);
     if (!plan) return [];
-    unwrap = plan.unwrap;
+    unwrap = plan.unwrap; scelte = plan.scelte;
   }
+  const doppioDi = new Map(doppi.map(d => [d.i, d]));
+  // i nomi già usati nell'esame (per «Tieni entrambi»: «nome (2).pdf»)
+  const usati = new Set(S.materials.filter(m => m.course_id === c.id).map(m => (m.filename || '').toLowerCase()));
   const strip = d => (unwrap ? d.slice(1) : d);
   const cache = new Map(), touched = new Set();
   const ensure = async parts => {
@@ -164,18 +263,31 @@ export async function uploadItems(c, { files, dirs = [] }, { destId = null, topi
     return parent;
   };
   const bar = progress();
-  let ok = 0, skipped = 0, failed = 0;
+  let ok = 0, skipped = 0, failed = 0, replaced = 0, renamed = 0;
   try {
     for (const d of dirs) await ensure(strip(d));          // anche le cartelle vuote
     for (const [i, x] of files.entries()) {
-      const fid = await ensure(strip(x.dirs)), f = x.file;
-      if (S.materials.some(m => m.course_id === c.id && (m.folder_id || null) === (fid || null) && m.filename === f.name && m.size === f.size)) { skipped++; continue; }
+      const f = x.file, d = doppioDi.get(i), scelta = d ? scelte.get(i) || 'salta' : null;
+      if (scelta === 'salta') { skipped++; continue; }
       if (f.size > MAX) { failed++; toast(`${f.name}: troppo grande (max 200 MB)`, 'err'); continue; }
       bar.set(`Carico ${i + 1} di ${files.length} · ${f.name}`);
       try {
-        const qs = new URLSearchParams({ course_id: c.id, topic_id: topicId || '', folder_id: fid || '', title: f.name.replace(/\.[^.]+$/, '') });
-        S.materials.push(await api('upload?' + qs, { method: 'POST', raw: f, headers: { 'X-Filename': encodeURIComponent(f.name), 'X-Mime': f.type || '' } }));
-        ok++;
+        if (scelta === 'sostituisci') {
+          // il file nuovo prende il posto di quello vecchio (che va nel cestino), dov'era e con il suo titolo
+          const qs = new URLSearchParams({ course_id: c.id, replace: d.m.id });
+          const r = await api('upload?' + qs, { method: 'POST', raw: f, headers: { 'X-Filename': encodeURIComponent(f.name), 'X-Mime': f.type || '' } });
+          const k = S.materials.findIndex(m => m.id === d.m.id);
+          if (k >= 0) S.materials[k] = r.material; else S.materials.push(r.material);
+          usati.add(f.name.toLowerCase());
+          replaced++;
+          continue;
+        }
+        const fid = await ensure(strip(x.dirs));
+        const name = scelta === 'entrambi' ? nomeLibero(f.name, usati) : f.name;
+        const qs = new URLSearchParams({ course_id: c.id, topic_id: topicId || '', folder_id: fid || '', title: name.replace(/\.[^.]+$/, '') });
+        S.materials.push(await api('upload?' + qs, { method: 'POST', raw: f, headers: { 'X-Filename': encodeURIComponent(name), 'X-Mime': f.type || '' } }));
+        usati.add(name.toLowerCase());
+        if (scelta === 'entrambi') renamed++; else ok++;
       } catch (e) { failed++; toast(`${f.name}: ${e.message}`, 'err'); }
     }
   } catch (e) {
@@ -184,10 +296,13 @@ export async function uploadItems(c, { files, dirs = [] }, { destId = null, topi
     bar.done();
     changed('materials');
   }
+  // il riepilogo: caricati (con il loro nome), rinominati («nome (2)»), sostituiti, saltati, non riusciti
   const parts = [`${ok} file caricat${ok === 1 ? 'o' : 'i'}`];
-  if (skipped) parts.push(`${skipped} già present${skipped === 1 ? 'e' : 'i'}, saltat${skipped === 1 ? 'o' : 'i'}`);
+  if (renamed) parts.push(`${renamed} rinominat${renamed === 1 ? 'o' : 'i'}`);
+  if (replaced) parts.push(`${replaced} sostituit${replaced === 1 ? 'o' : 'i'}`);
+  if (skipped) parts.push(`${skipped} saltat${skipped === 1 ? 'o' : 'i'}`);
   if (failed) parts.push(`${failed} non riuscit${failed === 1 ? 'o' : 'i'}`);
-  toast(parts.join(' · ') + (failed ? '' : ' ✓'), failed && !ok ? 'err' : '');
+  toast(parts.join(' · ') + (failed ? '' : ' ✓'), failed && !(ok + renamed + replaced) ? 'err' : '', { ms: 6000 });
   if (destId) touched.add(destId);
   return [...touched];
 }

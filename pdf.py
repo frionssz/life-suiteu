@@ -25,6 +25,7 @@ MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", 
 PRINT_CSP = ("default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; "
              "base-uri 'none'; form-action 'none'")
 JOBS = {}            # token -> (html, scadenza): pagine da stampare, servite una sola volta a Chrome
+SERVED = set()       # i token la cui pagina è stata data a Chrome: solo allora il PDF è la dispensa
 JOBS_LOCK = threading.Lock()
 RUN_LOCK = threading.Lock()   # una stampa alla volta: Chrome è pesante
 
@@ -48,6 +49,8 @@ def take_job(token):
         for k in [k for k, (_, exp) in JOBS.items() if exp < now]:
             JOBS.pop(k, None)
         job = JOBS.pop(token, None)
+        if job:
+            SERVED.add(token)
     return job[0] if job else None
 
 
@@ -85,23 +88,31 @@ def render(page_html, port, timeout=120):
     exe = chrome_bin()
     if not exe:
         raise PdfError("Per creare i PDF serve Google Chrome (o Edge, Brave, Chromium) installato sul Mac.")
-    token = secrets.token_urlsafe(24)
-    with JOBS_LOCK:
-        JOBS[token] = (page_html, time.time() + timeout + 30)
+    token = None
     tmp = tempfile.mkdtemp(prefix="ls-pdf-")
     out = os.path.join(tmp, "dispensa.pdf")
     cmd = [exe, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
            "--disable-extensions", "--disable-sync", "--use-mock-keychain", "--password-store=basic",
            f"--user-data-dir={os.path.join(tmp, 'profilo')}",
            "--no-pdf-header-footer", "--generate-pdf-document-outline", "--virtual-time-budget=15000",
-           f"--print-to-pdf={out}", f"http://127.0.0.1:{port}/_print/{token}"]
+           f"--print-to-pdf={out}", ""]
     try:
         with RUN_LOCK:
+            # la pagina si registra solo quando tocca a questa stampa: in coda dietro un'altra non può scadere
+            token = secrets.token_urlsafe(24)
+            with JOBS_LOCK:
+                JOBS[token] = (page_html, time.time() + timeout + 30)
+            cmd[-1] = f"http://127.0.0.1:{port}/_print/{token}"
             try:
                 r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout,
                                    stdin=subprocess.DEVNULL)
             except subprocess.TimeoutExpired:
                 raise PdfError("Chrome ci sta mettendo troppo a creare il PDF. Riprova.")
+        # se la pagina non è mai stata data a Chrome, il PDF contiene la risposta d'errore del server, non la dispensa
+        with JOBS_LOCK:
+            servita = token in SERVED
+        if not servita:
+            raise PdfError("La pagina della dispensa non è arrivata a Chrome: il PDF non è stato salvato. Riprova.")
         if not os.path.isfile(out) or os.path.getsize(out) < 500:
             err = (r.stderr or b"").decode(errors="replace").strip().splitlines()[-1:] or [""]
             raise PdfError(f"Chrome non è riuscito a creare il PDF. {err[0][:200]}".strip())
@@ -110,4 +121,5 @@ def render(page_html, port, timeout=120):
     finally:
         with JOBS_LOCK:
             JOBS.pop(token, None)
+            SERVED.discard(token)
         shutil.rmtree(tmp, ignore_errors=True)

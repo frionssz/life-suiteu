@@ -1,11 +1,15 @@
 // ============ stato condiviso e API ============
-import { toast } from './util.js';
+import { toast, safeColor } from './util.js';
 
 export const S = {
   settings: null, events: [], tasks: [], goals: [], courses: [], topics: [], links: [], folders: [], materials: [], maps: [],
+  // backgrounds (la galleria degli sfondi) arriva con i dati del server; se manca, il server non è ancora aggiornato
   today: {}, ai: {}, weather: null,
 };
 const listeners = new Set();
+// la conversazione del tutor aperta in ogni esame (ai.js → createChat): i file «Creati dal tutor» (dispense, grafici e
+// disegni salvati, anche dai laboratori) ricordano da quale conversazione vengono
+export const convAperte = {};
 export const onChange = fn => listeners.add(fn);
 export const changed = (what) => listeners.forEach(fn => fn(what));
 
@@ -77,5 +81,14 @@ export async function saveSettings(patch) {
   S.settings = s; changed('settings'); return s;
 }
 
-export const catColor = name => (S.settings?.categories || []).find(c => c.name === name)?.color || '#9a8a83';
-export const courseColor = c => c?.color || '#e0705a';
+// Nel tema chiaro i colori predefiniti di materie e categorie si vedono nella loro versione più viva, che regge icone e
+// testi (3,4:1 sul bianco, stessa tinta); quelli scelti a mano restano come sono. Nei dati resta sempre il colore di prima
+const VIVID = {
+  '#e0705a': '#fa4c2d', '#7b61ff': '#8879fa', '#2a7de1': '#2f8bf9', '#3f9c74': '#1c9e6f', '#e2962f': '#c17c19', '#d4508a': '#fb3b99',
+  '#1f9fb0': '#1c99a9', '#8a6d3b': '#b48218',                                                     // materie
+  '#8b5cf6': '#9873fa', '#14b8a6': '#1c9c8d', '#3b82f6': '#4489f9', '#22c55e': '#1ba04b', '#f59e0b': '#c07d19', '#ec4899': '#fb399e',
+  '#94a3b8': '#7e8ca1', '#9a8a83': '#988881',                                                     // categorie dell'agenda
+};
+export const shownColor = col => { col = safeColor(col); return (document.documentElement.dataset.mode !== 'dark' && VIVID[col.toLowerCase()]) || col; };
+export const catColor = name => shownColor((S.settings?.categories || []).find(c => c.name === name)?.color || '#9a8a83');
+export const courseColor = c => shownColor(c?.color || '#e0705a');

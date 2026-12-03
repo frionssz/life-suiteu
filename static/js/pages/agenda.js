@@ -1,5 +1,5 @@
 // ============ AGENDA ============
-import { S, db, catColor, courseColor } from '../store.js';
+import { S, db, catColor, courseColor, shownColor } from '../store.js';
 import { $, $$, esc, I, today, parse, iso, addDays, mondayOf, GIORNI, GIORNI_BREVI, MESI, fmtLong, fmtShort, toMin, nowHM, hexA } from '../util.js';
 import { eventForm, eventView } from '../forms.js';
 import { goalProgress } from './suite.js';
@@ -31,7 +31,7 @@ function monthHTML() {
     const exam = S.courses.find(c => c.exam_date === k);
     h += `<div class="mcell ${d.getMonth() !== a.getMonth() ? 'other' : ''} ${k === t ? 'today' : ''} ${k === st.sel ? 'sel' : ''} ${evs.length ? 'has' : ''}" data-day="${k}">
       <div class="row" style="gap:4px"><span class="n">${d.getDate()}</span>${exam ? `<span class="pill" style="background:${courseColor(exam)};color:#fff;font-size:9.5px;padding:2px 6px">Esame</span>` : ''}${tasks ? `<span class="muted" style="font-size:10.5px;margin-left:auto">${tasks} task</span>` : ''}</div>
-      ${evs.slice(0, 3).map(e => `<div class="ev-chip ${e.done ? 'done' : ''}" data-ev="${e.id}" style="background:${hexA(catColor(e.category), .2)};border-color:${catColor(e.category)}">${e.start && !e.all_day ? `<b>${e.start}</b> ` : ''}${esc(e.title)}</div>`).join('')}
+      ${evs.slice(0, 3).map(e => `<div class="ev-chip ${e.done ? 'done' : ''}" data-ev="${esc(e.id)}" style="background:${hexA(catColor(e.category), .2)};border-color:${catColor(e.category)}">${e.start && !e.all_day ? `<b>${esc(e.start)}</b> ` : ''}${esc(e.title)}</div>`).join('')}
       ${evs.length > 3 ? `<span class="more">+${evs.length - 3} altri</span>` : ''}</div>`;
   }
   return `<div class="month">${h}</div>`;
@@ -54,7 +54,7 @@ function gridHTML(days) {
       ${allday.length ? `<div class="allday">${allday.map(e => `<div class="ev-chip ${e.done ? 'done' : ''}" data-ev="${e.id}" style="background:${hexA(catColor(e.category), .22)};border-color:${catColor(e.category)}">${esc(e.title)}</div>`).join('')}</div>` : ''}</div>`;
     cols += `<div class="daycol" data-slot="${k}" style="height:${24 * HOUR}px">
       ${lanes(evs).map(x => { const c = catColor(x.e.category); return `<div class="blk ${x.e.done ? 'done' : ''}" data-ev="${x.e.id}" style="top:${x.s / 60 * HOUR}px;height:${Math.max(24, (x.f - x.s) / 60 * HOUR - 2)}px;left:calc(${x.lane / x.n * 100}% + 3px);width:calc(${100 / x.n}% - 6px);right:auto;background:${hexA(c, .24)};border-color:${c}">
-        <b>${esc(x.e.title)}</b>${x.e.start}${x.e.end ? '–' + x.e.end : ''}${x.e.location ? '<br>' + esc(x.e.location) : ''}</div>`; }).join('')}
+        <b>${esc(x.e.title)}</b>${esc(x.e.start)}${x.e.end ? '–' + esc(x.e.end) : ''}${x.e.location ? '<br>' + esc(x.e.location) : ''}</div>`; }).join('')}
       ${k === t ? `<div class="nowbar" style="top:${nowM / 60 * HOUR}px"></div>` : ''}</div>`;
   }
   const hours = `<div class="hours hcol">${[...Array(24)].map((_, h) => `<div>${h ? String(h).padStart(2, '0') + ':00' : ''}</div>`).join('')}</div>`;
@@ -102,7 +102,7 @@ function searchHTML() {
   return `<div class="card-h"><h3>Risultati</h3><span class="sub">${n} per “${esc(st.q)}”</span><div class="right"><button class="btn ghost sm" data-clear-q>Chiudi</button></div></div>
     <div class="list scroll" style="flex:1">
       ${goals.map(g => item('Obiettivo', g.title, `${goalProgress(g)}% · ${g.deadline ? 'scadenza ' + fmtShort(g.deadline) : 'senza scadenza'}`, g.deadline ? `data-go="${g.deadline}"` : '')).join('')}
-      ${evs.map(e => item('Evento', e.title, `${fmtShort(e.date)} ${parse(e.date).getFullYear()}${e.start ? ' · ' + e.start : ''}${e.location ? ' · ' + hl(e.location, st.q.trim()) : ''}`, `data-go="${e.date}"`)).join('')}
+      ${evs.map(e => item('Evento', e.title, `${fmtShort(e.date)} ${parse(e.date).getFullYear()}${e.start ? ' · ' + esc(e.start) : ''}${e.location ? ' · ' + hl(e.location, st.q.trim()) : ''}`, `data-go="${esc(e.date)}"`)).join('')}
       ${tasks.map(x => item('Attività', x.title, `${x.done ? 'completata' : 'aperta'}${x.due ? ' · ' + fmtShort(x.due) : ''}`, x.due ? `data-go="${x.due}"` : '')).join('')}
       ${courses.map(c => item('Corso', c.name, c.exam_date ? 'esame ' + fmtShort(c.exam_date) : 'nessuna data d\'esame', c.exam_date ? `data-go="${c.exam_date}"` : '')).join('')}
       ${n ? '' : '<div class="empty">Nessun risultato.</div>'}
@@ -118,7 +118,7 @@ export function render(view) {
         <div class="seg" data-viewmode>${['mese', 'settimana', 'giorno'].map(m => `<button data-m="${m}" class="${m === st.mode ? 'on' : ''}">${m[0].toUpperCase() + m.slice(1)}</button>`).join('')}</div>
         <label class="search">${I.search}<input class="in" id="agq" placeholder="Cerca eventi, obiettivi, attività…" value="${esc(st.q)}" autocomplete="off"></label>
       </div>
-      <div class="cat-filter">${cats.map(c => `<button data-cat="${esc(c.name)}" class="${st.hidden.has(c.name) ? 'off' : ''}"><span class="dot" style="background:${c.color}"></span>${esc(c.name)}</button>`).join('')}</div>
+      <div class="cat-filter">${cats.map(c => `<button data-cat="${esc(c.name)}" class="${st.hidden.has(c.name) ? 'off' : ''}"><span class="dot" style="background:${shownColor(c.color)}"></span>${esc(c.name)}</button>`).join('')}</div>
       <div id="calbody" style="flex:1;display:flex;flex-direction:column;min-height:0">${calendarHTML()}</div>
     </section>
     <aside class="day-panel glass" id="daypanel">${dayPanelHTML()}</aside>`;

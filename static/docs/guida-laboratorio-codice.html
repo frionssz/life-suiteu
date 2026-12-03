@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="it"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guida al laboratorio codice</title>
+<!-- Sorgente della guida in PDF (guida-laboratorio-codice.pdf, accanto). Dopo una modifica il PDF si rigenera con
+     «python3 strumenti/crea-guida-codice.py» (vedi LEGGIMI.md): rifà anche i numeri di pagina dell'indice. -->
+<link rel="stylesheet" href="/css/dispensa.css">
+<style>
+:root { --accent: #5856d6 }
+@page { @bottom-left { content: "Life Suite · Guida al laboratorio codice" } }
+@media screen { body { max-width: 780px; margin: 40px auto 80px; padding: 0 22px } }
+
+body { hyphens: manual }
+.doc { padding-right: .5mm }   /* i bordi dei riquadri larghi quanto il testo non vengono tagliati in stampa */
+.doc pre { hyphens: none }
+.doc pre.lunga { font-size: 6.9pt; white-space: pre }   /* una riga intera: copiata dal PDF resta un comando solo */
+.doc :is(p, li) > code { white-space: nowrap }
+.doc h2.np { break-before: page; page-break-before: always }
+.doc table.rompi { break-inside: auto }
+.doc table.rompi tr { break-inside: avoid }
+.doc h3 { scroll-margin-top: 20px }
+.doc kbd { font: 8.2pt var(--mono); border: 1px solid #d9d3ca; border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: #faf8f5; white-space: nowrap }
+.doc .ui { font-family: var(--sans); font-size: .93em; font-weight: 600; white-space: nowrap }
+.doc pre.sh { position: relative; padding-top: 6.2mm }
+.doc pre.sh::before { content: attr(data-t); position: absolute; top: 1.8mm; left: 4mm; font: 600 6.6pt/1 var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3) }
+.doc .lead { font-size: 11.4pt; color: var(--ink-2); margin-bottom: 5mm }
+.doc td code, .doc th code { font-size: 8.2pt }
+.doc table.tight td, .doc table.tight th { padding: 1.5mm 2.6mm }
+.doc td.n { white-space: nowrap; font-weight: 600 }
+
+/* indice */
+.toc { margin: 2mm 0 6mm; font: 10pt/1.4 var(--sans); border-top: 1px solid var(--hair) }
+.toc a { display: flex; align-items: baseline; gap: 2mm; padding: 1.5mm 0; border-bottom: 1px solid var(--hair); color: var(--ink); text-decoration: none }
+.toc a.sub { padding: .8mm 0 .8mm 7mm; font-size: 9pt; color: var(--ink-2); border-bottom-style: dotted }
+.toc b { color: var(--accent); min-width: 5mm }
+.toc .dots { flex: 1; border-bottom: 1px dotted #cfc8bd; transform: translateY(-1.2mm) }
+.toc .pg { font-variant-numeric: tabular-nums; color: var(--ink-3); min-width: 5mm; text-align: right }
+
+/* dove gira ogni linguaggio */
+.dove { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm; margin: 3mm 0 5mm; break-inside: avoid }
+.dove > div { border: 1px solid var(--hair); border-radius: 9px; padding: 3.2mm 4mm; font: 9.2pt/1.45 var(--sans); color: var(--ink-2) }
+.dove h4 { margin: 0 0 1.5mm !important; font: 650 10.4pt/1.25 var(--sans) !important; color: var(--ink) !important }
+.dove .tag { display: inline-block; font: 700 6.8pt/1 var(--sans); letter-spacing: .1em; text-transform: uppercase; padding: 1.2mm 2mm; border-radius: 20px; margin-bottom: 2mm }
+.dove .py .tag { background: #e7f6ec; color: #15803d }
+.dove .cc .tag { background: #eceafd; color: #4c49c4 }
+.dove ul { margin: 1.5mm 0 0 !important; padding-left: 4.5mm !important }
+.dove li { margin: 0 0 .8mm !important }
+
+/* passi numerati */
+.doc ol.passi { list-style: none; padding-left: 0; counter-reset: p }
+.doc ol.passi > li { counter-increment: p; position: relative; padding-left: 8mm; margin-bottom: 2.2mm }
+.doc ol.passi > li::before { content: counter(p); position: absolute; left: 0; top: .2mm; width: 5.2mm; height: 5.2mm; border-radius: 50%; background: var(--accent); color: #fff; font: 700 7.6pt/5.2mm var(--sans); text-align: center }
+
+/* le tre strade su Windows */
+.scelta { border: 1px solid var(--hair); border-radius: 9px; padding: 3mm 4.5mm 1.5mm; margin: 0 0 3.5mm; break-inside: avoid }
+.scelta h4 { margin: 0 0 1.5mm !important; color: var(--ink) !important }
+.scelta h4 small { font-weight: 500; color: var(--ink-3); font-size: 8.6pt }
+.doc .nota { font: 8.8pt/1.45 var(--sans); color: var(--ink-3) }
+.doc .problema { break-inside: avoid; margin-bottom: 4mm }
+.doc .problema h3 { margin-top: 4.5mm }
+</style></head>
+<body>
+<header class="cover">
+  <div class="kicker"><span>Life Suite</span><span>Guida</span></div>
+  <h1>Laboratorio codice</h1>
+  <div class="byline">Come funziona, avvertenze, installare i compilatori, primi passi e problemi comuni · aggiornata al 1 dicembre 2026</div>
+</header>
+<main class="doc">
+
+<p class="lead">Il Laboratorio codice è un editor con una console, al centro del Tutor AI di un esame: scrivi il programma, lo esegui, rispondi alle sue domande e, se qualcosa non va, chiedi al tutor. Python gira nel browser; C e C++ sul computer dove gira la Life Suite. Questa guida spiega come funziona, cosa fare prima di eseguire codice C e C++ e come installare quello che serve.</p>
+
+<nav class="toc" aria-label="Indice">
+  <a href="#come"><b>1</b>Come funziona<span class="dots"></span><span class="pg" data-pg="come">1</span></a>
+  <a href="#avvertenze"><b>2</b>Avvertenze<span class="dots"></span><span class="pg" data-pg="avvertenze">3</span></a>
+  <a href="#installare"><b>3</b>Installare i compilatori<span class="dots"></span><span class="pg" data-pg="installare">5</span></a>
+  <a class="sub" href="#mac">macOS<span class="dots"></span><span class="pg" data-pg="mac">5</span></a>
+  <a class="sub" href="#windows">Windows<span class="dots"></span><span class="pg" data-pg="windows">5</span></a>
+  <a class="sub" href="#linux">Linux<span class="dots"></span><span class="pg" data-pg="linux">7</span></a>
+  <a class="sub" href="#octave">Octave<span class="dots"></span><span class="pg" data-pg="octave">7</span></a>
+  <a href="#primi"><b>4</b>Primi passi<span class="dots"></span><span class="pg" data-pg="primi">8</span></a>
+  <a href="#problemi"><b>5</b>Problemi comuni<span class="dots"></span><span class="pg" data-pg="problemi">10</span></a>
+</nav>
+
+<!-- ============================================================ 1 -->
+<h2 id="come">1. Come funziona</h2>
+
+<p>Il laboratorio si attiva esame per esame, per esempio per Programmazione o Calcolo numerico: in <span class="ui">Modifica esame</span> attivi <span class="ui">Laboratorio codice</span> e scegli i linguaggi. Poi, nel Tutor AI, lo accendi e lo spegni dall'interruttore nel pannello a destra. Spento, l'esame resta com'era.</p>
+
+<h3>Dove gira ogni linguaggio</h3>
+<div class="dove">
+  <div class="py"><span class="tag">Nel browser</span><h4>Python</h4>
+    Python 3.14 compilato per il browser (Pyodide), con <strong>numpy</strong> e <strong>matplotlib</strong>.
+    <ul><li>Gira nella pagina che hai aperto: sul Mac, sull'iPad o sul telefono.</li>
+    <li>È isolato dal computer: non vede i tuoi file e non va in rete.</li>
+    <li>Funziona anche senza internet: tutto arriva dalla Life Suite.</li></ul></div>
+  <div class="cc"><span class="tag">Sul computer della Life Suite</span><h4>C e C++</h4>
+    Compilati con il compilatore installato sul computer (clang, gcc o Visual Studio) ed eseguiti lì.
+    <ul><li>Si avviano solo dal computer dove gira la Life Suite.</li>
+    <li>Girano con limiti di tempo, memoria e output; su macOS anche isolati.</li>
+    <li>Prima va spuntata «Ho letto le avvertenze».</li></ul></div>
+</div>
+
+<p><strong>Octave</strong> (il linguaggio simile a MATLAB) girerà anch'esso sul computer della Life Suite, con le stesse regole di C e C++. In questa versione non è ancora attivo: la sezione 3 spiega già come installarlo.</p>
+
+<h3>Tutto passa dalla console</h3>
+<p>Al centro del tutor compaiono due parti, una sopra l'altra: l'<strong>editor</strong>, con i file in schede, e la <strong>console</strong>, dove arrivano l'output e gli errori e dove rispondi alle domande del programma. Su una finestra stretta o sul telefono, <span class="ui">Apri l'editor</span> nel pannello apre le stesse due parti a tutto schermo.</p>
+<p>Qualunque linguaggio usi, l'output, gli errori e l'input passano sempre dalla console della Life Suite: non si apre nessuna finestra del Terminale. Quando il programma chiede un valore (<code>input()</code> in Python, <code>scanf</code> in C, <code>cin</code> in C++), l'esecuzione si ferma e la console aspetta la tua risposta, come nel Terminale. Le risposte restano accanto alle domande.</p>
+
+<h3>Perché C e C++ solo da quel computer</h3>
+<p>Un programma C o C++ è un programma vero, che gira sul computer con i tuoi permessi. La Life Suite si può aprire anche dal telefono o da un altro dispositivo della stessa rete: se C e C++ si potessero avviare da lì, chi conosce il PIN, o un sito web malevolo aperto nel browser, potrebbe far girare programmi sul tuo computer. Per questo il server li accetta solo se la richiesta arriva dal computer stesso e dalla pagina della Life Suite. Dagli altri dispositivi il pulsante <span class="ui">Avvia</span> per C e C++ è disattivato e lo spiega; Python invece funziona ovunque, perché gira nel browser di chi lo usa.</p>
+
+<h3>Dove restano i file</h3>
+<p>Mentre scrivi, i file restano in questo browser: se chiudi la pagina li ritrovi. Per tenerli davvero, e per aprirli da un altro dispositivo, usa <span class="ui">Salva</span>: finiscono nei materiali dell'esame, nella cartella «Programmi» (sezione 4).</p>
+
+<!-- ============================================================ 2 -->
+<h2 id="avvertenze" class="np">2. Avvertenze</h2>
+
+<blockquote class="co-att"><span class="co-label">Prima di eseguire C e C++</span>
+Il laboratorio esegue sul tuo computer i programmi che scrivi o che incolli. Leggi questa sezione, poi spunta <span class="ui">Ho letto le avvertenze</span> nel riquadro del laboratorio: finché la spunta manca, C e C++ (e in futuro Octave) non partono. Python no, perché gira isolato nel browser.</blockquote>
+
+<h3>I programmi girano con i tuoi permessi</h3>
+<p>Un programma C o C++ può fare quello che puoi fare tu sul computer: in generale può creare, modificare o cancellare file. Per ridurre il rischio:</p>
+<ul>
+  <li><strong>Su macOS</strong> il laboratorio esegue ogni programma dentro un isolamento del sistema (<code>sandbox-exec</code>): niente rete, scrittura solo nella sua cartella temporanea, che viene cancellata alla fine, nessuna lettura della tua cartella utente (Documenti, Scrivania, Download e dati della Life Suite) e nessun altro programma: <code>system()</code>, <code>popen()</code> e <code>exec…()</code> non avviano shell, comandi o app (<code>open</code>, osascript). <code>fork()</code> invece funziona. Nel pannello lo vedi scritto: «isolamento macOS attivo».</li>
+  <li><strong>Su Windows e Linux</strong> valgono solo i limiti qui sotto: un programma può leggere e scrivere i tuoi file come faresti tu.</li>
+  <li>Ogni esecuzione parte in una cartella temporanea nuova, con un ambiente ripulito, e mai dentro i dati della Life Suite.</li>
+</ul>
+
+<h3>Esegui solo codice che capisci</h3>
+<p>Vale anche per il codice proposto dal tutor. Niente parte da solo: un blocco di codice della chat si apre nell'editor e resta lì finché non premi <span class="ui">Avvia</span>. Prima di avviare, guarda se il programma cancella o sovrascrive file (<code>remove</code>, <code>rename</code>, <code>fopen(…, "w")</code>), lancia comandi (<code>system</code>, <code>popen</code>), crea processi in un ciclo (<code>fork</code>) o si collega alla rete. Se non sei sicuro, chiedi al tutor che cosa fa.</p>
+
+<h3>I limiti</h3>
+<p>Ogni programma C e C++ ha dei limiti. Quando ne supera uno viene fermato e la console dice quale.</p>
+<table class="tight rompi">
+  <thead><tr><th>Limite</th><th>Valore</th><th>Cosa vuol dire</th></tr></thead>
+  <tr><td class="n">Calcolo (CPU)</td><td>10 s</td><td>Tempo di calcolo vero. Si cambia nel pannello: 5, 10, 30 o 60 s. <strong>Il tempo in cui il programma aspetta il tuo input non conta.</strong></td></tr>
+  <tr><td class="n">Attesa dell'input</td><td>10 minuti</td><td>Se il programma aspetta una risposta per più di 10 minuti viene fermato.</td></tr>
+  <tr><td class="n">Durata totale</td><td>30 minuti</td><td>Anche con le risposte date, un'esecuzione dura al massimo mezz'ora.</td></tr>
+  <tr><td class="n">Output</td><td>2 MB</td><td>Circa 30.000 righe. Di solito vuol dire un ciclo che stampa senza fermarsi.</td></tr>
+  <tr><td class="n">Memoria</td><td>512 MB</td><td>Memoria usata dal programma mentre gira.</td></tr>
+  <tr><td class="n">File scritti</td><td>10 MB</td><td>Nella cartella temporanea, che viene cancellata alla fine.</td></tr>
+  <tr><td class="n">Processi</td><td>64 in più</td><td><code>fork()</code> funziona (serve negli esercizi di Sistemi operativi), ma non può riempire il computer di processi.</td></tr>
+  <tr><td class="n">Compilazione</td><td>30 s</td><td>Una compilazione più lunga viene fermata.</td></tr>
+  <tr><td class="n">Esecuzioni</td><td>una alla volta</td><td>Un secondo programma parte solo quando il primo è finito o fermato.</td></tr>
+</table>
+<p class="nota">Su Windows valgono i limiti di calcolo, attesa, durata, output, compilazione ed esecuzioni; quelli su memoria, file scritti e processi solo su macOS e Linux.</p>
+
+<h3>Ferma e chiusura della pagina</h3>
+<p><span class="ui">Ferma</span> chiude il programma e tutti i processi che ha creato. Lo stesso succede se chiudi la pagina o cambi pagina. Se la pagina smette di dare segni di vita per 3 minuti (per esempio il computer va in stop), il server chiude il programma da solo. Quando la Life Suite si riavvia, chiude i programmi rimasti e cancella le loro cartelle temporanee.</p>
+
+<h3>Solo da questo computer</h3>
+<p>C e C++ non si eseguono dal telefono, dall'iPad o da un altro computer della rete, neanche con il PIN: il server rifiuta la richiesta. Lì Python funziona normalmente.</p>
+
+<h3>Niente finestre grafiche</h3>
+<p>I programmi con finestre (tkinter o turtle in Python, SDL, OpenGL o le finestre di Windows in C e C++) non sono supportati: il laboratorio ha solo la console. I grafici di matplotlib invece compaiono nella console come immagini.</p>
+
+<!-- ============================================================ 3 -->
+<h2 id="installare" class="np">3. Installare i compilatori</h2>
+
+<p>Python non ha bisogno di niente: è già dentro la Life Suite. Per C e C++ serve un compilatore sul computer dove gira la Life Suite. Il laboratorio lo cerca da solo all'avvio: prova ogni compilatore che trova compilando ed eseguendo un piccolo programma, e usa il primo che funziona davvero. Nel pannello del tutor vedi il risultato, per esempio «Apple clang 21.0.0 trovato ✓».</p>
+<p>Dopo aver installato un compilatore, premi <span class="ui">Controlla di nuovo</span> nel pannello, oppure riavvia la Life Suite.</p>
+
+<h3 id="mac">macOS</h3>
+<p>Su macOS il compilatore è <strong>clang</strong> di Apple, nei <em>Command Line Tools</em>: un pacchetto gratuito di Apple, molto più leggero di Xcode.</p>
+<ol class="passi">
+  <li>Apri il Terminale (Applicazioni › Utility › Terminale) e scrivi:
+<pre class="sh" data-t="Terminale">xcode-select --install</pre></li>
+  <li>Nella finestra che compare premi <span class="ui">Installa</span> e accetta la licenza. Ci vogliono alcuni minuti.</li>
+  <li>Controlla che funzioni:
+<pre class="sh" data-t="Terminale">clang --version</pre>
+  Deve rispondere con una riga come <code>Apple clang version 21.0.0</code>.</li>
+</ol>
+<p><strong>Se hai anche Xcode.</strong> Dopo un aggiornamento di macOS o di Xcode può capitare che <code>clang</code> nel Terminale non riesca più a creare i programmi (errori del tipo <code>ld: library not found</code> o sull'SDK). Il laboratorio non ne risente, perché sceglie da solo il compilatore che funziona. Per sistemare anche il Terminale:</p>
+<pre class="sh" data-t="Terminale">sudo xcode-select -s /Library/Developer/CommandLineTools</pre>
+<p class="nota">In alternativa puoi installare gcc con Homebrew (<code>brew install gcc</code>, istruzioni per Homebrew su brew.sh): il laboratorio lo usa se clang non c'è.</p>
+
+<h3 id="windows">Windows</h3>
+<p>Su Windows le strade sono tre. Se non sai quale scegliere, prendi la <strong>3, Visual Studio Build Tools</strong>: è la più completa e non richiede di modificare il PATH.</p>
+
+<div class="scelta"><h4>1 · MinGW-w64 (gcc) <small>leggero, il più simile a Linux</small></h4>
+<ol class="passi">
+  <li>Installa MSYS2 da msys2.org, oppure da PowerShell: <code>winget install MSYS2.MSYS2</code></li>
+  <li>Apri <span class="ui">MSYS2 UCRT64</span> dal menu Start e scrivi:
+<pre class="sh" data-t="MSYS2 UCRT64">pacman -S mingw-w64-ucrt-x86_64-gcc</pre></li>
+  <li>Aggiungi <code>C:\msys64\ucrt64\bin</code> al PATH (vedi sotto).</li>
+</ol>
+<p class="nota">Con MinGW la Modalità studio non è disponibile: gcc su Windows non ha AddressSanitizer.</p></div>
+
+<div class="scelta"><h4>2 · LLVM (clang) <small>lo stesso compilatore di macOS</small></h4>
+<ol class="passi">
+  <li>Da PowerShell: <code>winget install LLVM.LLVM</code>, oppure l'installatore da github.com/llvm/llvm-project/releases.</li>
+  <li>Aggiungi <code>C:\Program Files\LLVM\bin</code> al PATH (l'installatore lo propone).</li>
+  <li>clang su Windows usa le librerie di Visual Studio: installa anche i Build Tools (strada 3).</li>
+</ol>
+<p class="nota">La Modalità studio dipende dalla configurazione: il laboratorio la prova da solo e, se non funziona, nel pannello scrive «senza Modalità studio».</p></div>
+
+<div class="scelta"><h4>3 · Visual Studio Build Tools (cl) <small>consigliata</small></h4>
+<ol class="passi">
+  <li>Scarica <span class="ui">Build Tools per Visual Studio</span> dal sito di Microsoft (visualstudio.microsoft.com, sezione Download), oppure da PowerShell:
+<pre class="sh lunga" data-t="PowerShell">winget install Microsoft.VisualStudio.2022.BuildTools `
+  --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"</pre></li>
+  <li>Se usi l'installatore, scegli il carico di lavoro <span class="ui">Sviluppo di applicazioni desktop con C++</span>.</li>
+  <li>Non serve toccare il PATH: il laboratorio trova i Build Tools da solo.</li>
+</ol>
+<p class="nota">Differenze: la Modalità studio ha solo AddressSanitizer (non i controlli sui comportamenti non definiti); C99 viene compilato come C11 e C++11 come C++14, gli standard più vecchi che Visual Studio conosce.</p></div>
+
+<p><strong>Aggiungere una cartella al PATH.</strong> Cerca «variabili d'ambiente» nel menu Start e apri <span class="ui">Modifica le variabili d'ambiente relative al sistema</span>. Premi <span class="ui">Variabili d'ambiente…</span>, seleziona <code>Path</code> tra le variabili dell'utente, poi <span class="ui">Modifica</span> › <span class="ui">Nuovo</span>, incolla la cartella e conferma con OK. Poi chiudi e riapri PowerShell e la Life Suite: il PATH nuovo vale solo per i programmi aperti dopo.</p>
+<p><strong>Controlla che funzioni</strong>, in una finestra nuova di PowerShell:</p>
+<pre class="sh" data-t="PowerShell">gcc --version      # MinGW
+clang --version    # LLVM</pre>
+<p>Per i Build Tools apri <span class="ui">Developer PowerShell for VS 2022</span> dal menu Start e scrivi <code>cl</code>: deve rispondere con la versione del compilatore Microsoft.</p>
+<p class="nota">Su Windows e Linux il laboratorio non ha l'isolamento di macOS: valgono solo i limiti della sezione 2. Le istruzioni per questi sistemi sono complete, ma il laboratorio è stato provato solo su macOS.</p>
+
+<h3 id="linux">Linux</h3>
+<p>Installa gcc (o clang) dal gestore di pacchetti della tua distribuzione:</p>
+<pre class="sh" data-t="Terminale"># Debian, Ubuntu, Mint
+sudo apt update && sudo apt install build-essential
+
+# Fedora
+sudo dnf install gcc gcc-c++ libasan libubsan
+
+# Arch
+sudo pacman -S gcc</pre>
+<p>Controlla con <code>gcc --version</code> e <code>g++ --version</code>. Se preferisci clang: <code>sudo apt install clang</code> (o <code>dnf</code>, <code>pacman</code>). Il laboratorio usa gcc se c'è, altrimenti clang.</p>
+
+<h3 id="octave">Octave</h3>
+<p>Octave è un linguaggio libero quasi uguale a MATLAB. Nel laboratorio non è ancora attivo: queste istruzioni servono per prepararlo.</p>
+<table class="tight">
+  <tr><th>Sistema</th><th>Come installarlo</th></tr>
+  <tr><td class="n">macOS</td><td>Con Homebrew (brew.sh): <code>brew install octave</code></td></tr>
+  <tr><td class="n">Windows</td><td>L'installatore da octave.org/download, oppure <code>winget install GNU.Octave</code>. Poi aggiungi al PATH la cartella <code>mingw64\bin</code> dentro quella di Octave.</td></tr>
+  <tr><td class="n">Linux</td><td><code>sudo apt install octave</code>, <code>sudo dnf install octave</code> oppure <code>flatpak install flathub org.octave.Octave</code></td></tr>
+</table>
+<p>Controlla con <code>octave-cli --version</code> nel Terminale o in PowerShell.</p>
+
+<!-- ============================================================ 4 -->
+<h2 id="primi" class="np">4. Primi passi</h2>
+
+<h3>Attivare il laboratorio</h3>
+<ol class="passi">
+  <li>Apri l'esame in Studio, premi <span class="ui">Modifica esame</span> e attiva <span class="ui">Laboratorio codice</span>. Scegli i linguaggi: Python, C e C++ o tutti e due.</li>
+  <li>Per C e C++ leggi le avvertenze (sezione 2) e spunta <span class="ui">Ho letto le avvertenze</span>. Lo puoi fare anche dopo, dal pannello del tutor.</li>
+  <li>Nel Tutor AI dell'esame l'editor compare al centro. Se l'esame ha più laboratori (circuiti, molecole, codice), passi dall'uno all'altro con la scelta in alto.</li>
+</ol>
+
+<h3>Scrivere</h3>
+<ul>
+  <li><strong>Linguaggio</strong>: il primo menu della barra. Ogni linguaggio tiene i suoi file: passando da C a Python e ritorno non perdi niente.</li>
+  <li><strong>File</strong>: <span class="ui">+</span> crea un file nuovo, un doppio clic sul nome lo rinomina, <span class="ui">✕</span> lo chiude (con <span class="ui">Annulla</span> se ti sbagli). Un progetto può avere più file, per esempio <code>main.c</code>, <code>lista.h</code> e <code>lista.c</code>, oppure un file di dati come <code>dati.txt</code> che il programma legge.</li>
+  <li><strong>Standard</strong>: per C da C99 a C23 (normale C17), per C++ da C++11 a C++23 (normale C++20).</li>
+  <li><strong>Studio</strong>: la Modalità studio controlla gli errori di memoria mentre il programma gira (indici fuori da un array, memoria usata dopo <code>free</code>, overflow degli interi…). Il programma è più lento, ma l'errore indica la riga esatta.</li>
+  <li>Cerca e sostituisci con <kbd>⌘F</kbd> (<kbd>Ctrl+F</kbd> su Windows e Linux); annulla e ripeti con <kbd>⌘Z</kbd> e <kbd>⇧⌘Z</kbd>.</li>
+</ul>
+
+<h3>Eseguire</h3>
+<p>Premi <span class="ui">Avvia</span> oppure <kbd>⌘ Invio</kbd> (<kbd>Ctrl+Invio</kbd>). In alto nella console vedi lo stato: <em>In esecuzione</em>, <em>In attesa di input</em>, poi <em>Terminato · CPU 0,02 s</em> o il codice d'uscita se il programma è finito con un errore. <span class="ui">Ferma</span> lo interrompe in qualsiasi momento.</p>
+<p>La prima volta che avvii Python la console scrive «Carico Python…»; se il programma usa numpy o matplotlib, li carica al primo <code>import</code>. Con C e C++ vedi prima la compilazione, poi l'esecuzione.</p>
+
+<h3>Rispondere all'input</h3>
+<ul>
+  <li>Quando il programma chiede un valore, in fondo alla console c'è il campo per la risposta, già pronto: scrivi e premi <kbd>Invio</kbd>. La risposta resta accanto alla domanda, in grassetto e con il segno ⏎.</li>
+  <li><kbd>Ctrl+D</kbd> o <span class="ui">Fine input</span> dicono al programma che l'input è finito: serve ai cicli come <code>while (scanf("%d", &amp;x) == 1)</code>.</li>
+  <li><span class="ui">Input preparato</span> (il pulsante con la lista, in alto nella console): scrivi i valori prima di avviare, uno per riga. Il programma li legge in ordine e nella console sono segnati come «preparato». Quando finiscono, rispondi tu.</li>
+</ul>
+
+<h3>Leggere gli errori</h3>
+<ul>
+  <li>Gli errori sono in rosso e quelli del compilatore sono anche sottolineati nell'editor. Un clic su un riferimento come <code>main.c:7:12</code> (o <code>File "main.py", line 7</code>) porta alla riga giusta e la evidenzia.</li>
+  <li>Se il programma si blocca per un errore grave, la console lo spiega a parole. Per esempio «Segmentation fault» vuol dire un accesso a una zona di memoria non valida: di solito un indice sbagliato o un puntatore non inizializzato. Con la Modalità studio vedi anche la riga.</li>
+  <li>Un programma C che finisce con un codice diverso da 0 (<code>return 1</code>) viene segnalato come «Errore · codice 1».</li>
+</ul>
+
+<h3>Salvare</h3>
+<ul>
+  <li><span class="ui">Salva</span> (<kbd>⌘S</kbd>) la prima volta chiede il nome. Un file solo va nei materiali dell'esame in «Programmi/<em>nome</em>.c»; un progetto di più file va nella cartella «Programmi/<em>nome</em>/».</li>
+  <li>I salvataggi dopo aggiornano gli stessi file. La versione di prima va nel Cestino delle impostazioni: se la ripristini, torna come file a parte. <span class="ui">Salva come nuovo</span> crea un altro programma.</li>
+  <li><span class="ui">I miei programmi</span>, nel pannello del tutor, li elenca tutti, con la ricerca. Nei materiali, i file di codice hanno il pulsante <span class="ui">Apri nel laboratorio</span>.</li>
+</ul>
+
+<h3>Chiedere aiuto al tutor</h3>
+<ul>
+  <li><span class="ui">Spiega l'errore</span> compare nella console quando qualcosa va storto: manda al tutor il codice e l'errore, e lui spiega cosa è successo e come correggerlo.</li>
+  <li>Il pulsante con il simbolo del codice, accanto alla casella per scrivere al tutor, allega al messaggio successivo i file aperti e l'ultima console, comprese le tue risposte.</li>
+  <li>I blocchi di codice del tutor hanno <span class="ui">Apri nel laboratorio</span>: copia il codice nell'editor e non lo esegue.</li>
+  <li>Il tutor non esegue il codice: se ti dice cosa stamperà un programma, è una previsione. Per esserne sicuro, avvialo.</li>
+</ul>
+
+<!-- ============================================================ 5 -->
+<h2 id="problemi" class="np">5. Problemi comuni</h2>
+
+<div class="problema"><h3>«Nessun compilatore C o C++ trovato»</h3>
+<p>Sul computer manca un compilatore, oppure la Life Suite non lo vede. Installalo come spiega la sezione 3, poi premi <span class="ui">Controlla di nuovo</span> nel pannello. Su Windows, se il compilatore funziona in PowerShell ma il laboratorio non lo trova, chiudi e riapri la Life Suite: legge il PATH solo all'avvio. Su macOS, se <code>clang --version</code> dice che mancano gli strumenti, ripeti <code>xcode-select --install</code>.</p></div>
+
+<div class="problema"><h3>Avvia è disattivato per C e C++</h3>
+<p>Il pulsante dice il motivo. Le cause possibili sono tre: manca la spunta <span class="ui">Ho letto le avvertenze</span>, stai usando un altro dispositivo e non il computer della Life Suite, oppure non c'è un compilatore.</p></div>
+
+<div class="problema"><h3>Il programma non finisce mai</h3>
+<ul>
+  <li>Se lo stato è <em>In attesa di input</em>, il programma aspetta una risposta: scrivila nel campo in fondo alla console. Se legge «fino alla fine dell'input», premi <kbd>Ctrl+D</kbd> o <span class="ui">Fine input</span>.</li>
+  <li>Se lo stato è <em>In esecuzione</em> e non succede niente, probabilmente c'è un ciclo che non finisce: premi <span class="ui">Ferma</span>. Con C e C++ il programma viene comunque fermato al limite di calcolo (normalmente 10 s), con il messaggio «Superato il limite di 10 s di calcolo».</li>
+  <li>Un errore classico in C: <code>scanf("%d", &amp;x)</code> che riceve una lettera non la consuma e il ciclo la rilegge all'infinito. Controlla il valore restituito da <code>scanf</code>.</li>
+</ul></div>
+
+<div class="problema"><h3>Caratteri strani nell'output</h3>
+<ul>
+  <li>Simboli come <code>�</code> o lettere a caso: spesso è una stringa non terminata da <code>'\0'</code> o una variabile non inizializzata. La Modalità studio aiuta a trovare la riga.</li>
+  <li>Le lettere accentate in C occupano due byte: <code>strlen("città")</code> vale 6, e stampare un carattere alla volta le spezza. Per gli esercizi, meglio evitarle nelle stringhe da elaborare.</li>
+  <li>I file del laboratorio sono sempre in UTF-8, quindi gli accenti nei <code>printf</code> si vedono bene.</li>
+</ul></div>
+
+<div class="problema"><h3>Python è lento al primo avvio</h3>
+<p>La prima volta che apri il laboratorio, il browser carica Python (circa 14 MB) dalla Life Suite: qualche secondo sul Mac, di più sul telefono. Le volte dopo usa la copia che ha già. numpy e matplotlib si caricano solo quando il programma li importa. Se fermi Python durante un calcolo, si riavvia da solo in un paio di secondi.</p></div>
+
+<div class="problema"><h3>«C'è già un programma in esecuzione»</h3>
+<p>C e C++ girano un programma alla volta. Forse ce n'è uno aperto in un'altra scheda o in un altro esame: fermalo lì. Se hai chiuso quella pagina, il programma si chiude da solo entro 3 minuti.</p></div>
+
+</main></body></html>

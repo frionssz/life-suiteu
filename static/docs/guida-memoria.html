@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="it"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guida alla Memoria</title>
+<!-- Sorgente della guida in PDF (guida-memoria.pdf, accanto). Dopo una modifica il PDF si rigenera con
+     «python3 strumenti/crea-guida-memoria.py» (vedi LEGGIMI.md): rifà anche i numeri di pagina dell'indice. -->
+<link rel="stylesheet" href="/css/dispensa.css">
+<style>
+:root { --accent: #8e3fd8 }
+@page { @bottom-left { content: "Life Suite · Guida alla Memoria" } }
+@media screen { body { max-width: 780px; margin: 40px auto 80px; padding: 0 22px } }
+body { hyphens: manual }
+.doc { padding-right: .5mm }
+.doc h2.np { break-before: page; page-break-before: always }
+.doc table.rompi { break-inside: auto }
+.doc table.rompi tr { break-inside: avoid }
+.doc kbd { font: 8.2pt var(--mono); border: 1px solid #d9d3ca; border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: #faf8f5; white-space: nowrap }
+.doc .ui { font-family: var(--sans); font-size: .93em; font-weight: 600; white-space: nowrap }
+.doc .lead { font-size: 11.4pt; color: var(--ink-2); margin-bottom: 5mm }
+.doc table.tight td, .doc table.tight th { padding: 1.5mm 2.6mm }
+.doc td.n { white-space: nowrap; font-weight: 600 }
+.doc :is(p, li) > code { white-space: nowrap }
+/* indice */
+.toc { margin: 2mm 0 6mm; font: 10pt/1.4 var(--sans); border-top: 1px solid var(--hair) }
+.toc a { display: flex; align-items: baseline; gap: 2mm; padding: 1.5mm 0; border-bottom: 1px solid var(--hair); color: var(--ink); text-decoration: none }
+.toc a.sub { padding: .8mm 0 .8mm 7mm; font-size: 9pt; color: var(--ink-2); border-bottom-style: dotted }
+.toc b { color: var(--accent); min-width: 5mm }
+.toc .dots { flex: 1; border-bottom: 1px dotted #cfc8bd; transform: translateY(-1.2mm) }
+.toc .pg { font-variant-numeric: tabular-nums; color: var(--ink-3); min-width: 5mm; text-align: right }
+/* quattro riquadri: dove si trova ogni cosa */
+.dove { display: grid; grid-template-columns: 1fr 1fr; gap: 3.5mm; margin: 3mm 0 5mm; break-inside: avoid }
+.dove > div { border: 1px solid var(--hair); border-radius: 9px; padding: 3mm 4mm; font: 9.1pt/1.45 var(--sans); color: var(--ink-2) }
+.dove h4 { margin: 0 0 1.2mm !important; font: 650 10.3pt/1.25 var(--sans) !important; color: var(--ink) !important }
+.dove .tag { display: inline-block; font: 700 6.8pt/1 var(--sans); letter-spacing: .1em; text-transform: uppercase; padding: 1.2mm 2mm; border-radius: 20px; margin-bottom: 1.8mm; background: #f1e8fb; color: #7a2fc4 }
+/* i quattro voti */
+.voti { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2.5mm; margin: 3mm 0 4mm; break-inside: avoid }
+.voti > div { border-radius: 8px; padding: 2.6mm 3mm; font: 8.8pt/1.4 var(--sans); color: var(--ink-2); border-top: 3px solid var(--c); background: color-mix(in srgb, var(--c) 9%, #fff) }
+.voti b { display: block; color: var(--ink); font-size: 10pt; margin-bottom: .8mm }
+/* passi numerati */
+.doc ol.passi { list-style: none; padding-left: 0; counter-reset: p }
+.doc ol.passi > li { counter-increment: p; position: relative; padding-left: 8mm; margin-bottom: 2.2mm }
+.doc ol.passi > li::before { content: counter(p); position: absolute; left: 0; top: .2mm; width: 5.2mm; height: 5.2mm; border-radius: 50%; background: var(--accent); color: #fff; font: 700 7.6pt/5.2mm var(--sans); text-align: center }
+/* elenco delle prove da spuntare */
+.doc ul.check { list-style: none; padding-left: 0 }
+.doc ul.check > li { position: relative; padding-left: 7mm; margin-bottom: 1.8mm; break-inside: avoid }
+.doc ul.check > li::before { content: ""; position: absolute; left: 0; top: .9mm; width: 3.4mm; height: 3.4mm; border: 1.3px solid #8c847a; border-radius: 1mm }
+.doc .nota { font: 8.8pt/1.45 var(--sans); color: var(--ink-3) }
+.doc .esempio { border: 1px solid var(--hair); border-radius: 9px; padding: 3mm 4.5mm; margin: 2mm 0 4mm; font: 9.4pt/1.5 var(--sans); break-inside: avoid }
+.doc .esempio b { color: var(--accent) }
+</style></head>
+<body>
+<header class="cover">
+  <div class="kicker"><span>Life Suite</span><span>Guida</span></div>
+  <h1>Memoria</h1>
+  <div class="byline">Schede, ripasso dilazionato, collegamenti e palazzi della memoria: come funzionano, come usarli per studiare e le prove da fare · aggiornata al 2 dicembre 2026</div>
+</header>
+<main class="doc">
+
+<p class="lead">La Memoria è il «secondo cervello» della Life Suite. Trasforma quello che studi (risposte del tutor, quiz, flashcard, mappe, appunti) in <strong>schede</strong> che tornano a trovarti il giorno giusto, poco prima che tu le dimentichi. Le schede si collegano tra loro, e quelle più difficili si possono sistemare in un <strong>palazzo della memoria</strong>, un luogo che conosci bene. Lo scopo non è collezionare note: è ricordare di più, con meno fatica.</p>
+
+<nav class="toc" aria-label="Indice">
+  <a href="#idea"><b>1</b>L'idea in breve<span class="dots"></span><span class="pg" data-pg="idea">1</span></a>
+  <a href="#schede"><b>2</b>Le schede<span class="dots"></span><span class="pg" data-pg="schede">3</span></a>
+  <a href="#ripasso"><b>3</b>Il ripasso<span class="dots"></span><span class="pg" data-pg="ripasso">5</span></a>
+  <a class="sub" href="#fsrs">Come si decide quando torna una scheda<span class="dots"></span><span class="pg" data-pg="fsrs">5</span></a>
+  <a href="#cattura"><b>4</b>Salvare schede dal resto dell'app<span class="dots"></span><span class="pg" data-pg="cattura">7</span></a>
+  <a href="#collegamenti"><b>5</b>Collegamenti e grafo<span class="dots"></span><span class="pg" data-pg="collegamenti">7</span></a>
+  <a href="#palazzi"><b>6</b>I palazzi della memoria<span class="dots"></span><span class="pg" data-pg="palazzi">9</span></a>
+  <a class="sub" href="#passeggiata">Passeggiata e Richiamo<span class="dots"></span><span class="pg" data-pg="passeggiata">9</span></a>
+  <a href="#metodo"><b>7</b>Un metodo di studio<span class="dots"></span><span class="pg" data-pg="metodo">11</span></a>
+  <a href="#dati"><b>8</b>Dove stanno i dati<span class="dots"></span><span class="pg" data-pg="dati">11</span></a>
+  <a href="#prove"><b>9</b>Le prove da fare<span class="dots"></span><span class="pg" data-pg="prove">13</span></a>
+  <a href="#tasti"><b>A</b>Tasti e gesti<span class="dots"></span><span class="pg" data-pg="tasti">14</span></a>
+</nav>
+
+<!-- ============================================================ 1 -->
+<h2 id="idea">1. L'idea in breve</h2>
+
+<p>La Memoria si basa su quattro idee che la ricerca sull'apprendimento conferma da decenni:</p>
+<ul>
+  <li><strong>Richiamo attivo.</strong> Ricordare una cosa senza guardarla la fissa molto più che rileggerla. Per questo nel ripasso vedi prima solo la domanda (o il titolo) e provi a rispondere; la risposta arriva dopo.</li>
+  <li><strong>Ripetizione dilazionata.</strong> Conviene ripassare una cosa proprio quando stai per dimenticarla: ogni ripasso riuscito sposta più in là il successivo (1 giorno, poi 3, 10, un mese…). L'app calcola le date per te.</li>
+  <li><strong>Collegamenti.</strong> Un concetto collegato ad altri si capisce e si ritrova meglio. Le schede si collegano tra loro, anche tra esami diversi, e ognuna mostra il suo piccolo grafo.</li>
+  <li><strong>Luoghi e immagini.</strong> La memoria spaziale è potentissima: un concetto «appoggiato» a un posto preciso di una stanza che conosci, con un'immagine strana e vivida, si ricorda a lungo. È il metodo dei loci, cioè i palazzi della memoria.</li>
+</ul>
+
+<h3>Dove si trova</h3>
+<div class="dove">
+  <div><span class="tag">Barra laterale</span><h4>Pagina Memoria</h4>Icona blu con il cervello, tasto <kbd>4</kbd>. Ripasso di oggi di tutti gli esami, statistiche, tutte le schede con ricerca e filtri, i palazzi, le impostazioni del ripasso.</div>
+  <div><span class="tag">In ogni esame</span><h4>Scheda «Schede»</h4>Accanto ad Argomenti: le schede di quell'esame, le sue statistiche, <span class="ui">Ripassa</span> e <span class="ui">Nuova scheda</span>.</div>
+  <div><span class="tag">Suite</span><h4>Ripasso di oggi</h4>Nella colonna di destra: quante schede ripassare per esame, i palazzi da ripassare, <span class="ui">Ripassa tutto</span> e <span class="ui">Metti in agenda</span>.</div>
+  <div><span class="tag">Tutor AI</span><h4>Salva come scheda</h4>Sotto ogni risposta e sul testo che selezioni; tra gli strumenti, <span class="ui">Schede</span> e <span class="ui">Ripassa</span>.</div>
+</div>
+
+<blockquote class="co-int"><span class="co-label">In una frase</span>
+Ogni giorno apri la Memoria, premi <span class="ui">Ripassa tutto</span> e rispondi con onestà: l'app si occupa di farti rivedere ogni cosa al momento giusto.</blockquote>
+
+<!-- ============================================================ 2 -->
+<h2 id="schede" class="np">2. Le schede</h2>
+
+<p>Una scheda appartiene sempre a un esame, e se vuoi a un argomento. Ne esistono due tipi:</p>
+<table class="tight">
+  <thead><tr><th>Tipo</th><th>Nel ripasso vedi</th><th>Poi giri e trovi</th><th>Usalo per</th></tr></thead>
+  <tr><td class="n">Concetto</td><td>Il titolo</td><td>L'essenza (una frase) e il contenuto</td><td>Idee da capire e spiegare: un teorema, un principio, un metodo</td></tr>
+  <tr><td class="n">Domanda e risposta</td><td>Il fronte (la domanda)</td><td>Il retro (la risposta), l'essenza, il contenuto</td><td>Cose precise da sapere: una formula, una definizione, un valore</td></tr>
+</table>
+
+<h3>I campi</h3>
+<ul>
+  <li><strong>Titolo</strong>: il nome della scheda, quello che si vede negli elenchi e che si usa per collegarla (<code>[[Titolo]]</code>). In una domanda senza titolo, il titolo diventa il fronte.</li>
+  <li><strong>Fronte e retro</strong> (solo per le domande): una domanda sola, senza la risposta dentro.</li>
+  <li><strong>Essenza</strong>: il cuore della scheda in una frase, come lo diresti all'esame.</li>
+  <li><strong>Contenuto</strong>: l'approfondimento in markdown, con <strong>grassetto</strong>, elenchi e formule tra <code>$…$</code> (in riga) o <code>$$…$$</code> (su una riga a parte), impaginate come nel tutor.</li>
+  <li><strong>Immagine</strong> facoltativa: uno schema, una foto del quaderno. La scegli, la incolli o la trascini nell'editor (JPG, PNG, WebP, GIF o AVIF, al massimo 15 MB).</li>
+  <li><strong>Argomento, tag e fonte</strong>: per ritrovarla. La fonte si scrive da sola quando la scheda nasce dal tutor, da un quiz, dalle flashcard o da una mappa.</li>
+</ul>
+<p>Nell'editor, <span class="ui">Anteprima</span> mostra la scheda come la vedrai nel ripasso: prima la faccia della domanda, poi la risposta. <kbd>⌘</kbd> <kbd>Invio</kbd> salva; <span class="ui">Salva e nuova</span> apre subito un'altra scheda dello stesso esame. Se hai scritto qualcosa, l'editor non si chiude per un clic fuori e <kbd>Esc</kbd> chiede conferma.</p>
+
+<h3>Leggere, sospendere, eliminare</h3>
+<p>Un clic su una scheda la apre: contenuto, stato del ripasso, collegamenti, fonte. Da lì:</p>
+<ul>
+  <li><span class="ui">Ripassala ora</span> la ripassa subito, da sola;</li>
+  <li><span class="ui">Sospendi</span> la toglie dai ripassi senza cancellarla (si riattiva quando vuoi);</li>
+  <li><span class="ui">Elimina</span> la manda nel cestino, insieme alla sua immagine e ai suoi collegamenti. La notifica ha <span class="ui">Annulla</span>, e dal cestino (Impostazioni → Dati e backup) si ripristina tutto.</li>
+</ul>
+
+<h3>Ritrovare le schede</h3>
+<p>Gli elenchi hanno la ricerca (in titolo, essenza, fronte, retro, contenuto e tag) e i filtri per esame, argomento, tag e stato. Gli stati sono:</p>
+<table class="tight">
+  <tr><td class="n">Nuova</td><td>Non ancora ripassata: entra nei ripassi qualche al giorno.</td></tr>
+  <tr><td class="n">Da ripassare</td><td>Il suo giorno è oggi (o è passato).</td></tr>
+  <tr><td class="n">In corso</td><td>Ripassata, torna tra meno di tre settimane.</td></tr>
+  <tr><td class="n">Padroneggiata</td><td>Torna tra tre settimane o più: la sai bene.</td></tr>
+  <tr><td class="n">Sospesa</td><td>Esclusa dai ripassi.</td></tr>
+</table>
+
+<!-- ============================================================ 3 -->
+<h2 id="ripasso" class="np">3. Il ripasso</h2>
+
+<p>Premi <span class="ui">Ripassa</span> (in un esame), <span class="ui">Inizia</span> accanto a un esame, oppure <span class="ui">Ripassa tutto</span> (nella Suite o nella pagina Memoria). Il ripasso si apre a tutto schermo, anche sul telefono:</p>
+<ol class="passi">
+  <li>Vedi solo la domanda (o il titolo del concetto). <strong>Prova davvero a rispondere</strong>, anche solo a mente o a voce: è il richiamo attivo, ed è lì che si impara.</li>
+  <li>Premi <span class="ui">Mostra la risposta</span> (<kbd>spazio</kbd>, o un tocco sulla scheda).</li>
+  <li>Confronta con quello che avevi in mente e scegli il voto. Sotto ogni pulsante c'è fra quanto la scheda tornerà.</li>
+</ol>
+
+<div class="voti">
+  <div style="--c:#e5352b"><b>1 · Di nuovo</b>Non la ricordavi, o sbagliata. Torna in questa stessa sessione, dopo qualche altra.</div>
+  <div style="--c:#e08600"><b>2 · Difficile</b>Ricordata, ma con fatica o a metà. Torna presto.</div>
+  <div style="--c:#1f9d4f"><b>3 · Bene</b>Ricordata con un piccolo sforzo. È il voto normale.</div>
+  <div style="--c:#2563eb"><b>4 · Facile</b>Immediata, senza pensarci. Torna molto più tardi.</div>
+</div>
+
+<blockquote class="co-att"><span class="co-label">Sii onesto</span>
+Il sistema funziona solo se i voti sono veri: se premi «Bene» quando non ricordavi, la scheda torna troppo tardi e la dimentichi. Nel dubbio tra due voti, scegli il più basso.</blockquote>
+
+<p>Tasti: <kbd>spazio</kbd> gira la scheda e, girata, vale «Bene»; <kbd>1</kbd>–<kbd>4</kbd> i voti; <kbd>Z</kbd> annulla l'ultimo voto (la scheda torna esattamente com'era); <kbd>E</kbd> corregge la scheda senza uscire; <kbd>Esc</kbd> esce. Sul telefono tocchi la scheda per girarla e la <strong>scorri a sinistra</strong> per «Di nuovo» o <strong>a destra</strong> per «Bene». Alla fine c'è il riepilogo: quante valutazioni, in quanti minuti, e i giorni di fila.</p>
+
+<h3>Il ripasso di oggi</h3>
+<p>Ogni giorno la Memoria ti propone le schede <strong>da ripassare</strong> più qualche <strong>nuova</strong> (di base 20 per esame), mescolate: una nuova ogni quattro ripassi. Il limite alle nuove serve a non farti trovare, tra una settimana, centinaia di ripassi insieme. Nella Suite, <span class="ui">Metti in agenda</span> apre un evento già compilato per ritagliarti il momento del ripasso (non viene creato niente da solo).</p>
+<p>Il <strong>giorno di studio cambia alle 4 di notte</strong>: se ripassi all'una, conta ancora per il giorno prima.</p>
+
+<h3 id="fsrs">Come si decide quando torna una scheda</h3>
+<p>L'app usa <strong>FSRS</strong>, lo stesso modello di Anki, con i suoi pesi di base. Per ogni scheda stima due numeri:</p>
+<ul>
+  <li>la <strong>stabilità</strong>: dopo quanti giorni la probabilità di ricordarla scende al 90%;</li>
+  <li>la <strong>difficoltà</strong>: quanto quella scheda ti costa, da 1 a 10.</li>
+</ul>
+<p>Ogni voto li aggiorna. Un «Bene» al momento giusto fa crescere molto la stabilità; un «Di nuovo» la fa crollare e la scheda ricomincia da vicino. La scheda torna quando, secondo il modello, la probabilità di ricordarla scende alla <strong>ritenzione</strong> scelta. Con «Bene» di fila gli intervalli sono più o meno 3, 12, 38 giorni, poi 3 mesi, poi un anno; con un errore si riparte da pochi giorni.</p>
+<p>Dalla rotella della pagina Memoria (<span class="ui">Impostazioni del ripasso</span>) puoi cambiare:</p>
+<table class="tight">
+  <tr><td class="n">Schede nuove al giorno</td><td>per ogni esame (di base 20). Abbassalo nei periodi pieni, alzalo prima di un esame se hai tempo.</td></tr>
+  <tr><td class="n">Quanto vuoi ricordare</td><td>85% (meno ripassi), 90% (consigliato), 95% (più ripassi, quasi niente si dimentica).</td></tr>
+  <tr><td class="n">Intervallo più lungo</td><td>da 1 mese a 10 anni (di base 1 anno).</td></tr>
+</table>
+
+<h3>Statistiche</h3>
+<p>Nella scheda «Schede» di ogni esame e nella pagina Memoria: schede totali e nuove, da ripassare oggi, padroneggiate, <strong>giorni di fila</strong> con almeno un ripasso, e il grafico dei ripassi degli ultimi 30 giorni con la percentuale di volte in cui hai ricordato (passa il mouse su una barra per il numero del giorno).</p>
+
+<!-- ============================================================ 4 -->
+<h2 id="cattura" class="np">4. Salvare schede dal resto dell'app</h2>
+
+<p>Le schede migliori nascono mentre studi. Per questo si salvano da dove sei, senza ricopiare niente:</p>
+<table class="tight rompi">
+  <thead><tr><th>Da dove</th><th>Come</th><th>Cosa diventa</th></tr></thead>
+  <tr><td class="n">Tutor AI</td><td><span class="ui">Salva come scheda</span> sotto una risposta, oppure seleziona una parte del testo e premi il pulsante che compare lì vicino</td><td>Il tutor propone tipo, titolo, essenza, fronte e retro, contenuto e tag; si apre l'editor già compilato e salvi tu, dopo aver controllato</td></tr>
+  <tr><td class="n">Flashcard</td><td><span class="ui">Salva questa</span> o <span class="ui">Salva tutte come schede</span> nella finestra delle flashcard</td><td>Schede «domanda e risposta», con l'argomento e la fonte</td></tr>
+  <tr><td class="n">Quiz</td><td>A fine quiz, <span class="ui">Salva le domande sbagliate come schede</span></td><td>Domanda, risposta giusta sul retro, spiegazione nel contenuto. Le opzioni restano sul fronte solo se la domanda le cita («quale delle seguenti…»)</td></tr>
+  <tr><td class="n">Mappa concettuale</td><td>Apri la mappa → <span class="ui">Crea schede</span>, scegli i concetti</td><td>Schede «concetto» già collegate al ramo da cui partono</td></tr>
+  <tr><td class="n">Argomento</td><td><span class="ui">Nuova scheda</span> dentro un argomento aperto</td><td>Una scheda vuota di quell'argomento</td></tr>
+</table>
+<p>Le schede che esistono già nell'esame (stesso fronte, o stesso titolo per i concetti) non vengono duplicate: la notifica dice quante c'erano già.</p>
+
+<blockquote class="co-oss"><span class="co-label">Una scheda, una cosa</span>
+Quando salvi dal tutor, accorcia: una scheda che chiede tre cose insieme si ricorda male. Meglio tre schede piccole e collegate.</blockquote>
+
+<!-- ============================================================ 5 -->
+<h2 id="collegamenti">5. Collegamenti e grafo</h2>
+
+<p>Una scheda ne collega un'altra in due modi:</p>
+<ul>
+  <li><strong>Scrivendo <code>[[Titolo]]</code></strong> nel fronte, nel retro, nell'essenza o nel contenuto. Appena scrivi <code>[[</code> compare l'elenco delle schede, prima quelle dell'esame: scegli con le frecce e <kbd>Invio</kbd> (o <kbd>Tab</kbd>), oppure con un clic; <kbd>Esc</kbd> chiude solo l'elenco. Maiuscole e spazi non contano.</li>
+  <li><strong>Con il pulsante <span class="ui">Collega</span></strong>, nella scheda aperta o nell'editor: cerchi per titolo in tutti gli esami e scegli. Utile per collegare un esame all'altro (il lavoro di Fisica con gli integrali di linea di Analisi).</li>
+</ul>
+
+<h3>Nella scheda aperta</h3>
+<ul>
+  <li>I <code>[[Titolo]]</code> nel testo sono link: un clic apre quella scheda. Se la scheda non esiste ancora, il link è tratteggiato: un clic la crea con il titolo già scritto, e da quel momento il collegamento si chiude da solo.</li>
+  <li><strong>Collega a</strong>: le schede a cui questa punta. <strong>Collegata da</strong>: le schede che citano questa (i «backlink»).</li>
+  <li>Il <strong>grafo locale</strong>: la scheda al centro, i collegamenti diretti intorno, colorati per esame (con la legenda) e con la miniatura se la scheda ha un'immagine. <span class="ui">Espandi di un livello</span> aggiunge i collegamenti dei collegamenti. Un clic su un nodo apre quella scheda; il pulsante <span class="ui">←</span> in alto torna a quella di prima.</li>
+</ul>
+<p>Se rinomini una scheda, le schede che la citano si aggiornano da sole: <code>[[Vecchio titolo]]</code> diventa <code>[[Nuovo titolo]]</code>. Un collegamento scelto con «Collega» si toglie con la ✕ e va nel cestino; uno scritto nel testo si toglie cancellandolo dal testo.</p>
+
+<h3>Suggerisci</h3>
+<p><span class="ui">Suggerisci</span> (nella scheda aperta o nell'editor) chiede al tutor quali schede dello stesso esame conviene collegare: prerequisiti, conseguenze, casi particolari, concetti che si confondono. Ogni proposta ha il motivo e il pulsante <span class="ui">Collega</span>: si collegano solo quelle che approvi. Al tutor arrivano il testo della scheda e i titoli (con un pezzo dell'essenza) delle altre schede dell'esame; risponde solo con i numeri dell'elenco, quindi non può inventare schede.</p>
+
+<div class="esempio"><b>Esempio.</b> In «Coordinate polari» scrivi: <code>Si usa con il [[Teorema di Fubini]]; serve lo [[Jacobiano]].</code> Fubini esiste e diventa un link; Jacobiano no e resta tratteggiato. Lo clicchi, scrivi la scheda, salvi: ora il grafo di «Coordinate polari» ha due vicini, e «Fubini» mostra «Coordinate polari» tra le schede che lo citano.</div>
+
+<!-- ============================================================ 6 -->
+<h2 id="palazzi" class="np">6. I palazzi della memoria</h2>
+
+<p>Un palazzo della memoria è un luogo che conosci a occhi chiusi (la tua camera, la casa dei nonni, la strada per il Politecnico) diviso in <strong>stanze</strong>, con dei <strong>punti precisi</strong> in ordine (il letto, il comodino, l'armadio…). A ogni punto «appoggi» un concetto con un'<strong>immagine vivida</strong>: per ricordare, ripercorri il luogo e ritrovi le immagini una dopo l'altra. È utile soprattutto per le cose difficili da ricordare con le sole schede: elenchi in ordine, passaggi di una dimostrazione, classificazioni.</p>
+
+<h3>Creare un palazzo</h3>
+<ol class="passi">
+  <li>Nella pagina Memoria, sezione <strong>Palazzi della memoria</strong>, premi <span class="ui">Palazzo</span>. Scegli il nome, l'esame (o <em>Generale</em>, per usare schede di esami diversi) e la prima stanza.</li>
+  <li>Ogni stanza ha uno sfondo: una delle <strong>stanze illustrate</strong> incluse (camera, cucina, soggiorno, aula, bagno) oppure <strong>una tua foto</strong> (<span class="ui">Usa una tua foto</span> sotto la stanza). Una foto vera di un posto tuo funziona meglio. <span class="ui">Stanza</span> a sinistra ne aggiunge altre; le frecce cambiano l'ordine.</li>
+  <li><strong>Tocca un punto della stanza</strong> per mettere una postazione numerata: si apre subito il nome da scrivere («Comodino»). Trascina i numeri per spostarli; nell'elenco a destra le frecce cambiano l'ordine e il cestino elimina (va nel cestino dell'app).</li>
+  <li>Scegli una postazione e collegale una <strong>scheda</strong>: <span class="ui">Collega una scheda</span> (una che esiste) o <span class="ui">Nuova scheda</span>.</li>
+  <li>Dalle un'<strong>immagine vivida</strong>: scrivila a parole, e se vuoi aggiungi una tua <strong>foto</strong> o un <strong>disegno</strong> del tutor.</li>
+</ol>
+
+<h3>L'immagine vivida</h3>
+<p>Perché funzioni, l'immagine deve essere <strong>strana, esagerata e concreta</strong> (movimento, colori, suoni, odori) e deve <strong>toccare la postazione</strong>: l'oggetto del posto deve far parte dell'azione, non stare sullo sfondo. «Il comodino» da solo non basta; «apri il cassetto del comodino e ne esce un'enorme r che si srotola come un tappeto e ti avvolge» (lo jacobiano delle coordinate polari) sì.</p>
+<p><span class="ui">Chiedi al tutor</span> propone un'immagine così, a parole e in un disegno: la usi così com'è (<span class="ui">Usa questa</span>), solo il testo (<span class="ui">Usa solo il testo</span>), o ne chiedi un'altra. Il disegno si mostra come un'immagine, quindi niente al suo interno può eseguire codice. Le immagini inventate da te funzionano di solito meglio: usa quelle del tutor come spunto.</p>
+
+<h3 id="passeggiata">Passeggiata e Richiamo</h3>
+<table class="tight rompi">
+  <thead><tr><th>Modalità</th><th>Cosa vedi</th><th>A cosa serve</th></tr></thead>
+  <tr><td class="n">Passeggiata</td><td>La stanza ingrandita sulla postazione, e accanto l'immagine vivida e la scheda intera. Avanti e indietro con le frecce (o scorrendo la stanza sul telefono), di stanza in stanza in ordine.</td><td>Costruire il palazzo: percorrerlo con calma e fissare le immagini.</td></tr>
+  <tr><td class="n">Richiamo</td><td>Solo la postazione evidenziata. Ricordi l'immagine e il concetto, poi <span class="ui">Mostra</span> (<kbd>spazio</kbd>) e ti valuti con gli stessi quattro voti del ripasso (<kbd>1</kbd>–<kbd>4</kbd>, <kbd>Z</kbd> annulla).</td><td>Ripassare: il voto aggiorna il ripasso di quella scheda, come nella sessione delle schede.</td></tr>
+</table>
+<p>I palazzi con postazioni da ripassare oggi (la loro scheda è da ripassare o nuova) compaiono nel <strong>Ripasso di oggi</strong> con il pulsante <span class="ui">Richiamo</span>, che percorre solo quelle. Dalla scheda del palazzo, <span class="ui">Richiamo</span> le percorre tutte. Le postazioni senza scheda si vedono nella Passeggiata ma si saltano nel Richiamo.</p>
+
+<blockquote class="co-oss"><span class="co-label">Una scheda, due strade</span>
+Una scheda in un palazzo resta una scheda normale: compare anche nel ripasso delle schede. Ripassarla nel palazzo o nella sessione è la stessa cosa per l'app: l'importante è il voto.</blockquote>
+
+<h3>Consigli per i palazzi</h3>
+<ul>
+  <li>Segui un percorso naturale (dall'ingresso in senso orario): l'ordine è parte del ricordo.</li>
+  <li>Da 5 a 10 postazioni per stanza; postazioni ben distinte, mai due uguali.</li>
+  <li>Un palazzo per un argomento lungo (una dimostrazione, una classificazione), non per tutto l'esame.</li>
+  <li>Passeggiata il giorno in cui lo costruisci, poi solo Richiamo: è il richiamo che fissa.</li>
+</ul>
+
+<!-- ============================================================ 7 -->
+<h2 id="metodo" class="np">7. Un metodo di studio</h2>
+
+<h3>Ogni giorno (15–30 minuti)</h3>
+<ol class="passi">
+  <li>Apri la Suite: il riquadro <strong>Ripasso di oggi</strong> dice quanto c'è da fare. Se serve, <span class="ui">Metti in agenda</span>.</li>
+  <li><span class="ui">Ripassa tutto</span>, con voti onesti. Poi i palazzi da ripassare con <span class="ui">Richiamo</span>.</li>
+  <li>Non saltare i giorni: la serie dei giorni di fila è lì per ricordartelo. Saltare un giorno non rompe niente, ma ripassi più schede il giorno dopo.</li>
+</ol>
+
+<h3>Dopo una lezione o un capitolo</h3>
+<ol class="passi">
+  <li>Studia con il tutor (<span class="ui">Spiegamelo</span>, <span class="ui">Interrogami</span>) e salva come schede i passaggi importanti, una cosa per scheda.</li>
+  <li>Fai un quiz sull'argomento: salva le domande sbagliate.</li>
+  <li>Collega le schede nuove a quelle che già hai (<code>[[</code> o <span class="ui">Suggerisci</span>): un concetto isolato si dimentica.</li>
+</ol>
+
+<h3>Prima dell'esame</h3>
+<ul>
+  <li>Qualche settimana prima, alza le schede nuove al giorno per far entrare tutto nei ripassi.</li>
+  <li>Controlla, nella scheda «Schede» dell'esame, quante sono ancora nuove o in corso.</li>
+  <li>Per le parti da sapere in ordine (passaggi, elenchi) costruisci un palazzo e fai il Richiamo per qualche giorno.</li>
+</ul>
+
+<!-- ============================================================ 8 -->
+<h2 id="dati">8. Dove stanno i dati</h2>
+<p>Tutto resta sul Mac, nella cartella <code>data/</code> della Life Suite:</p>
+<table class="tight rompi">
+  <tr><td class="n">Schede</td><td>tabella <code>cards</code>, con lo stato del ripasso di ognuna</td></tr>
+  <tr><td class="n">Ripassi</td><td>tabella <code>card_reviews</code>: ogni voto, con lo stato di prima (per «Annulla» e le statistiche)</td></tr>
+  <tr><td class="n">Collegamenti</td><td>tabella <code>card_links</code>: da quale scheda a quale, scritti nel testo o scelti a mano</td></tr>
+  <tr><td class="n">Palazzi</td><td>tabelle <code>palaces</code>, <code>palace_rooms</code>, <code>palace_loci</code></td></tr>
+  <tr><td class="n">Immagini</td><td><code>data/memoria/&lt;esame&gt;/</code> per le schede, <code>data/memoria/palazzi/&lt;palazzo&gt;/</code> per foto delle stanze e immagini vivide</td></tr>
+</table>
+<ul>
+  <li><strong>Cestino.</strong> Niente sparisce: una scheda eliminata porta con sé immagine e collegamenti; un palazzo le sue stanze, postazioni e foto; un esame anche le sue schede e i suoi palazzi. Una foto o un'immagine sostituita o tolta va nel cestino e, ripristinata, torna al suo posto (quella che c'era va nel cestino al suo posto). Una postazione o una stanza il cui palazzo è nel cestino chiede di ripristinare prima quello. Le postazioni che mostravano una scheda eliminata restano, senza scheda, e la ritrovano se la scheda torna. Il diario dei ripassi resta anche se elimini una scheda: lo studio fatto conta nella serie.</li>
+  <li><strong>Backup.</strong> Il backup giornaliero del database contiene schede, ripassi, collegamenti e palazzi; le immagini restano nella cartella <code>data/memoria</code>. Il backup che scarichi dalle Impostazioni è un <code>.zip</code> con il database e anche le immagini.</li>
+  <li><strong>Esportazione.</strong> Un archivio <code>.zip</code>: il JSON con schede, ripassi, collegamenti e palazzi, più le immagini delle schede, delle stanze e delle postazioni. Importandolo tornano anche le immagini.</li>
+  <li><strong>Cosa va all'AI.</strong> Solo quando lo chiedi tu: il testo da trasformare in scheda (Salva come scheda), il testo della scheda e i titoli delle altre schede dell'esame (Suggerisci), la scheda e il nome della postazione (Chiedi al tutor, nei palazzi).</li>
+</ul>
+
+<!-- ============================================================ 9 -->
+<h2 id="prove" class="np">9. Le prove da fare</h2>
+<p>Le prove automatiche (<code>strumenti/prova-tutto.command</code>, oltre 390) controllano già calcoli, salvataggi, cestino, pagine e telefono su una copia con dati finti e un'AI finta. Restano le cose che solo tu puoi giudicare: l'AI vera, il tuo telefono, la sensazione d'uso. Spunta ogni riga quando l'hai provata.</p>
+
+<h3>Schede (fase 1)</h3>
+<ul class="check">
+  <li>In un esame, scheda <span class="ui">Schede</span> → <span class="ui">Nuova scheda</span>: crea un concetto e una domanda, con una formula (<code>$\iint_D f\,dx\,dy$</code>) e un'immagine. Con <span class="ui">Anteprima</span> le formule sono impaginate.</li>
+  <li>Scrivi qualcosa nell'editor e tocca fuori dalla finestra: resta aperta. <kbd>Esc</kbd> chiede conferma.</li>
+  <li>Cerca una parola che sta solo nel retro: la scheda si trova. Prova i filtri per tag e stato.</li>
+  <li>Apri una scheda, <span class="ui">Sospendi</span> e poi <span class="ui">Riattiva</span>. <span class="ui">Elimina</span> e poi <span class="ui">Annulla</span> dalla notifica: torna con l'immagine.</li>
+</ul>
+
+<h3>Ripasso</h3>
+<ul class="check">
+  <li><span class="ui">Ripassa</span>: prima vedi solo la domanda; <kbd>spazio</kbd> mostra la risposta e i quattro voti con gli intervalli; <kbd>1</kbd> la ripropone più avanti nella sessione; <kbd>Z</kbd> annulla l'ultimo voto; <kbd>E</kbd> la corregge; <kbd>Esc</kbd> esce.</li>
+  <li>Sul telefono: un tocco gira la scheda, scorrere a sinistra vale «Di nuovo», a destra «Bene».</li>
+  <li>Finito il ripasso, la Suite mostra «Tutto ripassato» e i giorni di fila; il giorno dopo le schede tornano secondo gli intervalli.</li>
+  <li>Rotella della pagina Memoria: metti 5 schede nuove al giorno e verifica che il ripasso di oggi ne proponga al massimo 5 per esame.</li>
+  <li>Nella Suite, <span class="ui">Metti in agenda</span>: si apre un evento già compilato; salvalo o annulla.</li>
+</ul>
+
+<h3>Salvare dal resto dell'app (con l'AI vera)</h3>
+<ul class="check">
+  <li>Nel tutor, <span class="ui">Salva come scheda</span> sotto una risposta con formule: la proposta del tutor ha senso, le formule sono intatte, e la scheda si salva solo quando premi Salva.</li>
+  <li>Seleziona una frase di una risposta: compare <span class="ui">Salva come scheda</span> vicino alla selezione (anche sul telefono, selezionando col dito).</li>
+  <li>Genera delle flashcard e salvale tutte; rigenerale e salvale di nuovo: le doppie vengono saltate.</li>
+  <li>Fai un quiz, sbaglia due domande, salvale: retro = risposta giusta, contenuto = spiegazione.</li>
+</ul>
+
+<h3>Collegamenti (fase 2)</h3>
+<ul class="check">
+  <li>Scrivi <code>[[</code> nel contenuto: compare l'elenco; scegli con le frecce e <kbd>Invio</kbd>. <kbd>Esc</kbd> chiude solo l'elenco.</li>
+  <li>Scrivi <code>[[Una scheda che non c'è]]</code>, salva, apri la scheda: il link è tratteggiato; cliccalo, crea la scheda, torna indietro: ora è un link pieno.</li>
+  <li>Rinomina una scheda citata da altre: nelle altre il <code>[[titolo]]</code> si aggiorna.</li>
+  <li>Nel grafo: colori per esame e legenda, <span class="ui">Espandi di un livello</span>, clic su un nodo e <span class="ui">←</span> per tornare. Con molti collegamenti le etichette restano leggibili, anche sul telefono.</li>
+  <li><span class="ui">Collega</span> una scheda di un altro esame, poi toglila con la ✕ e ripristinala dalla notifica.</li>
+  <li><span class="ui">Suggerisci</span> (AI vera): le proposte e i motivi hanno senso; si collegano solo quelle che approvi.</li>
+  <li>Da una mappa concettuale generata dall'AI, <span class="ui">Crea schede</span>: le schede nascono collegate come i rami.</li>
+</ul>
+
+<h3>Palazzi della memoria (fase 3)</h3>
+<ul class="check">
+  <li>Crea un palazzo con una stanza illustrata, poi sostituisci lo sfondo con una tua foto (dal telefono, una foto della tua camera; le foto HEIC vanno prima convertite in JPG).</li>
+  <li>Tocca la stanza per mettere 4–5 postazioni, rinominale, trascinane una, cambia l'ordine con le frecce, eliminane una e ripristinala dal cestino.</li>
+  <li>Collega una scheda esistente a una postazione e creane una nuova da un'altra postazione.</li>
+  <li><span class="ui">Chiedi al tutor</span> (AI vera): l'immagine è strana e tocca davvero la postazione; il disegno si vede; <span class="ui">Usa questa</span> la salva.</li>
+  <li><span class="ui">Passeggiata</span>: lo zoom va su ogni postazione, si passa da una stanza all'altra con le frecce (e scorrendo sul telefono).</li>
+  <li><span class="ui">Richiamo</span>: vedi solo la postazione; <span class="ui">Mostra</span>, voto, <kbd>Z</kbd> annulla; il voto compare tra i ripassi della scheda.</li>
+  <li>Nel Ripasso di oggi compare il palazzo con le postazioni da fare, e <span class="ui">Richiamo</span> percorre solo quelle.</li>
+  <li>Con il PIN attivo, lascia che la pagina si blocchi mentre è aperto un palazzo; dopo lo sblocco il palazzo si riapre normalmente.</li>
+  <li>Elimina un palazzo con foto e ripristinalo: tornano stanze, postazioni e foto.</li>
+</ul>
+
+<h3>Dati</h3>
+<ul class="check">
+  <li>Impostazioni → Dati e backup → <span class="ui">Esporta tutto (.zip)</span>: dentro c'è <code>life-suite.json</code> (con <code>cards</code>, <code>card_links</code> e <code>palaces</code>) e la cartella <code>memoria</code> con le immagini.</li>
+  <li>Elimina un esame di prova con schede e un palazzo, poi ripristinalo: torna tutto.</li>
+</ul>
+
+<!-- ============================================================ A -->
+<h2 id="tasti">A. Tasti e gesti</h2>
+<table class="tight rompi">
+  <thead><tr><th>Dove</th><th>Tasto o gesto</th><th>Cosa fa</th></tr></thead>
+  <tr><td class="n">Ovunque</td><td><kbd>4</kbd></td><td>Apre la pagina Memoria</td></tr>
+  <tr><td class="n">Editor della scheda</td><td><kbd>⌘</kbd> <kbd>Invio</kbd> · <kbd>[[</kbd> · <kbd>Invio</kbd>/<kbd>,</kbd> nei tag</td><td>Salva · elenco delle schede da collegare · aggiunge il tag</td></tr>
+  <tr><td class="n">Ripasso</td><td><kbd>spazio</kbd> · <kbd>1</kbd>–<kbd>4</kbd> · <kbd>Z</kbd> · <kbd>E</kbd> · <kbd>Esc</kbd></td><td>Gira (poi «Bene») · voti · annulla · modifica · esce</td></tr>
+  <tr><td class="n">Ripasso sul telefono</td><td>tocco · scorri ← · scorri →</td><td>Gira · Di nuovo · Bene</td></tr>
+  <tr><td class="n">Editor del palazzo</td><td>tocco sulla stanza · trascina un numero · <kbd>Esc</kbd></td><td>Nuova postazione · sposta · chiude</td></tr>
+  <tr><td class="n">Passeggiata</td><td><kbd>→</kbd>/<kbd>spazio</kbd> · <kbd>←</kbd> · scorri la stanza</td><td>Avanti · indietro · avanti o indietro sul telefono</td></tr>
+  <tr><td class="n">Richiamo</td><td><kbd>spazio</kbd> · <kbd>1</kbd>–<kbd>4</kbd> · <kbd>Z</kbd> · tocco sulla stanza</td><td>Mostra · voti · annulla · mostra sul telefono</td></tr>
+</table>
+
+</main>
+</body></html>

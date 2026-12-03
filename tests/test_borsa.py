@@ -1,0 +1,312 @@
+"""borsa.py e le rotte /api/borsa (widget «Titoli» e «Grafico titolo»), senza internet: un finto Yahoo e un finto
+Twelve Data su 127.0.0.1. Prezzi, storico, ricerca, cache (niente richieste ripetute), dati vecchi senza connessione
+con l'avviso, riserva Twelve Data con la chiave (mai mandata alla pagina), e sicurezza: solo simboli e periodi validi,
+niente passacarte verso altri indirizzi, risposta troppo grande rifiutata, limite di richieste, altri siti fuori."""
+import json, threading, time, unittest, urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import aiuti
+import borsa
+import db
+
+CHIAVE = "chiave-segreta-12345"
+
+
+class Finto:
+    """Il finto Yahoo + Twelve Data: risponde come loro (nella forma che usa borsa.py) e conta le richieste."""
+
+    def __init__(self):
+        self.modo, self.richieste, self.lock = "ok", [], threading.Lock()
+        finto = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                with finto.lock:
+                    finto.richieste.append(self.path)
+                codice, corpo = finto.rispondi(self.path)
+                dati = corpo if isinstance(corpo, bytes) else json.dumps(corpo).encode()
+                self.send_response(codice)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(dati)))
+                self.end_headers()
+                self.wfile.write(dati)
+
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.srv.server_address[1]}"
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def conta(self, pezzo):
+        with self.lock:
+            return sum(pezzo in r for r in self.richieste)
+
+    def rispondi(self, path):
+        u = urllib.parse.urlparse(path)
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        if u.path.startswith(("/quote", "/time_series", "/symbol_search")):
+            return self.twelve(u.path, q)
+        if self.modo == "giu":
+            return 503, {"error": "giù"}
+        if self.modo == "429":
+            return 429, {"error": "troppe"}
+        if self.modo == "grande":
+            return 200, b'{"x": "' + b"a" * 2_100_000 + b'"}'
+        if u.path.startswith("/v8/finance/chart/"):
+            sym = urllib.parse.unquote(u.path.rsplit("/", 1)[1])
+            if sym == "NOPE":
+                return 404, {"chart": {"result": None, "error": {"code": "Not Found", "description": "No data found"}}}
+            ora = int(time.time())
+            aperto = sym == "ENI.MI"
+            n = 30 if q.get("range") == "1d" else 60
+            ts = [ora - (n - i) * 300 for i in range(n)]
+            prezzi = [25 + i * 0.01 for i in range(n)]
+            meta = {"symbol": sym, "longName": {"ENI.MI": "Eni S.p.A.", "AAPL": "Apple Inc."}.get(sym, sym), "currency": "EUR" if sym.endswith(".MI") else "USD",
+                    "exchangeName": "MIL" if sym.endswith(".MI") else "NMS", "fullExchangeName": "Milan" if sym.endswith(".MI") else "NasdaqGS",
+                    "instrumentType": "EQUITY", "regularMarketPrice": prezzi[-1], "chartPreviousClose": 25.0, "regularMarketTime": ts[-1],
+                    "exchangeTimezoneName": "Europe/Rome",
+                    "currentTradingPeriod": {"regular": {"start": ora - 3600, "end": ora + 3600} if aperto else {"start": ora - 86400, "end": ora - 50000}}}
+            return 200, {"chart": {"result": [{"meta": meta, "timestamp": ts, "indicators": {"quote": [{"close": prezzi}]}}], "error": None}}
+        if u.path == "/v1/finance/search":
+            return 200, {"quotes": [
+                {"symbol": "FTSEMIB.MI", "shortname": "FTSE MIB Index", "quoteType": "INDEX", "exchDisp": "Milan"},
+                {"symbol": "CSMIB.MI", "longname": "iShares FTSE MIB", "quoteType": "ETF", "exchDisp": "Milan"},
+                {"symbol": "../../etc", "shortname": "malevolo", "quoteType": "EQUITY"},              # simbolo non valido: scartato
+                {"symbol": "XYZ", "shortname": "Opzione", "quoteType": "OPTION"},                    # tipo non ammesso: scartato
+                {"symbol": "EVIL", "shortname": "<img src=x onerror=alert(1)>", "quoteType": "EQUITY"}]}
+        return 404, {}
+
+    def twelve(self, path, q):
+        if q.get("apikey") != CHIAVE:
+            return 200, {"status": "error", "code": 401, "message": f"apikey {q.get('apikey')} non valida"}
+        if path == "/quote":
+            return 200, {"symbol": q["symbol"], "name": "Apple Inc. (TD)", "currency": "USD", "exchange": "NASDAQ", "close": "200.5",
+                         "previous_close": "200", "is_market_open": False, "timestamp": int(time.time())}
+        if path == "/time_series":
+            return 200, {"meta": {"currency": "USD"}, "values": [{"datetime": f"2026-11-{d:02d}", "close": str(190 + d)} for d in range(30, 0, -1)]}
+        return 200, {"data": []}
+
+    def ferma(self):
+        self.srv.shutdown()
+
+
+class Simboli(unittest.TestCase):
+    def test_simboli_validi_e_no(self):
+        for s in ("ENI.MI", "AAPL", "^GSPC", "EURUSD=X", "BTC-EUR", "GC=F", "BRK-B", "ftsemib.mi"):
+            self.assertTrue(borsa.simbolo(s))
+        for s in ("../ETC", "A..B", ".A", "A/B", "A B", "", "X" * 25, "A.", "=X", "^", "http://evil", "A%2F", "A?b=1", "A#x"):
+            with self.subTest(s), self.assertRaises(ValueError):
+                borsa.simbolo(s)
+        with self.assertRaises(ValueError):
+            borsa.simboli(",".join(f"S{i}" for i in range(9)))       # più di 8
+        self.assertEqual(borsa.simboli("eni.mi, AAPL,ENI.MI"), ["ENI.MI", "AAPL"])
+        for p in ("1G", "5g", "5A"):
+            self.assertTrue(borsa.periodo(p))
+        with self.assertRaises(ValueError):
+            borsa.periodo("10A")
+
+    def test_twelve_data_formati(self):
+        self.assertEqual((borsa._td_simbolo("EURUSD=X"), borsa._td_simbolo("BTC-EUR"), borsa._td_simbolo("AAPL"), borsa._td_simbolo("ENI.MI")),
+                         ("EUR/USD", "BTC/EUR", "AAPL", None))
+
+
+class Rotte(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.f = Finto()
+        cls.s = aiuti.Server(nome="borsa", ambiente={"LS_BORSA_YAHOO": cls.f.url, "LS_BORSA_TWELVE": cls.f.url})
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.s.ferma()
+        cls.f.ferma()
+
+    def setUp(self):
+        self.f.modo = "ok"
+
+    def test_1_prezzi_e_cache(self):
+        r = self.s.get("/api/borsa/prezzi?s=ENI.MI,AAPL")
+        self.assertEqual(r.stato, 200, r.testo)
+        eni, aapl = r.json["titoli"]
+        self.assertEqual((eni["nome"], eni["valuta"], eni["borsa"], eni["ritardo"], eni["aperto"], eni["fonte"]), ("Eni S.p.A.", "EUR", "Milan", 15, True, "yahoo"))
+        self.assertAlmostEqual(eni["variazione"], 0.29, places=4)
+        self.assertAlmostEqual(eni["variazione_pct"], 1.16, places=2)
+        self.assertEqual((aapl["aperto"], aapl["ritardo"]), (False, 0))
+        self.assertTrue(2 <= len(eni["linea"]) <= 60)
+        self.assertFalse(eni["vecchio"])
+        prima = self.f.conta("/chart/")
+        r = self.s.get("/api/borsa/prezzi?s=ENI.MI,AAPL")                          # dalla cache: nessuna richiesta
+        self.assertEqual(self.f.conta("/chart/"), prima)
+        self.s.get("/api/borsa/prezzi?s=ENI.MI&aggiorna=1")                         # «Aggiorna»: una richiesta
+        self.assertEqual(self.f.conta("/chart/"), prima + 1)
+        # un titolo che non esiste: errore solo per lui
+        r = self.s.get("/api/borsa/prezzi?s=NOPE,ENI.MI")
+        self.assertEqual(r.json["titoli"][0], {"simbolo": "NOPE", "errore": "Titolo non trovato"})
+        self.assertIn("prezzo", r.json["titoli"][1])
+
+    def test_2_storico_e_periodi(self):
+        for p in ("1G", "5G", "1M", "6M", "1A", "5A"):
+            with self.subTest(p):
+                r = self.s.get(f"/api/borsa/storico?s=ENI.MI&periodo={p}")
+                self.assertEqual(r.stato, 200, r.testo)
+                self.assertEqual(r.json["periodo"], p)
+                self.assertGreater(len(r.json["punti"]), 10)
+        self.assertEqual(self.s.get("/api/borsa/storico?s=ENI.MI&periodo=1G").json["chiusura_prec"], 25.0)
+        self.assertEqual(self.s.get("/api/borsa/storico?s=ENI.MI&periodo=99").stato, 400)
+        self.assertEqual(self.s.get("/api/borsa/storico?s=NOPE&periodo=1M").stato, 502)
+
+    def test_3_ricerca_filtrata(self):
+        r = self.s.get("/api/borsa/cerca?q=" + urllib.parse.quote("FTSE MIB"))
+        self.assertEqual(r.stato, 200)
+        self.assertEqual([x["simbolo"] for x in r.json], ["FTSEMIB.MI", "CSMIB.MI", "EVIL"])
+        self.assertEqual(r.json[0]["tipo"], "Indice")
+        prima = self.f.conta("/search")
+        self.s.get("/api/borsa/cerca?q=" + urllib.parse.quote("ftse mib"))           # stessa ricerca: dalla cache
+        self.assertEqual(self.f.conta("/search"), prima)
+        for q in ("x" * 41, "<script>", "a;b", "a|b"):
+            with self.subTest(q):
+                self.assertEqual(self.s.get("/api/borsa/cerca?q=" + urllib.parse.quote(q)).stato, 400)
+        self.assertEqual(self.s.get("/api/borsa/cerca?q=").json, [])
+
+    def test_4_senza_connessione_dati_salvati_con_avviso(self):
+        self.s.get("/api/borsa/prezzi?s=ENI.MI&aggiorna=1")
+        self.f.modo = "giu"
+        r = self.s.get("/api/borsa/prezzi?s=ENI.MI&aggiorna=1").json["titoli"][0]
+        self.assertTrue(r["vecchio"])
+        self.assertEqual(r["nome"], "Eni S.p.A.")
+        self.assertIn("non risponde", r["avviso"])
+        # un titolo mai scaricato, con la fonte giù: errore solo per lui
+        r = self.s.get("/api/borsa/prezzi?s=MAI.VISTO").json["titoli"][0]
+        self.assertEqual(r["simbolo"], "MAI.VISTO")
+        self.assertIn("errore", r)
+        self.f.modo = "429"
+        r = self.s.get("/api/borsa/storico?s=AAPL&periodo=1A")
+        self.assertEqual(r.stato, 502)
+        self.assertIn("troppe richieste", r.json["error"])
+
+    def test_5_riserva_twelve_data_e_chiave_mai_alla_pagina(self):
+        self.assertEqual(self.s.put("/api/settings", {"borsa": {"twelvedata_key": "x y"}}).stato, 400)
+        r = self.s.put("/api/settings", {"borsa": {"twelvedata_key": CHIAVE}})
+        self.assertEqual(r.json["borsa"], {"ha_chiave_twelvedata": True})
+        self.f.modo = "429"                                       # Yahoo non risponde: i titoli USA da Twelve Data
+        r = self.s.get("/api/borsa/prezzi?s=AAPL&aggiorna=1").json["titoli"][0]
+        self.assertEqual((r["fonte"], r["prezzo"], r["variazione"]), ("twelvedata", 200.5, 0.5))
+        r = self.s.get("/api/borsa/storico?s=AAPL&periodo=1M&aggiorna=1").json
+        self.assertEqual(r["fonte"], "twelvedata")
+        self.assertEqual(r["punti"][0][1], 191.0)
+        # Borsa Italiana non c'è su Twelve Data gratis: resta l'errore (o i dati salvati)
+        r = self.s.get("/api/borsa/prezzi?s=MAI.VISTO&aggiorna=1").json["titoli"][0]
+        self.assertIn("errore", r)
+        # la chiave non arriva mai alla pagina né nell'esportazione né nel registro
+        for p in ("/api/bootstrap", "/api/export", "/api/borsa/prezzi?s=AAPL"):
+            self.assertNotIn(CHIAVE, self.s.get(p).testo, p)
+        self.assertNotIn(CHIAVE, self.s.registro())
+        self.s.put("/api/settings", {"borsa": {"togli_chiave": True}})
+        self.assertEqual(self.s.get("/api/bootstrap").json["settings"]["borsa"], {"ha_chiave_twelvedata": False})
+
+    def test_6_sicurezza_niente_passacarte(self):
+        prima = len(self.f.richieste)
+        for s in ("../ETC", "http%3A%2F%2Fevil.example", "A%2FB", "A%20B", "%2E%2E", "X" * 25, "", "a,b,c,d,e,f,g,h,i"):
+            with self.subTest(s):
+                self.assertEqual(self.s.get("/api/borsa/prezzi?s=" + s).stato, 400)
+                self.assertEqual(self.s.get(f"/api/borsa/storico?s={s}&periodo=1G").stato, 400)
+        self.assertEqual(len(self.f.richieste), prima, "un simbolo rifiutato ha comunque fatto una richiesta")
+        # solo lettura: niente POST, niente altre rotte
+        self.assertIn(self.s.post("/api/borsa/prezzi?s=AAPL", {}).stato, (404, 405))
+        self.assertEqual(self.s.get("/api/borsa/altro?s=AAPL").stato, 404)
+        # risposta enorme della fonte: rifiutata
+        self.f.modo = "grande"
+        r = self.s.get("/api/borsa/storico?s=GRANDE&periodo=1G")
+        self.assertEqual((r.stato, r.json["error"]), (502, "Risposta troppo grande"))
+        # da un altro sito non si legge
+        r = self.s.get("/api/borsa/prezzi?s=AAPL", intestazioni={"Origin": "https://sito-cattivo.example", "Sec-Fetch-Site": "cross-site"})
+        self.assertIn(r.stato, (401, 403))
+
+    def test_z_limite_delle_richieste(self):          # per ultima: usa tutto il limite del minuto
+        stati = [self.s.get("/api/borsa/cerca?q=ENI").stato for _ in range(125)]
+        self.assertIn(429, stati)
+        self.assertEqual(stati[0], 200)
+
+
+class FonteLentaORotta(unittest.TestCase):
+    """Controllo 2, dentro il processo delle prove (borsa.py chiamato direttamente, con un tempo massimo corto): una
+    fonte che non risponde, una risposta interrotta a metà, un rinvio verso un altro indirizzo."""
+
+    @classmethod
+    def setUpClass(cls):
+        import socketserver
+        cls.ricevute, cls.modo = [], "muto"
+
+        class Grezzo(socketserver.BaseRequestHandler):
+            def handle(self):
+                dati = self.request.recv(65536)
+                prima = dati.split(b"\r\n", 1)[0].decode("latin-1")
+                FonteLentaORotta.ricevute.append(prima)
+                if "/rubato" in prima:
+                    self.request.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
+                elif FonteLentaORotta.modo == "muto":
+                    time.sleep(3)
+                elif FonteLentaORotta.modo == "tronca":
+                    # a blocchi (come risponde Yahoo), e la connessione cade a metà del primo blocco
+                    self.request.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n"
+                                         b"1388\r\n{\"chart\": {\"res")
+                elif FonteLentaORotta.modo == "rinvio":
+                    q = prima.split(" ")[1].split("?", 1)[-1]
+                    self.request.sendall(f"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{FonteLentaORotta.porta}/rubato?{q}\r\n"
+                                         "Content-Length: 0\r\n\r\n".encode())
+
+        socketserver.ThreadingTCPServer.daemon_threads = True
+        cls.srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Grezzo)
+        cls.porta = cls.srv.server_address[1]
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.vecchi = (borsa.YAHOO, borsa.TWELVE, borsa.TIMEOUT)
+
+    @classmethod
+    def tearDownClass(cls):
+        borsa.YAHOO, borsa.TWELVE, borsa.TIMEOUT = cls.vecchi
+        cls.srv.shutdown()
+
+    def setUp(self):
+        aiuti.db_nuovo("borsa-lenta")
+        borsa.svuota_memoria()
+        borsa.LIM_YAHOO, borsa.LIM_TWELVE = borsa.Limite(30, 60), borsa.Limite(8, 60)
+        borsa.YAHOO = borsa.TWELVE = f"http://127.0.0.1:{self.porta}"
+        FonteLentaORotta.ricevute.clear()
+
+    def test_fonte_muta_non_tiene_fermo_il_widget_per_minuti(self):
+        """W2 (corretto): con la fonte che non risponde i titoli si chiedevano uno dopo l'altro, ognuno con il suo tempo massimo: con
+        8 titoli il widget resta su «Carico…» 8 × 8 = 64 s (128 s con Twelve Data)."""
+        FonteLentaORotta.modo = "muto"
+        borsa.TIMEOUT = 0.4
+        t0 = time.time()
+        r = borsa.prezzi(["AAPL", "MSFT", "ENI.MI", "ISP.MI", "UCG.MI", "^GSPC", "EURUSD=X", "BTC-EUR"])
+        dt = time.time() - t0
+        self.assertTrue(all("errore" in x for x in r))
+        self.assertLess(dt, 4 * borsa.TIMEOUT, f"{dt:.1f} s con un tempo massimo di {borsa.TIMEOUT} s per richiesta")
+
+    def test_risposta_interrotta_a_meta(self):
+        """W3 (corretto): una risposta che si interrompe a metà (la rete cade) non è un errore previsto: la richiesta di tutti i
+        titoli fallisce (500) invece di dire «nessuna connessione» o mostrare i dati salvati."""
+        FonteLentaORotta.modo = "tronca"
+        borsa.TIMEOUT = 2
+        try:
+            r = borsa.prezzi(["AAPL", "ENI.MI"])
+        except Exception as e:                       # oggi: http.client.IncompleteRead esce da borsa.prezzi
+            self.fail(f"{type(e).__name__} non gestito: tutta la richiesta finisce in un errore 500")
+        self.assertTrue(all("errore" in x for x in r))
+
+    def test_rinvii_della_fonte_non_seguiti(self):
+        """W4 (corretto): urllib seguiva i rinvii (302) della fonte verso qualsiasi indirizzo, anche in http e con la chiave di
+        Twelve Data nell'indirizzo: basta una fonte compromessa (o un indirizzo cambiato) per mandarla altrove."""
+        FonteLentaORotta.modo = "rinvio"
+        borsa.TIMEOUT = 2
+        borsa.YAHOO = "http://127.0.0.1:9"                  # Yahoo non risponde: si passa a Twelve Data, con la chiave
+        db.set_setting("borsa", {"twelvedata_key": CHIAVE})
+        borsa.prezzi(["AAPL"])
+        rubate = [r for r in FonteLentaORotta.ricevute if "/rubato" in r]
+        self.assertEqual(rubate, [], "la richiesta è stata rinviata altrove, con la chiave")
+
+
+if __name__ == "__main__":
+    unittest.main()

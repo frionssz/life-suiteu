@@ -1,0 +1,1998 @@
+{
+  "versione": 1,
+  "nota": "Le scene del Laboratorio fisica. Lo leggono l'interfaccia (cursori), la validazione del blocco ```fisica (fisica/blocco.js) e ai.py (l'elenco delle scene nel prompt del tutor). Unità dell'app: SI, gli angoli in gradi. def null = calcolato dalla scena; def {di, per} = una frazione di un altro parametro; base nella variante = valori di base diversi per quella variante; cursore = intervallo del cursore, se diverso dai limiti ({di, da, a}: multipli di un altro parametro; {attorno, asse}: attorno alle posizioni di un elenco); elenchi = liste di oggetti con i loro campi (es. le cariche: q, x, y, z; principale = il campo con il cursore, sigla = la lettera delle righe, nota = la riga sotto l'elenco); interruttori = le spunte «Mostra» del pannello, se diverse da quelle della meccanica; etichette = i nomi di quelle spunte, se diversi (es. «Campo B»); unita = l'unità in cui si mostra un valore (eV, MeV per le energie delle particelle, u per le masse degli ioni).",
+  "scene": [
+    {
+      "id": "piano_inclinato",
+      "corso": "meccanica",
+      "titolo": "Piano inclinato",
+      "capitolo": "Dinamica",
+      "descr": "un corpo su un piano inclinato lungo L: blocco con attrito, blocco tirato da una fune, corpi che rotolano, due blocchi collegati da una fune",
+      "convenzioni": "s (dalla cima) e v lungo il piano, positivi verso il basso: v0 negativa = lanciato verso la cima; F tira verso la cima con l'angolo alpha sopra il piano; omega0, se manca, è v0/R (rotola già); con due blocchi s0 e v0 sono del blocco 1 e il blocco 2 appeso sale quando il blocco 1 scende",
+      "parametri": {
+        "m": {"nome": "massa", "simbolo": "m", "dim": "massa", "min": 0.001, "max": 10000, "def": 2, "log": true},
+        "theta": {"nome": "inclinazione del piano", "simbolo": "θ", "dim": "angolo", "min": 0, "max": 90, "def": 30},
+        "mu_s": {"nome": "coefficiente di attrito statico", "simbolo": "μs", "dim": "adimensionale", "min": 0, "max": 2, "def": 0.4},
+        "mu_d": {"nome": "coefficiente di attrito dinamico", "simbolo": "μd", "dim": "adimensionale", "min": 0, "max": 2, "def": 0.3},
+        "L": {"nome": "lunghezza del piano", "simbolo": "L", "dim": "lunghezza", "min": 0.1, "max": 1000, "def": 3, "log": true},
+        "g": {"nome": "accelerazione di gravità", "simbolo": "g", "dim": "accelerazione", "min": 0.1, "max": 30, "def": 9.81},
+        "F": {"nome": "forza della fune (tira verso la cima)", "simbolo": "F", "dim": "forza", "min": 0, "max": 100000, "def": 15, "log": true, "minlog": 0.01},
+        "alpha": {"nome": "angolo della fune sopra il piano", "simbolo": "α", "dim": "angolo", "min": 0, "max": 90, "def": 0},
+        "corpo": {"nome": "corpo che rotola", "simbolo": "corpo", "tipo": "scelta", "def": "sfera_piena", "valori": {"sfera_piena": "sfera piena", "sfera_cava": "sfera cava (guscio sottile)", "cilindro_pieno": "cilindro pieno", "disco": "disco", "cilindro_cavo": "cilindro cavo a parete sottile", "cilindro_spesso": "cilindro cavo spesso (raggio interno r_int)", "anello": "anello"}},
+        "R": {"nome": "raggio del corpo", "simbolo": "R", "dim": "lunghezza", "min": 0.001, "max": 10, "def": 0.1, "log": true},
+        "r_int": {"nome": "raggio interno (solo cilindro cavo spesso)", "simbolo": "rᵢ", "dim": "lunghezza", "min": 0, "max": 10, "def": {"di": "R", "per": 0.6}, "cursore": [0, "R"]},
+        "config": {"nome": "disposizione", "simbolo": "disposizione", "tipo": "scelta", "def": "appeso", "valori": {"appeso": "blocco 1 sul piano, blocco 2 appeso oltre la carrucola in cima", "sul_piano": "due blocchi sul piano legati da una fune (1 sopra, 2 sotto)"}},
+        "m1": {"nome": "massa del blocco 1 (sul piano)", "simbolo": "m₁", "dim": "massa", "min": 0.001, "max": 10000, "def": 2, "log": true},
+        "m2": {"nome": "massa del blocco 2", "simbolo": "m₂", "dim": "massa", "min": 0.001, "max": 10000, "def": 1.5, "log": true},
+        "mu_s2": {"nome": "attrito statico del blocco 2 (solo sul_piano)", "simbolo": "μs₂", "dim": "adimensionale", "min": 0, "max": 2, "def": 0.4},
+        "mu_d2": {"nome": "attrito dinamico del blocco 2 (solo sul_piano)", "simbolo": "μd₂", "dim": "adimensionale", "min": 0, "max": 2, "def": 0.3},
+        "M": {"nome": "massa della carrucola (disco pieno; 0 = ideale)", "simbolo": "M", "dim": "massa", "min": 0, "max": 10000, "def": 0, "log": true, "minlog": 0.001},
+        "d": {"nome": "lunghezza della fune tra i due blocchi (solo sul_piano)", "simbolo": "d", "dim": "lunghezza", "min": 0.01, "max": 100, "def": {"di": "L", "per": 0.15}, "cursore": [0.01, "L"]},
+        "s0": {"nome": "posizione iniziale lungo il piano, misurata dalla cima", "simbolo": "s₀", "dim": "lunghezza", "min": 0, "max": 1000, "def": 0, "cursore": [0, "L"]},
+        "v0": {"nome": "velocità iniziale lungo il piano (positiva verso il basso, negativa verso la cima)", "simbolo": "v₀", "dim": "velocita", "min": -1000, "max": 1000, "def": 0, "cursore": [-10, 10]},
+        "omega0": {"nome": "velocità angolare iniziale (positiva nel verso del rotolamento in discesa; se manca, v0/R)", "simbolo": "ω₀", "dim": "velocita_angolare", "min": -100000, "max": 100000, "def": null, "cursore": [-200, 200]}
+      },
+      "grandezze": {
+        "regime": {"nome": "cosa succede", "tipo": "testo"},
+        "a": {"nome": "accelerazione nel primo tratto in moto (positiva verso il basso)", "simbolo": "a", "dim": "accelerazione"},
+        "a_ritorno": {"nome": "accelerazione dopo l'inversione del moto", "simbolo": "a₂", "dim": "accelerazione"},
+        "N": {"nome": "reazione normale del piano", "simbolo": "N", "dim": "forza"},
+        "f": {"nome": "forza d'attrito nel primo tratto (statico se fermo), in modulo", "simbolo": "f", "dim": "forza"},
+        "mu_s_min": {"nome": "coefficiente d'attrito statico minimo (per restare fermo o, per i corpi che rotolano, per rotolare senza strisciare)", "simbolo": "μs,min", "dim": "adimensionale"},
+        "t_fine": {"nome": "istante in cui il moto finisce (in fondo, in cima o fermo)", "simbolo": "t_f", "dim": "tempo"},
+        "v_fine": {"nome": "modulo della velocità in quell'istante", "simbolo": "v_f", "dim": "velocita"},
+        "d_salita": {"nome": "distanza percorsa in salita prima di fermarsi", "simbolo": "d", "dim": "lunghezza"},
+        "t_salita": {"nome": "tempo di salita", "simbolo": "t_s", "dim": "tempo"},
+        "E_diss": {"nome": "energia dissipata dall'attrito", "simbolo": "E_d", "dim": "energia"},
+        "W_F": {"nome": "lavoro della forza della fune", "simbolo": "W_F", "dim": "energia"},
+        "I": {"nome": "momento d'inerzia rispetto all'asse del corpo", "simbolo": "I", "dim": "momento_inerzia"},
+        "alpha_ang": {"nome": "accelerazione angolare nel primo tratto", "simbolo": "α", "dim": "accelerazione_angolare"},
+        "omega_fine": {"nome": "velocità angolare alla fine", "simbolo": "ω_f", "dim": "velocita_angolare"},
+        "K_tr": {"nome": "energia cinetica di traslazione alla fine", "simbolo": "K_tr", "dim": "energia"},
+        "K_rot": {"nome": "energia cinetica di rotazione alla fine", "simbolo": "K_rot", "dim": "energia"},
+        "t_puro": {"nome": "istante in cui comincia il rotolamento puro", "simbolo": "t*", "dim": "tempo"},
+        "T1": {"nome": "tensione della fune sul blocco 1", "simbolo": "T₁", "dim": "forza"},
+        "T2": {"nome": "tensione della fune sul blocco 2", "simbolo": "T₂", "dim": "forza"}
+      },
+      "canali": {
+        "s": {"nome": "posizione lungo il piano", "simbolo": "s", "dim": "lunghezza"},
+        "v": {"nome": "velocità lungo il piano", "simbolo": "v", "dim": "velocita"},
+        "a": {"nome": "accelerazione lungo il piano", "simbolo": "a", "dim": "accelerazione"},
+        "omega": {"nome": "velocità angolare", "simbolo": "ω", "dim": "velocita_angolare"},
+        "f": {"nome": "forza d'attrito (positiva verso il basso)", "simbolo": "f", "dim": "forza"},
+        "T": {"nome": "tensione della fune", "simbolo": "T", "dim": "forza"},
+        "energie": {"nome": "energie", "simbolo": "E", "dim": "energia"}
+      },
+      "varianti": [
+        {
+          "id": "blocco",
+          "titolo": "Blocco con attrito",
+          "descr": "un blocco che scende, resta fermo o viene lanciato verso la cima",
+          "parametri": ["m", "theta", "mu_s", "mu_d", "L", "g"],
+          "iniziali": ["s0", "v0"],
+          "grandezze": ["regime", "a", "a_ritorno", "N", "f", "mu_s_min", "t_fine", "v_fine", "d_salita", "t_salita", "E_diss"],
+          "grafici": ["s", "v", "a", "f", "energie"],
+          "mostra": {"forze": true, "componenti": true, "assi": "lungo_il_piano", "grafici": ["s", "v", "energie"]},
+          "equazioni": ["N = m g\\cos\\theta", "\\text{resta fermo se } m g\\sin\\theta \\le \\mu_s N \\;\\Leftrightarrow\\; \\tan\\theta \\le \\mu_s", "a_{\\text{discesa}} = g\\,(\\sin\\theta - \\mu_d\\cos\\theta)", "a_{\\text{salita}} = g\\,(\\sin\\theta + \\mu_d\\cos\\theta)\\ \\text{(frena)}", "s(t) = s_0 + v_0 t + \\tfrac12 a t^2"],
+          "ipotesi": ["blocco puntiforme: le dimensioni servono solo al disegno", "piano rigido e fermo, niente resistenza dell'aria", "attrito di Coulomb: da fermo l'attrito statico vale quanto serve, fino a μs·N; in moto vale μd·N, opposto alla velocità"]
+        },
+        {
+          "id": "fune",
+          "titolo": "Blocco tirato da una fune",
+          "base": {"F": 20, "s0": {"di": "L", "per": 0.8}},
+          "descr": "un blocco tirato verso la cima da una fune che forma l'angolo α con il piano",
+          "parametri": ["m", "theta", "mu_s", "mu_d", "L", "g", "F", "alpha"],
+          "iniziali": ["s0", "v0"],
+          "grandezze": ["regime", "a", "a_ritorno", "N", "f", "mu_s_min", "t_fine", "v_fine", "d_salita", "t_salita", "E_diss", "W_F"],
+          "grafici": ["s", "v", "a", "f", "energie"],
+          "mostra": {"forze": true, "componenti": true, "assi": "lungo_il_piano", "grafici": ["s", "v", "energie"]},
+          "equazioni": ["N = m g\\cos\\theta - F\\sin\\alpha \\quad (\\text{se } N<0 \\text{ il blocco si stacca})", "F_{\\parallel} = m g\\sin\\theta - F\\cos\\alpha \\quad (\\text{verso il basso})", "\\text{fermo se } |F_{\\parallel}| \\le \\mu_s N", "m a = F_{\\parallel} \\mp \\mu_d N"],
+          "ipotesi": ["blocco puntiforme, fune ideale (inestensibile, senza massa) con forza costante F", "attrito di Coulomb con μd ≤ μs", "se la componente di F perpendicolare al piano supera il peso, il blocco si stacca e prosegue in volo"]
+        },
+        {
+          "id": "rotolamento",
+          "titolo": "Corpo che rotola",
+          "descr": "sfera, cilindro, disco o anello che rotola, con o senza strisciamento; con theta = 0 e v0 diverso da ω0·R è la palla da bowling che prima striscia e poi rotola",
+          "parametri": ["corpo", "m", "R", "r_int", "theta", "mu_s", "mu_d", "L", "g"],
+          "iniziali": ["s0", "v0", "omega0"],
+          "grandezze": ["regime", "I", "a", "alpha_ang", "f", "mu_s_min", "t_fine", "v_fine", "omega_fine", "K_tr", "K_rot", "t_puro", "E_diss"],
+          "grafici": ["s", "v", "omega", "f", "energie"],
+          "mostra": {"forze": true, "componenti": false, "assi": "lungo_il_piano", "grafici": ["v", "omega", "energie"]},
+          "equazioni": ["I = k\\,m R^2 \\quad (k = \\tfrac25,\\ \\tfrac23,\\ \\tfrac12,\\ 1,\\ \\tfrac12(1 + r_i^2/R^2))", "a = \\dfrac{g\\sin\\theta}{1 + I/(mR^2)} \\quad \\text{(rotolamento puro)}", "\\text{puro se } \\mu_s \\ge \\tan\\theta\\,\\dfrac{I}{I + mR^2}", "\\text{strisciando: } m a = m g\\sin\\theta \\mp \\mu_d N,\\quad I\\alpha = \\pm\\mu_d N R"],
+          "ipotesi": ["corpo rigido omogeneo, niente attrito volvente né resistenza dell'aria", "rotolamento puro quando la velocità del punto di contatto è nulla; altrimenti attrito dinamico μd·N opposto allo strisciamento", "il passaggio dallo strisciamento al rotolamento puro avviene quando v = ωR"]
+        },
+        {
+          "id": "due_blocchi",
+          "titolo": "Due blocchi collegati",
+          "base": {"m2": 2.5, "s0": {"di": "L", "per": 0.45}},
+          "descr": "blocco 1 sul piano e blocco 2 appeso oltre una carrucola in cima (ideale o con massa M), oppure due blocchi sul piano legati da una fune",
+          "parametri": ["config", "m1", "m2", "theta", "mu_s", "mu_d", "mu_s2", "mu_d2", "M", "L", "d", "g"],
+          "iniziali": ["s0", "v0"],
+          "grandezze": ["regime", "a", "T1", "T2", "f", "t_fine", "v_fine", "E_diss"],
+          "grafici": ["s", "v", "a", "T", "energie"],
+          "mostra": {"forze": true, "componenti": false, "assi": "lungo_il_piano", "grafici": ["v", "T", "energie"]},
+          "equazioni": ["\\text{appeso: } (m_1 + m_2 + \\tfrac{M}{2})\\,a = m_1 g\\sin\\theta - m_2 g \\mp \\mu_d m_1 g\\cos\\theta", "T_2 = m_2\\,(g + a),\\qquad T_1 = T_2 + \\tfrac{M}{2}\\,a", "\\text{sul piano: } (m_1 + m_2)\\,a = (m_1 + m_2)\\,g\\sin\\theta - \\mu_{d1} N_1 - \\mu_{d2} N_2"],
+          "ipotesi": ["fune ideale: inestensibile e senza massa; se la tensione si annullerebbe, la fune si allenta e i blocchi si muovono separati", "carrucola senza attrito sull'asse; con massa è un disco pieno (I = ½MR²)", "s e v si riferiscono al blocco 1 (positivi verso il basso del piano); il blocco 2 appeso sale quando il blocco 1 scende"]
+        }
+      ]
+    },
+    {
+      "id": "proiettile",
+      "corso": "meccanica",
+      "titolo": "Moto del proiettile",
+      "capitolo": "Cinematica",
+      "descr": "un proiettile lanciato con velocità v0 e angolo alpha da un'altezza h0, nel vuoto o con la resistenza dell'aria (lineare o quadratica); finisce quando tocca il suolo (y = 0)",
+      "convenzioni": "alpha sopra l'orizzontale (negativo = verso il basso); con l'aria lineare serve b, con quella quadratica c; angolo_impatto è sotto l'orizzontale",
+      "parametri": {
+        "v0": {"nome": "velocità di lancio", "simbolo": "v₀", "dim": "velocita", "min": 0, "max": 10000, "def": 15, "log": true, "minlog": 0.1},
+        "alpha": {"nome": "angolo di lancio sopra l'orizzontale", "simbolo": "α", "dim": "angolo", "min": -90, "max": 90, "def": 45},
+        "h0": {"nome": "altezza di lancio", "simbolo": "h₀", "dim": "lunghezza", "min": 0, "max": 100000, "def": 0, "log": true, "minlog": 0.01},
+        "g": {"nome": "accelerazione di gravità", "simbolo": "g", "dim": "accelerazione", "min": 0.1, "max": 30, "def": 9.81},
+        "m": {"nome": "massa (conta solo con l'aria)", "simbolo": "m", "dim": "massa", "min": 0.001, "max": 10000, "def": 1, "log": true},
+        "aria": {"nome": "resistenza dell'aria", "simbolo": "aria", "tipo": "scelta", "def": "nessuna", "valori": {"nessuna": "nessuna (vuoto)", "lineare": "lineare, F = −b·v", "quadratica": "quadratica, F = −c·|v|·v"}},
+        "b": {"nome": "coefficiente della resistenza lineare", "simbolo": "b", "dim": "coeff_lineare", "min": 0, "max": 10000, "def": 0.1, "log": true, "minlog": 0.0001},
+        "c": {"nome": "coefficiente della resistenza quadratica (c = ½ρC·A)", "simbolo": "c", "dim": "coeff_quadratico", "min": 0, "max": 1000, "def": 0.005, "log": true, "minlog": 1e-05}
+      },
+      "grandezze": {
+        "gittata": {"nome": "gittata (distanza orizzontale al suolo)", "simbolo": "R", "dim": "lunghezza"},
+        "h_max": {"nome": "altezza massima dal suolo", "simbolo": "h_max", "dim": "lunghezza"},
+        "t_volo": {"nome": "tempo di volo", "simbolo": "t_v", "dim": "tempo"},
+        "t_salita": {"nome": "istante dell'altezza massima", "simbolo": "t_s", "dim": "tempo"},
+        "v_impatto": {"nome": "velocità all'impatto (modulo)", "simbolo": "v_i", "dim": "velocita"},
+        "angolo_impatto": {"nome": "angolo della velocità all'impatto sotto l'orizzontale", "simbolo": "β", "dim": "angolo"},
+        "v_lim": {"nome": "velocità limite (con l'aria)", "simbolo": "v_lim", "dim": "velocita"},
+        "gittata_vuoto": {"nome": "gittata nel vuoto, per confronto", "simbolo": "R₀", "dim": "lunghezza"},
+        "h_max_vuoto": {"nome": "altezza massima nel vuoto", "simbolo": "h₀,max", "dim": "lunghezza"},
+        "t_volo_vuoto": {"nome": "tempo di volo nel vuoto", "simbolo": "t₀", "dim": "tempo"}
+      },
+      "canali": {
+        "x": {"nome": "posizione orizzontale", "simbolo": "x", "dim": "lunghezza"},
+        "y": {"nome": "altezza", "simbolo": "y", "dim": "lunghezza"},
+        "vx": {"nome": "velocità orizzontale", "simbolo": "vₓ", "dim": "velocita"},
+        "vy": {"nome": "velocità verticale", "simbolo": "v_y", "dim": "velocita"},
+        "v": {"nome": "velocità (modulo)", "simbolo": "v", "dim": "velocita"},
+        "energie": {"nome": "energie", "simbolo": "E", "dim": "energia"}
+      },
+      "varianti": [
+        {
+          "id": "base",
+          "titolo": "Proiettile",
+          "descr": "lancio obliquo nel vuoto o nell'aria",
+          "parametri": ["v0", "alpha", "h0", "g", "m", "aria", "b", "c"],
+          "iniziali": [],
+          "grandezze": ["gittata", "h_max", "t_volo", "t_salita", "v_impatto", "angolo_impatto", "v_lim", "gittata_vuoto", "h_max_vuoto", "t_volo_vuoto"],
+          "grafici": ["x", "y", "vx", "vy", "v", "energie"],
+          "mostra": {"forze": true, "velocita": true, "traiettoria": true, "assi": "orizzontali", "grafici": ["y", "vy", "energie"]},
+          "equazioni": ["x = v_0\\cos\\alpha\\; t,\\qquad y = h_0 + v_0\\sin\\alpha\\; t - \\tfrac12 g t^2", "h_{\\max} = h_0 + \\dfrac{v_0^2\\sin^2\\alpha}{2g},\\qquad t_v = \\dfrac{v_0\\sin\\alpha + \\sqrt{v_0^2\\sin^2\\alpha + 2 g h_0}}{g}", "\\text{aria lineare: } \\vec v(t) = \\left(\\vec v_0 + \\tfrac{m}{b}\\vec g\\right)e^{-bt/m} - \\tfrac{m}{b}\\vec g", "\\text{aria quadratica: } m\\,\\dot{\\vec v} = m\\vec g - c\\,|\\vec v|\\,\\vec v \\quad \\text{(integrata con RK4)}"],
+          "ipotesi": ["proiettile puntiforme, g uniforme, Terra piatta e ferma", "resistenza dell'aria opposta alla velocità: lineare (−b·v, esatta) o quadratica (−c·|v|·v, calcolata con RK4 a passo piccolo)", "il volo finisce al suolo, y = 0"]
+        }
+      ]
+    },
+    {
+      "id": "molla",
+      "corso": "meccanica",
+      "titolo": "Massa e molla",
+      "capitolo": "Oscillazioni",
+      "descr": "una massa attaccata a una molla ideale: orizzontale su un piano (anche con attrito) o verticale appesa",
+      "convenzioni": "orizzontale: x0 = allungamento iniziale (positivo = allungata); verticale: y0 = spostamento dall'equilibrio, positivo verso il basso (y0 = −m·g/k vuol dire lasciata con la molla a riposo)",
+      "parametri": {
+        "m": {"nome": "massa", "simbolo": "m", "dim": "massa", "min": 0.001, "max": 10000, "def": 0.5, "log": true},
+        "k": {"nome": "costante elastica", "simbolo": "k", "dim": "costante_elastica", "min": 0.01, "max": 1000000, "def": 20, "log": true},
+        "mu_s": {"nome": "coefficiente di attrito statico con il piano", "simbolo": "μs", "dim": "adimensionale", "min": 0, "max": 2, "def": 0},
+        "mu_d": {"nome": "coefficiente di attrito dinamico con il piano", "simbolo": "μd", "dim": "adimensionale", "min": 0, "max": 2, "def": 0},
+        "g": {"nome": "accelerazione di gravità", "simbolo": "g", "dim": "accelerazione", "min": 0.1, "max": 30, "def": 9.81},
+        "x0": {"nome": "allungamento iniziale della molla (positivo = allungata)", "simbolo": "x₀", "dim": "lunghezza", "min": -100, "max": 100, "def": 0.1, "cursore": [-1, 1]},
+        "y0": {"nome": "spostamento iniziale dall'equilibrio, positivo verso il basso (−m·g/k = molla a riposo)", "simbolo": "y₀", "dim": "lunghezza", "min": -100, "max": 100, "def": 0.1, "cursore": [-1, 1]},
+        "v0": {"nome": "velocità iniziale (stesso verso di x0 o y0)", "simbolo": "v₀", "dim": "velocita", "min": -1000, "max": 1000, "def": 0, "cursore": [-10, 10]}
+      },
+      "grandezze": {
+        "T": {"nome": "periodo (senza attrito)", "simbolo": "T", "dim": "tempo"},
+        "omega": {"nome": "pulsazione", "simbolo": "ω", "dim": "velocita_angolare"},
+        "freq": {"nome": "frequenza", "simbolo": "f", "dim": "frequenza"},
+        "A": {"nome": "ampiezza (senza attrito)", "simbolo": "A", "dim": "lunghezza"},
+        "v_max": {"nome": "velocità massima", "simbolo": "v_max", "dim": "velocita"},
+        "a_max": {"nome": "accelerazione massima", "simbolo": "a_max", "dim": "accelerazione"},
+        "E": {"nome": "energia meccanica iniziale (cinetica + elastica)", "simbolo": "E", "dim": "energia"},
+        "d_eq": {"nome": "allungamento della molla all'equilibrio (verticale)", "simbolo": "Δℓ", "dim": "lunghezza"},
+        "x_fine": {"nome": "posizione in cui si ferma (con attrito)", "simbolo": "x_f", "dim": "lunghezza"},
+        "t_stop": {"nome": "istante in cui si ferma (con attrito)", "simbolo": "t_stop", "dim": "tempo"},
+        "n_mezze": {"nome": "numero di mezze oscillazioni prima di fermarsi", "simbolo": "n", "dim": "adimensionale"}
+      },
+      "canali": {
+        "x": {"nome": "allungamento della molla", "simbolo": "x", "dim": "lunghezza"},
+        "y": {"nome": "spostamento dall'equilibrio", "simbolo": "y", "dim": "lunghezza"},
+        "v": {"nome": "velocità", "simbolo": "v", "dim": "velocita"},
+        "a": {"nome": "accelerazione", "simbolo": "a", "dim": "accelerazione"},
+        "energie": {"nome": "energie", "simbolo": "E", "dim": "energia"}
+      },
+      "varianti": [
+        {
+          "id": "orizzontale",
+          "titolo": "Molla orizzontale",
+          "descr": "massa su un piano orizzontale, con attrito facoltativo (oscillazione che si smorza a tratti e si ferma)",
+          "parametri": ["m", "k", "mu_s", "mu_d", "g"],
+          "iniziali": ["x0", "v0"],
+          "grandezze": ["T", "omega", "freq", "A", "v_max", "a_max", "E", "x_fine", "t_stop", "n_mezze"],
+          "grafici": ["x", "v", "a", "energie"],
+          "mostra": {"forze": true, "assi": "orizzontali", "grafici": ["x", "v", "energie"]},
+          "equazioni": ["m\\ddot x = -k x \\;\\Rightarrow\\; x(t) = A\\cos(\\omega t + \\varphi),\\quad \\omega = \\sqrt{k/m}", "T = 2\\pi\\sqrt{m/k},\\qquad E = \\tfrac12 k A^2", "\\text{con attrito: } m\\ddot x = -k x \\mp \\mu_d m g \\;\\text{(a tratti)},\\ \\text{si ferma se } k|x| \\le \\mu_s m g"],
+          "ipotesi": ["molla ideale, senza massa, con forza −k·x", "massa puntiforme; attrito di Coulomb sul piano", "con l'attrito ogni mezza oscillazione è un moto armonico attorno a ±μd·m·g/k: l'ampiezza cala di 2μd·m·g/k ogni volta"]
+        },
+        {
+          "id": "verticale",
+          "titolo": "Molla verticale",
+          "descr": "massa appesa a una molla verticale: oscilla attorno alla posizione di equilibrio, abbassata di m·g/k",
+          "parametri": ["m", "k", "g"],
+          "iniziali": ["y0", "v0"],
+          "grandezze": ["T", "omega", "freq", "A", "v_max", "a_max", "E", "d_eq"],
+          "grafici": ["y", "v", "a", "energie"],
+          "mostra": {"forze": true, "assi": "orizzontali", "grafici": ["y", "v", "energie"]},
+          "equazioni": ["\\Delta\\ell = \\dfrac{m g}{k}\\quad\\text{(equilibrio)}", "y(t) = A\\cos(\\omega t + \\varphi),\\quad \\omega = \\sqrt{k/m},\\quad T = 2\\pi\\sqrt{m/k}", "E = \\tfrac12 m v^2 + \\tfrac12 k (\\Delta\\ell + y)^2 - m g y"],
+          "ipotesi": ["molla ideale senza massa", "y misurato dalla posizione di equilibrio, positivo verso il basso", "il peso sposta solo il centro dell'oscillazione: il periodo è lo stesso della molla orizzontale"]
+        }
+      ]
+    },
+    {
+      "id": "pendolo",
+      "corso": "meccanica",
+      "titolo": "Pendolo",
+      "capitolo": "Oscillazioni",
+      "descr": "pendolo semplice (con una fune, che si può allentare, o un'asta rigida) e pendolo fisico; anche a grandi angoli, con il periodo esatto confrontato con la formula delle piccole oscillazioni",
+      "convenzioni": "theta0 dalla verticale; nel pendolo fisico d, se manca, porta il perno all'estremo dell'asta o sul bordo del disco; T e T0 sono periodi (non tensioni), T_max e T_min tensioni",
+      "parametri": {
+        "L": {"nome": "lunghezza della fune o dell'asta", "simbolo": "L", "dim": "lunghezza", "min": 0.01, "max": 1000, "def": 1, "log": true},
+        "m": {"nome": "massa", "simbolo": "m", "dim": "massa", "min": 0.001, "max": 10000, "def": 0.5, "log": true},
+        "g": {"nome": "accelerazione di gravità", "simbolo": "g", "dim": "accelerazione", "min": 0.1, "max": 30, "def": 9.81},
+        "vincolo": {"nome": "a cosa è appesa la massa", "simbolo": "vincolo", "tipo": "scelta", "def": "fune", "valori": {"fune": "fune (si allenta se la tensione si annulla)", "asta": "asta rigida senza massa (può fare il giro completo)"}},
+        "corpo": {"nome": "forma del pendolo fisico", "simbolo": "corpo", "tipo": "scelta", "def": "asta", "valori": {"asta": "asta sottile di lunghezza ell", "disco": "disco di raggio R", "anello": "anello di raggio R"}},
+        "ell": {"nome": "lunghezza dell'asta (pendolo fisico)", "simbolo": "ℓ", "dim": "lunghezza", "min": 0.01, "max": 100, "def": 1, "log": true},
+        "R": {"nome": "raggio del disco o dell'anello (pendolo fisico)", "simbolo": "R", "dim": "lunghezza", "min": 0.01, "max": 100, "def": 0.3, "log": true},
+        "d": {"nome": "distanza tra il perno e il centro di massa (se manca: l'estremo dell'asta o il bordo del disco)", "simbolo": "d", "dim": "lunghezza", "min": 0.001, "max": 100, "def": null},
+        "theta0": {"nome": "angolo iniziale dalla verticale", "simbolo": "θ₀", "dim": "angolo", "min": -180, "max": 180, "def": 30},
+        "omega0": {"nome": "velocità angolare iniziale", "simbolo": "ω₀", "dim": "velocita_angolare", "min": -1000, "max": 1000, "def": 0, "cursore": [-20, 20]}
+      },
+      "grandezze": {
+        "T": {"nome": "periodo esatto (anche a grandi angoli)", "simbolo": "T", "dim": "tempo"},
+        "T0": {"nome": "periodo con la formula delle piccole oscillazioni", "simbolo": "T₀", "dim": "tempo"},
+        "scarto": {"nome": "differenza tra T e T0", "simbolo": "ΔT/T₀", "dim": "percento"},
+        "theta_max": {"nome": "ampiezza (angolo massimo)", "simbolo": "θ_max", "dim": "angolo"},
+        "omega_max": {"nome": "velocità angolare massima", "simbolo": "ω_max", "dim": "velocita_angolare"},
+        "v_max": {"nome": "velocità massima della massa", "simbolo": "v_max", "dim": "velocita"},
+        "T_max": {"nome": "tensione massima della fune o dell'asta", "simbolo": "T_max", "dim": "forza"},
+        "T_min": {"nome": "tensione minima", "simbolo": "T_min", "dim": "forza"},
+        "I": {"nome": "momento d'inerzia rispetto al perno", "simbolo": "I", "dim": "momento_inerzia"},
+        "L_eq": {"nome": "lunghezza del pendolo semplice equivalente", "simbolo": "L_eq", "dim": "lunghezza"},
+        "regime": {"nome": "cosa succede", "tipo": "testo"}
+      },
+      "canali": {
+        "theta": {"nome": "angolo dalla verticale", "simbolo": "θ", "dim": "angolo"},
+        "omega": {"nome": "velocità angolare", "simbolo": "ω", "dim": "velocita_angolare"},
+        "T": {"nome": "tensione", "simbolo": "T", "dim": "forza"},
+        "energie": {"nome": "energie", "simbolo": "E", "dim": "energia"}
+      },
+      "varianti": [
+        {
+          "id": "semplice",
+          "titolo": "Pendolo semplice",
+          "descr": "massa puntiforme appesa a una fune o a un'asta rigida",
+          "parametri": ["L", "m", "g", "vincolo"],
+          "iniziali": ["theta0", "omega0"],
+          "grandezze": ["T", "T0", "scarto", "theta_max", "omega_max", "v_max", "T_max", "T_min", "regime"],
+          "grafici": ["theta", "omega", "T", "energie"],
+          "mostra": {"forze": true, "velocita": false, "assi": "orizzontali", "grafici": ["theta", "omega", "energie"]},
+          "equazioni": ["\\ddot\\theta = -\\dfrac{g}{L}\\sin\\theta", "T_0 = 2\\pi\\sqrt{L/g}\\quad\\text{(piccole oscillazioni)}", "T = 4\\sqrt{L/g}\\;K\\!\\left(\\sin\\tfrac{\\theta_{\\max}}{2}\\right)\\quad\\text{(esatto)}", "T_{\\text{fune}} = m\\,(L\\dot\\theta^2 + g\\cos\\theta)"],
+          "ipotesi": ["massa puntiforme, fune o asta senza massa, niente attriti", "integrazione simplettica (Störmer-Verlet) a passo piccolo; il periodo esatto usa l'integrale ellittico completo K", "la fune non spinge: se la tensione si annulla si allenta e la massa prosegue in volo finché la fune torna tesa (strappo anelastico)"]
+        },
+        {
+          "id": "fisico",
+          "titolo": "Pendolo fisico",
+          "descr": "un corpo rigido (asta, disco, anello) che oscilla attorno a un perno a distanza d dal centro di massa",
+          "parametri": ["corpo", "m", "ell", "R", "d", "g"],
+          "iniziali": ["theta0", "omega0"],
+          "grandezze": ["T", "T0", "scarto", "theta_max", "omega_max", "I", "L_eq", "regime"],
+          "grafici": ["theta", "omega", "energie"],
+          "mostra": {"forze": true, "assi": "orizzontali", "grafici": ["theta", "omega", "energie"]},
+          "equazioni": ["I = I_{cm} + m d^2,\\qquad I_{cm} = \\tfrac{1}{12}m\\ell^2,\\ \\tfrac12 m R^2,\\ m R^2", "I\\,\\ddot\\theta = -m g d\\sin\\theta", "T_0 = 2\\pi\\sqrt{\\dfrac{I}{m g d}},\\qquad L_{eq} = \\dfrac{I}{m d}"],
+          "ipotesi": ["corpo rigido omogeneo, perno senza attrito", "d non può superare metà dell'asta o il raggio del disco o dell'anello", "integrazione simplettica (Störmer-Verlet); periodo esatto con l'integrale ellittico K"]
+        }
+      ]
+    },
+    {
+      "id": "oscillatore",
+      "corso": "meccanica",
+      "titolo": "Oscillatore smorzato e forzato",
+      "capitolo": "Oscillazioni",
+      "descr": "massa e molla con un attrito viscoso (forza −b·v) e, se forzato, una forza F0·cos(ωf·t): regimi sotto-, sovra- e criticamente smorzato, transitorio, regime e risonanza",
+      "convenzioni": "x è l'allungamento della molla; T_d è un periodo; fase = ritardo dello spostamento rispetto alla forzante, da 0° a 180°; omega_f, se manca, è la pulsazione propria (risonanza)",
+      "parametri": {
+        "m": {"nome": "massa", "simbolo": "m", "dim": "massa", "min": 0.001, "max": 10000, "def": 0.5, "log": true},
+        "k": {"nome": "costante elastica", "simbolo": "k", "dim": "costante_elastica", "min": 0.01, "max": 1000000, "def": 20, "log": true},
+        "b": {"nome": "coefficiente di smorzamento viscoso (forza −b·v)", "simbolo": "b", "dim": "coeff_lineare", "min": 0, "max": 100000, "def": 0.4, "log": true, "minlog": 0.001},
+        "F0": {"nome": "ampiezza della forza esterna", "simbolo": "F₀", "dim": "forza", "min": 0, "max": 100000, "def": 1, "log": true, "minlog": 0.001},
+        "omega_f": {"nome": "pulsazione della forza esterna (se manca: quella propria)", "simbolo": "ωf", "dim": "velocita_angolare", "min": 0, "max": 100000, "def": null, "log": true, "minlog": 0.01},
+        "x0": {"nome": "allungamento iniziale", "simbolo": "x₀", "dim": "lunghezza", "min": -100, "max": 100, "def": 0.1, "cursore": [-1, 1]},
+        "v0": {"nome": "velocità iniziale", "simbolo": "v₀", "dim": "velocita", "min": -1000, "max": 1000, "def": 0, "cursore": [-10, 10]}
+      },
+      "grandezze": {
+        "regime": {"nome": "tipo di smorzamento", "tipo": "testo"},
+        "omega0": {"nome": "pulsazione propria", "simbolo": "ω₀", "dim": "velocita_angolare"},
+        "gamma": {"nome": "coefficiente di smorzamento b/(2m)", "simbolo": "γ", "dim": "inverso_tempo"},
+        "omega_d": {"nome": "pulsazione smorzata", "simbolo": "ωd", "dim": "velocita_angolare"},
+        "T_d": {"nome": "pseudoperiodo", "simbolo": "Td", "dim": "tempo"},
+        "tau": {"nome": "tempo caratteristico 1/γ (l'ampiezza cala di e)", "simbolo": "τ", "dim": "tempo"},
+        "Q": {"nome": "fattore di qualità ω₀/(2γ)", "simbolo": "Q", "dim": "adimensionale"},
+        "A_regime": {"nome": "ampiezza a regime", "simbolo": "A", "dim": "lunghezza"},
+        "fase": {"nome": "sfasamento a regime (ritardo rispetto alla forza)", "simbolo": "φ", "dim": "angolo"},
+        "omega_ris": {"nome": "pulsazione di risonanza", "simbolo": "ωr", "dim": "velocita_angolare"},
+        "A_ris": {"nome": "ampiezza alla risonanza", "simbolo": "A_r", "dim": "lunghezza"},
+        "E0": {"nome": "energia meccanica iniziale", "simbolo": "E₀", "dim": "energia"}
+      },
+      "canali": {
+        "x": {"nome": "allungamento", "simbolo": "x", "dim": "lunghezza"},
+        "v": {"nome": "velocità", "simbolo": "v", "dim": "velocita"},
+        "a": {"nome": "accelerazione", "simbolo": "a", "dim": "accelerazione"},
+        "energie": {"nome": "energie", "simbolo": "E", "dim": "energia"},
+        "risonanza": {"nome": "curva di risonanza A(ωf)", "simbolo": "A", "dim": "lunghezza", "tipo": "curva"}
+      },
+      "varianti": [
+        {
+          "id": "smorzato",
+          "titolo": "Oscillatore smorzato",
+          "descr": "lasciato oscillare con l'attrito viscoso",
+          "parametri": ["m", "k", "b"],
+          "iniziali": ["x0", "v0"],
+          "grandezze": ["regime", "omega0", "gamma", "omega_d", "T_d", "tau", "Q", "E0"],
+          "grafici": ["x", "v", "a", "energie"],
+          "mostra": {"forze": true, "assi": "orizzontali", "grafici": ["x", "energie"]},
+          "equazioni": ["m\\ddot x + b\\dot x + k x = 0,\\qquad \\gamma = \\dfrac{b}{2m},\\quad \\omega_0 = \\sqrt{k/m}", "\\gamma<\\omega_0:\\ x = A e^{-\\gamma t}\\cos(\\omega_d t + \\varphi),\\quad \\omega_d = \\sqrt{\\omega_0^2-\\gamma^2}", "\\gamma=\\omega_0:\\ x = (C_1 + C_2 t)\\,e^{-\\gamma t}\\qquad \\gamma>\\omega_0:\\ x = C_1 e^{r_1 t} + C_2 e^{r_2 t}"],
+          "ipotesi": ["molla ideale, attrito proporzionale alla velocità (−b·v), niente attrito radente", "soluzione esatta nei tre regimi; l'energia dissipata è l'integrale di b·v²"]
+        },
+        {
+          "id": "forzato",
+          "titolo": "Oscillatore forzato",
+          "descr": "con la forza F0·cos(ωf·t): transitorio, regime e risonanza",
+          "base": {"x0": 0},
+          "parametri": ["m", "k", "b", "F0", "omega_f"],
+          "iniziali": ["x0", "v0"],
+          "grandezze": ["regime", "omega0", "gamma", "Q", "A_regime", "fase", "omega_ris", "A_ris"],
+          "grafici": ["x", "v", "energie", "risonanza"],
+          "mostra": {"forze": true, "assi": "orizzontali", "grafici": ["x", "risonanza"]},
+          "equazioni": ["m\\ddot x + b\\dot x + k x = F_0\\cos(\\omega_f t)", "A = \\dfrac{F_0/m}{\\sqrt{(\\omega_0^2-\\omega_f^2)^2 + 4\\gamma^2\\omega_f^2}},\\qquad \\tan\\varphi = \\dfrac{2\\gamma\\omega_f}{\\omega_0^2-\\omega_f^2}", "\\omega_r = \\sqrt{\\omega_0^2 - 2\\gamma^2}"],
+          "ipotesi": ["la soluzione è transitorio (che si smorza) più regime, esatta", "senza smorzamento e con ωf = ω₀ l'ampiezza cresce linearmente nel tempo"]
+        }
+      ]
+    },
+    {
+      "id": "atwood",
+      "corso": "meccanica",
+      "titolo": "Macchina di Atwood e carrucole",
+      "capitolo": "Dinamica",
+      "descr": "masse appese a una fune su carrucole: Atwood (carrucola ideale o con massa), blocco sul tavolo con una massa appesa, carrucola mobile",
+      "convenzioni": "a e v sono del corpo 2, positive quando scende (nella carrucola mobile: del corpo 1, appeso al capo libero); T, T1 e T2 sono tensioni, f l'attrito sul blocco del tavolo",
+      "parametri": {
+        "m1": {"nome": "massa del corpo 1", "simbolo": "m₁", "dim": "massa", "min": 0.001, "max": 10000, "def": 2, "log": true},
+        "m2": {"nome": "massa del corpo 2", "simbolo": "m₂", "dim": "massa", "min": 0.001, "max": 10000, "def": 3, "log": true},
+        "M": {"nome": "massa della carrucola (disco pieno; 0 = ideale)", "simbolo": "M", "dim": "massa", "min": 0, "max": 10000, "def": 0, "log": true, "minlog": 0.001},
+        "mu_s": {"nome": "attrito statico tra blocco e tavolo", "simbolo": "μs", "dim": "adimensionale", "min": 0, "max": 2, "def": 0.3},
+        "mu_d": {"nome": "attrito dinamico tra blocco e tavolo", "simbolo": "μd", "dim": "adimensionale", "min": 0, "max": 2, "def": 0.2},
+        "h": {"nome": "altezza iniziale dal pavimento del corpo che scende", "simbolo": "h", "dim": "lunghezza", "min": 0.05, "max": 100, "def": 1, "log": true},
+        "g": {"nome": "accelerazione di gravità", "simbolo": "g", "dim": "accelerazione", "min": 0.1, "max": 30, "def": 9.81},
+        "v0": {"nome": "velocità iniziale (stesso verso di a)", "simbolo": "v₀", "dim": "velocita", "min": -1000, "max": 1000, "def": 0, "cursore": [-5, 5]}
+      },
+      "grandezze": {
+        "regime": {"nome": "cosa succede", "tipo": "testo"},
+        "a": {"nome": "accelerazione", "simbolo": "a", "dim": "accelerazione"},
+        "a2": {"nome": "accelerazione della carrucola mobile (verso l'alto)", "simbolo": "a₂", "dim": "accelerazione"},
+        "T": {"nome": "tensione della fune (carrucola ideale)", "simbolo": "T", "dim": "forza"},
+        "T1": {"nome": "tensione dalla parte del corpo 1", "simbolo": "T₁", "dim": "forza"},
+        "T2": {"nome": "tensione dalla parte del corpo 2", "simbolo": "T₂", "dim": "forza"},
+        "f": {"nome": "attrito sul blocco del tavolo", "simbolo": "f", "dim": "forza"},
+        "t_fine": {"nome": "istante in cui il corpo arriva al pavimento", "simbolo": "t_f", "dim": "tempo"},
+        "v_fine": {"nome": "velocità in quell'istante", "simbolo": "v_f", "dim": "velocita"}
+      },
+      "canali": {
+        "y": {"nome": "spostamento", "simbolo": "s", "dim": "lunghezza"},
+        "v": {"nome": "velocità", "simbolo": "v", "dim": "velocita"},
+        "T": {"nome": "tensione", "simbolo": "T", "dim": "forza"},
+        "energie": {"nome": "energie", "simbolo": "E", "dim": "energia"}
+      },
+      "varianti": [
+        {
+          "id": "semplice",
+          "titolo": "Macchina di Atwood",
+          "descr": "due masse appese ai capi di una fune su una carrucola",
+          "parametri": ["m1", "m2", "M", "h", "g"],
+          "iniziali": ["v0"],
+          "grandezze": ["regime", "a", "T", "T1", "T2", "t_fine", "v_fine"],
+          "grafici": ["y", "v", "T", "energie"],
+          "mostra": {"forze": true, "accelerazione": true, "assi": "orizzontali", "grafici": ["v", "energie"]},
+          "equazioni": ["a = \\dfrac{(m_2 - m_1)\\,g}{m_1 + m_2 + M/2}", "T_1 = m_1 (g + a),\\qquad T_2 = m_2 (g - a),\\qquad T_2 - T_1 = \\tfrac{M}{2}\\,a"],
+          "ipotesi": ["fune inestensibile e senza massa, che non scivola sulla carrucola", "carrucola senza attrito sull'asse; con massa è un disco pieno (I = ½MR²)"]
+        },
+        {
+          "id": "tavolo",
+          "titolo": "Blocco sul tavolo e massa appesa",
+          "descr": "il corpo 1 sul tavolo (con attrito), il corpo 2 appeso oltre la carrucola sul bordo",
+          "parametri": ["m1", "m2", "M", "mu_s", "mu_d", "h", "g"],
+          "iniziali": ["v0"],
+          "grandezze": ["regime", "a", "T", "T1", "T2", "f", "t_fine", "v_fine"],
+          "grafici": ["y", "v", "T", "energie"],
+          "mostra": {"forze": true, "assi": "orizzontali", "grafici": ["v", "energie"]},
+          "equazioni": ["\\text{fermo se } m_2 g \\le \\mu_s m_1 g", "a = \\dfrac{m_2 g - \\mu_d m_1 g}{m_1 + m_2 + M/2}", "T_2 = m_2 (g - a),\\qquad T_1 = m_1 a + \\mu_d m_1 g"],
+          "ipotesi": ["attrito di Coulomb tra blocco e tavolo", "il tavolo è abbastanza lungo: la scena finisce quando il corpo 2 tocca il pavimento"]
+        },
+        {
+          "id": "carrucola_mobile",
+          "titolo": "Carrucola mobile",
+          "descr": "il corpo 2 è appeso a una carrucola mobile; la fune, fissata al soffitto, passa sulla carrucola fissa e regge il corpo 1",
+          "parametri": ["m1", "m2", "h", "g"],
+          "iniziali": ["v0"],
+          "grandezze": ["regime", "a", "a2", "T", "t_fine", "v_fine"],
+          "grafici": ["y", "v", "T", "energie"],
+          "mostra": {"forze": true, "accelerazione": true, "assi": "orizzontali", "grafici": ["v", "energie"]},
+          "equazioni": ["a_1 = 2\\,a_2 = \\dfrac{2g\\,(2m_1 - m_2)}{4m_1 + m_2}", "T = m_1 (g - a_1),\\qquad 2T - m_2 g = m_2 a_2", "\\text{equilibrio: } m_2 = 2 m_1"],
+          "ipotesi": ["carrucole ideali (senza massa e senza attrito), fune inestensibile", "il corpo 1 scende di 2 s quando la carrucola mobile sale di s"]
+        }
+      ]
+    },
+    {
+      "id": "blocchi_contatto",
+      "corso": "meccanica",
+      "titolo": "Blocchi a contatto e sovrapposti",
+      "capitolo": "Dinamica",
+      "descr": "due o tre blocchi affiancati spinti da una forza F sul piano orizzontale, oppure un blocco appoggiato sopra un altro (F sul blocco sotto o sopra): si muovono insieme o strisciano",
+      "convenzioni": "F orizzontale verso destra; a1 è il blocco 1 (quello spinto, o quello sotto), a2 il blocco 2",
+      "parametri": {
+        "n": {"nome": "numero di blocchi affiancati", "simbolo": "n", "dim": "adimensionale", "min": 2, "max": 3, "def": 2, "intero": true},
+        "m1": {"nome": "massa del blocco 1 (spinto, o quello sotto)", "simbolo": "m₁", "dim": "massa", "min": 0.001, "max": 10000, "def": 3, "log": true},
+        "m2": {"nome": "massa del blocco 2", "simbolo": "m₂", "dim": "massa", "min": 0.001, "max": 10000, "def": 2, "log": true},
+        "m3": {"nome": "massa del blocco 3 (solo con n = 3)", "simbolo": "m₃", "dim": "massa", "min": 0.001, "max": 10000, "def": 1, "log": true},
+        "F": {"nome": "forza orizzontale", "simbolo": "F", "dim": "forza", "min": 0, "max": 1000000, "def": 30, "log": true, "minlog": 0.01},
+        "dove": {"nome": "dove agisce F (sovrapposti)", "simbolo": "F su", "tipo": "scelta", "def": "sotto", "valori": {"sotto": "sul blocco sotto", "sopra": "sul blocco sopra"}},
+        "mu_s": {"nome": "attrito statico (affiancati: con il pavimento; sovrapposti: tra i blocchi)", "simbolo": "μs", "dim": "adimensionale", "min": 0, "max": 2, "def": 0.3},
+        "mu_d": {"nome": "attrito dinamico (come sopra)", "simbolo": "μd", "dim": "adimensionale", "min": 0, "max": 2, "def": 0.2},
+        "mu_s_suolo": {"nome": "attrito statico del blocco sotto con il pavimento", "simbolo": "μs,p", "dim": "adimensionale", "min": 0, "max": 2, "def": 0},
+        "mu_d_suolo": {"nome": "attrito dinamico del blocco sotto con il pavimento", "simbolo": "μd,p", "dim": "adimensionale", "min": 0, "max": 2, "def": 0},
+        "L1": {"nome": "lunghezza del blocco sotto", "simbolo": "L₁", "dim": "lunghezza", "min": 0.05, "max": 100, "def": 1.2},
+        "g": {"nome": "accelerazione di gravità", "simbolo": "g", "dim": "accelerazione", "min": 0.1, "max": 30, "def": 9.81},
+        "v0": {"nome": "velocità iniziale comune (affiancati)", "simbolo": "v₀", "dim": "velocita", "min": -1000, "max": 1000, "def": 0, "cursore": [-5, 5]}
+      },
+      "grandezze": {
+        "regime": {"nome": "cosa succede", "tipo": "testo"},
+        "a": {"nome": "accelerazione comune", "simbolo": "a", "dim": "accelerazione"},
+        "a1": {"nome": "accelerazione del blocco 1", "simbolo": "a₁", "dim": "accelerazione"},
+        "a2": {"nome": "accelerazione del blocco 2", "simbolo": "a₂", "dim": "accelerazione"},
+        "C12": {"nome": "forza di contatto tra il blocco 1 e il 2", "simbolo": "C₁₂", "dim": "forza"},
+        "C23": {"nome": "forza di contatto tra il blocco 2 e il 3", "simbolo": "C₂₃", "dim": "forza"},
+        "f": {"nome": "attrito tra i due blocchi sovrapposti (modulo)", "simbolo": "f", "dim": "forza"},
+        "F_lim": {"nome": "forza oltre la quale il blocco sopra striscia", "simbolo": "F_lim", "dim": "forza"},
+        "t_caduta": {"nome": "istante in cui il blocco sopra cade da quello sotto", "simbolo": "t_c", "dim": "tempo"}
+      },
+      "canali": {
+        "x": {"nome": "posizione del blocco 1", "simbolo": "x", "dim": "lunghezza"},
+        "v": {"nome": "velocità del blocco 1", "simbolo": "v", "dim": "velocita"},
+        "v2": {"nome": "velocità del blocco 2", "simbolo": "v₂", "dim": "velocita"},
+        "energie": {"nome": "energie", "simbolo": "E", "dim": "energia"}
+      },
+      "varianti": [
+        {
+          "id": "affiancati",
+          "titolo": "Blocchi a contatto",
+          "descr": "F spinge il blocco 1, che spinge gli altri",
+          "parametri": ["n", "m1", "m2", "m3", "F", "mu_s", "mu_d", "g"],
+          "iniziali": ["v0"],
+          "grandezze": ["regime", "a", "C12", "C23"],
+          "grafici": ["x", "v", "energie"],
+          "mostra": {"forze": true, "assi": "orizzontali", "grafici": ["v", "energie"]},
+          "equazioni": ["a = \\dfrac{F - \\mu_d (m_1+m_2+m_3)\\,g}{m_1+m_2+m_3}", "C_{12} = (m_2+m_3)(a + \\mu_d g),\\qquad C_{23} = m_3 (a + \\mu_d g)"],
+          "ipotesi": ["stesso attrito per tutti i blocchi", "da fermi le forze di contatto non sono determinate dalla statica: l'app fa assorbire F a partire dal primo blocco"]
+        },
+        {
+          "id": "sovrapposti",
+          "titolo": "Blocchi sovrapposti",
+          "descr": "il blocco 2 appoggiato sul blocco 1; F tira quello sotto o quello sopra",
+          "parametri": ["m1", "m2", "F", "dove", "mu_s", "mu_d", "mu_s_suolo", "mu_d_suolo", "L1", "g"],
+          "iniziali": [],
+          "grandezze": ["regime", "a", "a1", "a2", "f", "F_lim", "t_caduta"],
+          "grafici": ["x", "v", "v2", "energie"],
+          "mostra": {"forze": true, "assi": "orizzontali", "grafici": ["v", "v2", "energie"]},
+          "equazioni": ["\\text{insieme: } a = \\dfrac{F - \\mu_{d,p}(m_1+m_2)g}{m_1+m_2},\\ \\text{se l'attrito necessario} \\le \\mu_s m_2 g", "\\text{strisciano: } m_2 a_2 = \\pm\\mu_d m_2 g,\\quad m_1 a_1 = F - \\mu_d m_2 g - \\mu_{d,p}(m_1+m_2)g\\ (F\\text{ sotto})"],
+          "ipotesi": ["partono da fermi; con F costante, se strisciano strisciano fino alla fine", "il blocco sopra parte dal bordo destro del blocco sotto; la scena finisce quando ne cade"]
+        }
+      ]
+    },
+    {
+      "id": "circolare",
+      "corso": "meccanica",
+      "titolo": "Moto circolare",
+      "capitolo": "Cinematica",
+      "descr": "un corpo su un tavolo liscio, tenuto da una fune che gira attorno a un perno: moto circolare uniforme o con accelerazione tangenziale costante (vista dall'alto)",
+      "convenzioni": "visto dall'alto, in senso antiorario; a_t positiva se il corpo accelera; periodo è il tempo di un giro, T_fune la tensione",
+      "parametri": {
+        "r": {"nome": "raggio", "simbolo": "r", "dim": "lunghezza", "min": 0.01, "max": 100000, "def": 1, "log": true},
+        "m": {"nome": "massa", "simbolo": "m", "dim": "massa", "min": 0.001, "max": 100000, "def": 0.5, "log": true},
+        "v": {"nome": "velocità", "simbolo": "v", "dim": "velocita", "min": 0.001, "max": 100000, "def": 3, "log": true},
+        "v0": {"nome": "velocità iniziale", "simbolo": "v₀", "dim": "velocita", "min": 0, "max": 100000, "def": 1, "log": true, "minlog": 0.01},
+        "a_t": {"nome": "accelerazione tangenziale", "simbolo": "a_t", "dim": "accelerazione", "min": -1000, "max": 1000, "def": 1, "cursore": [-10, 10]}
+      },
+      "grandezze": {
+        "omega": {"nome": "velocità angolare (iniziale)", "simbolo": "ω", "dim": "velocita_angolare"},
+        "periodo": {"nome": "periodo (iniziale)", "simbolo": "T", "dim": "tempo"},
+        "freq": {"nome": "frequenza (iniziale)", "simbolo": "f", "dim": "frequenza"},
+        "a_c": {"nome": "accelerazione centripeta (iniziale)", "simbolo": "a_c", "dim": "accelerazione"},
+        "a_t": {"nome": "accelerazione tangenziale", "simbolo": "a_t", "dim": "accelerazione"},
+        "a": {"nome": "accelerazione totale (iniziale, modulo)", "simbolo": "a", "dim": "accelerazione"},
+        "alpha_ang": {"nome": "accelerazione angolare", "simbolo": "α", "dim": "accelerazione_angolare"},
+        "T_fune": {"nome": "tensione della fune (iniziale) = forza centripeta", "simbolo": "T", "dim": "forza"},
+        "F_t": {"nome": "forza tangenziale", "simbolo": "F_t", "dim": "forza"},
+        "n_giri": {"nome": "giri compiuti nella scena", "simbolo": "n", "dim": "adimensionale"}
+      },
+      "canali": {
+        "theta": {"nome": "angolo percorso", "simbolo": "θ", "dim": "angolo"},
+        "v": {"nome": "velocità", "simbolo": "v", "dim": "velocita"},
+        "a_c": {"nome": "accelerazione centripeta", "simbolo": "a_c", "dim": "accelerazione"},
+        "T": {"nome": "tensione della fune", "simbolo": "T", "dim": "forza"},
+        "energie": {"nome": "energie", "simbolo": "E", "dim": "energia"}
+      },
+      "varianti": [
+        {
+          "id": "uniforme",
+          "titolo": "Moto circolare uniforme",
+          "descr": "velocità costante in modulo",
+          "parametri": ["r", "m", "v"],
+          "iniziali": [],
+          "grandezze": ["omega", "periodo", "freq", "a_c", "T_fune", "n_giri"],
+          "grafici": ["theta", "v", "a_c", "T"],
+          "mostra": {"forze": true, "velocita": true, "accelerazione": true, "assi": "lungo_il_piano", "grafici": ["theta", "v"]},
+          "equazioni": ["\\omega = \\dfrac{v}{r},\\qquad T = \\dfrac{2\\pi r}{v} = \\dfrac{2\\pi}{\\omega}", "a_c = \\dfrac{v^2}{r} = \\omega^2 r,\\qquad T_{\\text{fune}} = m\\,\\dfrac{v^2}{r}"],
+          "ipotesi": ["tavolo liscio: peso e reazione del tavolo si annullano (non sono nel disegno visto dall'alto)", "fune ideale: tiene il corpo sulla circonferenza"]
+        },
+        {
+          "id": "non_uniforme",
+          "titolo": "Moto circolare non uniforme",
+          "descr": "con accelerazione tangenziale costante (una spinta lungo la traiettoria)",
+          "parametri": ["r", "m", "v0", "a_t"],
+          "iniziali": [],
+          "grandezze": ["omega", "a_c", "a_t", "a", "alpha_ang", "T_fune", "F_t", "n_giri"],
+          "grafici": ["theta", "v", "a_c", "T"],
+          "mostra": {"forze": true, "accelerazione": true, "componenti": true, "assi": "lungo_il_piano", "grafici": ["v", "a_c"]},
+          "equazioni": ["v(t) = v_0 + a_t t,\\qquad \\theta(t) = \\dfrac{v_0 t + \\tfrac12 a_t t^2}{r}", "\\vec a = \\vec a_t + \\vec a_c,\\qquad a = \\sqrt{a_t^2 + (v^2/r)^2},\\qquad \\alpha = a_t / r"],
+          "ipotesi": ["la forza tangenziale F_t = m·a_t è costante (es. un motore)", "se a_t è negativa la scena si ferma quando il corpo si ferma"]
+        }
+      ]
+    },
+    {
+      "id": "giro_della_morte",
+      "corso": "meccanica",
+      "titolo": "Giro della morte",
+      "capitolo": "Energia",
+      "descr": "un blocco che scivola (o una piccola sfera che rotola) su una guida liscia con un anello verticale di raggio R: completa il giro, si stacca o torna indietro",
+      "convenzioni": "phi è l'angolo sull'anello misurato dal punto più basso; h dal fondo dell'anello",
+      "parametri": {
+        "R": {"nome": "raggio dell'anello", "simbolo": "R", "dim": "lunghezza", "min": 0.01, "max": 1000, "def": 1, "log": true},
+        "m": {"nome": "massa", "simbolo": "m", "dim": "massa", "min": 0.001, "max": 10000, "def": 0.5, "log": true},
+        "corpo": {"nome": "cosa percorre la guida", "simbolo": "corpo", "tipo": "scelta", "def": "blocco", "valori": {"blocco": "blocco che scivola senza attrito", "sfera": "piccola sfera piena che rotola senza strisciare"}},
+        "h": {"nome": "altezza di partenza (da ferma) sulla rampa", "simbolo": "h", "dim": "lunghezza", "min": 0.01, "max": 10000, "def": {"di": "R", "per": 3}},
+        "v0": {"nome": "velocità nel punto più basso, prima dell'anello", "simbolo": "v₀", "dim": "velocita", "min": 0.01, "max": 10000, "def": 8, "log": true},
+        "g": {"nome": "accelerazione di gravità", "simbolo": "g", "dim": "accelerazione", "min": 0.1, "max": 30, "def": 9.81}
+      },
+      "grandezze": {
+        "regime": {"nome": "cosa succede", "tipo": "testo"},
+        "v_basso": {"nome": "velocità nel punto più basso dell'anello", "simbolo": "v_b", "dim": "velocita"},
+        "v_cima": {"nome": "velocità in cima all'anello", "simbolo": "v_c", "dim": "velocita"},
+        "N_basso": {"nome": "reazione della guida nel punto più basso", "simbolo": "N_b", "dim": "forza"},
+        "N_cima": {"nome": "reazione della guida in cima", "simbolo": "N_c", "dim": "forza"},
+        "h_min": {"nome": "altezza minima per fare il giro (2,5R o 2,7R)", "simbolo": "h_min", "dim": "lunghezza"},
+        "v_min": {"nome": "velocità minima in basso per fare il giro", "simbolo": "v_min", "dim": "velocita"},
+        "phi_distacco": {"nome": "angolo (dal basso) in cui si stacca", "simbolo": "φ_d", "dim": "angolo"},
+        "h_distacco": {"nome": "altezza (dal fondo) in cui si stacca", "simbolo": "h_d", "dim": "lunghezza"}
+      },
+      "canali": {
+        "phi": {"nome": "posizione sull'anello", "simbolo": "φ", "dim": "angolo"},
+        "v": {"nome": "velocità", "simbolo": "v", "dim": "velocita"},
+        "N": {"nome": "reazione della guida", "simbolo": "N", "dim": "forza"},
+        "energie": {"nome": "energie", "simbolo": "E", "dim": "energia"}
+      },
+      "varianti": [
+        {
+          "id": "rampa",
+          "titolo": "Dalla rampa",
+          "descr": "parte da ferma da un'altezza h",
+          "parametri": ["R", "m", "corpo", "h", "g"],
+          "iniziali": [],
+          "grandezze": ["regime", "v_basso", "v_cima", "N_basso", "N_cima", "h_min", "v_min", "phi_distacco", "h_distacco"],
+          "grafici": ["phi", "v", "N", "energie"],
+          "mostra": {"forze": true, "velocita": true, "assi": "lungo_il_piano", "grafici": ["v", "N", "energie"]},
+          "equazioni": ["m g h = \\tfrac12 (1+k)\\,m v^2 + m g y\\quad (k = 0 \\text{ blocco},\\ \\tfrac25 \\text{ sfera})", "N = m\\left(\\dfrac{v^2}{R} + g\\cos\\varphi\\right),\\qquad \\text{in cima } v^2 \\ge gR", "h_{\\min} = 2{,}5\\,R\\ \\text{(blocco)},\\qquad 2{,}7\\,R\\ \\text{(sfera)}"],
+          "ipotesi": ["guida liscia (la sfera rotola senza strisciare e senza perdite), niente aria", "corpo piccolo rispetto all'anello", "se N si annulla il corpo si stacca e prosegue in volo; la scena finisce quando ritocca la guida"]
+        },
+        {
+          "id": "lanciato",
+          "titolo": "Lanciato in basso",
+          "descr": "entra nell'anello con la velocità v0",
+          "parametri": ["R", "m", "corpo", "v0", "g"],
+          "iniziali": [],
+          "grandezze": ["regime", "v_basso", "v_cima", "N_basso", "N_cima", "v_min", "phi_distacco", "h_distacco"],
+          "grafici": ["phi", "v", "N", "energie"],
+          "mostra": {"forze": true, "velocita": true, "assi": "lungo_il_piano", "grafici": ["v", "N", "energie"]},
+          "equazioni": ["\\tfrac12(1+k) v_0^2 = \\tfrac12(1+k) v^2 + g R (1 - \\cos\\varphi)", "v_{\\min}^2 = 5gR\\ \\text{(blocco)},\\qquad \\tfrac{27}{7}gR\\ \\text{(sfera)}"],
+          "ipotesi": ["guida liscia, corpo piccolo", "se N si annulla si stacca; se non arriva a metà dell'anello torna indietro"]
+        }
+      ]
+    },
+    {
+      "id": "curva_sopraelevata",
+      "corso": "meccanica",
+      "titolo": "Curva sopraelevata",
+      "capitolo": "Dinamica",
+      "descr": "un'auto che percorre una curva di raggio R inclinata di θ, con o senza attrito: velocità ideale, minima e massima",
+      "convenzioni": "f positiva verso il basso della sopraelevazione (verso il centro della curva)",
+      "parametri": {
+        "R": {"nome": "raggio della curva", "simbolo": "R", "dim": "lunghezza", "min": 1, "max": 100000, "def": 50, "log": true},
+        "theta": {"nome": "inclinazione della strada", "simbolo": "θ", "dim": "angolo", "min": 0, "max": 80, "def": 15},
+        "mu_s": {"nome": "coefficiente di attrito statico", "simbolo": "μs", "dim": "adimensionale", "min": 0, "max": 2, "def": 0.5},
+        "v": {"nome": "velocità dell'auto", "simbolo": "v", "dim": "velocita", "min": 0, "max": 1000, "def": 20},
+        "m": {"nome": "massa dell'auto", "simbolo": "m", "dim": "massa", "min": 1, "max": 100000, "def": 1000, "log": true},
+        "g": {"nome": "accelerazione di gravità", "simbolo": "g", "dim": "accelerazione", "min": 0.1, "max": 30, "def": 9.81}
+      },
+      "grandezze": {
+        "regime": {"nome": "cosa succede", "tipo": "testo"},
+        "v_ideale": {"nome": "velocità senza bisogno di attrito", "simbolo": "v_id", "dim": "velocita"},
+        "v_min": {"nome": "velocità minima senza slittare", "simbolo": "v_min", "dim": "velocita"},
+        "v_max": {"nome": "velocità massima senza slittare", "simbolo": "v_max", "dim": "velocita"},
+        "N": {"nome": "reazione della strada", "simbolo": "N", "dim": "forza"},
+        "f": {"nome": "attrito necessario (positivo verso il centro)", "simbolo": "f", "dim": "forza"},
+        "mu_min": {"nome": "attrito statico minimo necessario", "simbolo": "μ_min", "dim": "adimensionale"},
+        "a_c": {"nome": "accelerazione centripeta", "simbolo": "a_c", "dim": "accelerazione"}
+      },
+      "canali": {
+        "angolo": {"nome": "angolo percorso sulla curva", "simbolo": "φ", "dim": "angolo"},
+        "energie": {"nome": "energie", "simbolo": "E", "dim": "energia"}
+      },
+      "varianti": [
+        {
+          "id": "base",
+          "titolo": "Curva sopraelevata",
+          "descr": "sezione della strada con le forze sull'auto",
+          "parametri": ["R", "theta", "mu_s", "v", "m", "g"],
+          "iniziali": [],
+          "grandezze": ["regime", "v_ideale", "v_min", "v_max", "N", "f", "mu_min", "a_c"],
+          "grafici": ["angolo"],
+          "mostra": {"forze": true, "componenti": true, "assi": "orizzontali", "grafici": ["angolo"]},
+          "equazioni": ["N\\sin\\theta + f\\cos\\theta = m\\dfrac{v^2}{R},\\qquad N\\cos\\theta - f\\sin\\theta = m g", "v_{\\text{ideale}} = \\sqrt{g R\\tan\\theta}", "v_{\\max} = \\sqrt{g R\\,\\dfrac{\\sin\\theta + \\mu_s\\cos\\theta}{\\cos\\theta - \\mu_s\\sin\\theta}},\\qquad v_{\\min} = \\sqrt{g R\\,\\dfrac{\\sin\\theta - \\mu_s\\cos\\theta}{\\cos\\theta + \\mu_s\\sin\\theta}}"],
+          "ipotesi": ["l'auto è un punto materiale in moto circolare uniforme", "attrito statico laterale fino a μs·N; oltre l'auto slitta (la scena lo dice, non ne simula lo slittamento)"]
+        }
+      ]
+    },
+    {
+      "id": "urti",
+      "corso": "meccanica",
+      "titolo": "Urti",
+      "capitolo": "Quantità di moto",
+      "descr": "urto tra due carrelli su una rotaia (1D) o tra due dischi su un tavolo (2D), dal perfettamente anelastico (e = 0) all'elastico (e = 1), con il centro di massa",
+      "convenzioni": "velocità positive verso destra; in 2D il disco 1 arriva da sinistra lungo x, il disco 2 è più avanti, spostato di b in alto; gli angoli sono misurati dall'asse x",
+      "parametri": {
+        "m1": {"nome": "massa del corpo 1", "simbolo": "m₁", "dim": "massa", "min": 0.001, "max": 100000, "def": 2, "log": true},
+        "m2": {"nome": "massa del corpo 2", "simbolo": "m₂", "dim": "massa", "min": 0.001, "max": 100000, "def": 1, "log": true},
+        "v1": {"nome": "velocità del corpo 1 prima dell'urto", "simbolo": "v₁", "dim": "velocita", "min": -10000, "max": 10000, "def": 3, "cursore": [-10, 10]},
+        "v2": {"nome": "velocità del corpo 2 prima dell'urto", "simbolo": "v₂", "dim": "velocita", "min": -10000, "max": 10000, "def": -1, "cursore": [-10, 10]},
+        "alpha2": {"nome": "direzione della velocità del disco 2 (dall'asse x)", "simbolo": "α₂", "dim": "angolo", "min": -180, "max": 180, "def": 180},
+        "e": {"nome": "coefficiente di restituzione (1 elastico, 0 perfettamente anelastico)", "simbolo": "e", "dim": "adimensionale", "min": 0, "max": 1, "def": 1},
+        "r1": {"nome": "raggio del disco 1", "simbolo": "r₁", "dim": "lunghezza", "min": 0.001, "max": 100, "def": 0.1, "log": true},
+        "r2": {"nome": "raggio del disco 2", "simbolo": "r₂", "dim": "lunghezza", "min": 0.001, "max": 100, "def": 0.1, "log": true},
+        "b": {"nome": "parametro d'urto (distanza tra la retta del disco 1 e il centro del disco 2)", "simbolo": "b", "dim": "lunghezza", "min": 0, "max": 100, "def": 0.1, "cursore": [0, 0.3]}
+      },
+      "grandezze": {
+        "regime": {"nome": "tipo di urto", "tipo": "testo"},
+        "v1f": {"nome": "velocità del corpo 1 dopo l'urto (in 1D con il segno, in 2D il modulo)", "simbolo": "v₁'", "dim": "velocita"},
+        "v2f": {"nome": "velocità del corpo 2 dopo l'urto (come sopra)", "simbolo": "v₂'", "dim": "velocita"},
+        "angolo1": {"nome": "direzione del disco 1 dopo l'urto (dall'asse x)", "simbolo": "θ₁", "dim": "angolo"},
+        "angolo2": {"nome": "direzione del disco 2 dopo l'urto (dall'asse x)", "simbolo": "θ₂", "dim": "angolo"},
+        "angolo_tra": {"nome": "angolo tra le due velocità dopo l'urto", "simbolo": "Δθ", "dim": "angolo"},
+        "p": {"nome": "quantità di moto totale (modulo, si conserva)", "simbolo": "p", "dim": "quantita_moto"},
+        "K_i": {"nome": "energia cinetica prima", "simbolo": "K_i", "dim": "energia"},
+        "K_f": {"nome": "energia cinetica dopo", "simbolo": "K_f", "dim": "energia"},
+        "K_persa": {"nome": "energia cinetica persa nell'urto", "simbolo": "ΔK", "dim": "energia"},
+        "v_cm": {"nome": "velocità del centro di massa (modulo)", "simbolo": "v_cm", "dim": "velocita"},
+        "t_urto": {"nome": "istante dell'urto", "simbolo": "t_u", "dim": "tempo"}
+      },
+      "canali": {
+        "x1": {"nome": "posizione del corpo 1", "simbolo": "x₁", "dim": "lunghezza"},
+        "x2": {"nome": "posizione del corpo 2", "simbolo": "x₂", "dim": "lunghezza"},
+        "v1": {"nome": "velocità del corpo 1", "simbolo": "v₁", "dim": "velocita"},
+        "v2": {"nome": "velocità del corpo 2", "simbolo": "v₂", "dim": "velocita"},
+        "p": {"nome": "quantità di moto totale", "simbolo": "p", "dim": "quantita_moto"},
+        "energie": {"nome": "energie", "simbolo": "E", "dim": "energia"}
+      },
+      "varianti": [
+        {
+          "id": "uni",
+          "titolo": "Urto in una dimensione",
+          "descr": "due carrelli sulla stessa rotaia",
+          "parametri": ["m1", "m2", "v1", "v2", "e"],
+          "iniziali": [],
+          "grandezze": ["regime", "v1f", "v2f", "p", "K_i", "K_f", "K_persa", "v_cm", "t_urto"],
+          "grafici": ["x1", "x2", "v1", "v2", "p", "energie"],
+          "mostra": {"forze": false, "velocita": true, "assi": "orizzontali", "grafici": ["v1", "v2", "energie"]},
+          "equazioni": ["m_1 v_1 + m_2 v_2 = m_1 v_1' + m_2 v_2'", "v_2' - v_1' = e\\,(v_1 - v_2)", "v_1' = \\dfrac{m_1 v_1 + m_2 v_2 - m_2 e (v_1 - v_2)}{m_1 + m_2}"],
+          "ipotesi": ["rotaia orizzontale senza attrito, urto istantaneo", "e = 1 elastico (si conserva K), e = 0 i carrelli restano attaccati"]
+        },
+        {
+          "id": "bi",
+          "titolo": "Urto tra due dischi",
+          "descr": "dischi lisci su un tavolo, visto dall'alto",
+          "parametri": ["m1", "m2", "r1", "r2", "v1", "v2", "alpha2", "b", "e"],
+          "iniziali": [],
+          "base": {"v2": 0},
+          "grandezze": ["regime", "v1f", "v2f", "angolo1", "angolo2", "angolo_tra", "p", "K_i", "K_f", "K_persa", "v_cm", "t_urto"],
+          "grafici": ["v1", "v2", "p", "energie"],
+          "mostra": {"forze": false, "velocita": true, "assi": "orizzontali", "grafici": ["v1", "v2", "energie"]},
+          "equazioni": ["\\vec p_1 + \\vec p_2 = \\vec p_1\\,' + \\vec p_2\\,'", "\\text{impulso lungo la retta dei centri: } J = (1+e)\\,\\dfrac{m_1 m_2}{m_1+m_2}\\,(\\vec v_1 - \\vec v_2)\\cdot\\hat n", "\\text{elastico, masse uguali, 2 fermo: } \\theta_1 + \\theta_2 = 90^\\circ"],
+          "ipotesi": ["dischi lisci (niente attrito tra loro né con il tavolo, niente rotazione)", "urto istantaneo; e = 1 elastico"]
+        }
+      ]
+    },
+    {
+      "id": "rotazione_asse",
+      "corso": "meccanica",
+      "titolo": "Rotazione attorno a un asse fisso",
+      "capitolo": "Corpo rigido",
+      "descr": "un corpo rigido che gira attorno a un asse fisso, con un momento costante oppure tirato da una massa appesa a una fune avvolta",
+      "convenzioni": "rotazione positiva in senso antiorario; a e v della massa appesa positive verso il basso; T è la tensione della fune; t_fine con il momento costante è la durata della scena (4 s)",
+      "parametri": {
+        "corpo": {"nome": "corpo che ruota", "simbolo": "corpo", "tipo": "scelta", "def": "disco", "valori": {"disco": "disco o cilindro pieno (½MR²)", "anello": "anello (MR²)", "sfera": "sfera piena (⅖MR²)", "asta_centro": "asta sull'asse per il centro (ML²/12)", "asta_estremo": "asta sull'asse per un estremo (ML²/3)"}},
+        "M": {"nome": "massa del corpo che ruota", "simbolo": "M", "dim": "massa", "min": 0.001, "max": 100000, "def": 2, "log": true},
+        "R": {"nome": "raggio (o lunghezza dell'asta)", "simbolo": "R", "dim": "lunghezza", "min": 0.001, "max": 100, "def": 0.2, "log": true},
+        "tau": {"nome": "momento della forza costante", "simbolo": "τ", "dim": "momento_forza", "min": -100000, "max": 100000, "def": 0.5, "cursore": [-5, 5]},
+        "m": {"nome": "massa appesa", "simbolo": "m", "dim": "massa", "min": 0.001, "max": 10000, "def": 0.5, "log": true},
+        "h": {"nome": "altezza della massa appesa dal pavimento", "simbolo": "h", "dim": "lunghezza", "min": 0.05, "max": 100, "def": 1, "log": true},
+        "g": {"nome": "accelerazione di gravità", "simbolo": "g", "dim": "accelerazione", "min": 0.1, "max": 30, "def": 9.81},
+        "omega0": {"nome": "velocità angolare iniziale", "simbolo": "ω₀", "dim": "velocita_angolare", "min": -10000, "max": 10000, "def": 0, "cursore": [-30, 30]}
+      },
+      "grandezze": {
+        "I": {"nome": "momento d'inerzia rispetto all'asse", "simbolo": "I", "dim": "momento_inerzia"},
+        "alpha_ang": {"nome": "accelerazione angolare", "simbolo": "α", "dim": "accelerazione_angolare"},
+        "a": {"nome": "accelerazione della massa appesa", "simbolo": "a", "dim": "accelerazione"},
+        "T": {"nome": "tensione della fune", "simbolo": "T", "dim": "forza"},
+        "t_fine": {"nome": "istante in cui la massa tocca il pavimento (o fine della scena)", "simbolo": "t_f", "dim": "tempo"},
+        "omega_fine": {"nome": "velocità angolare alla fine", "simbolo": "ω_f", "dim": "velocita_angolare"},
+        "v_fine": {"nome": "velocità della massa alla fine", "simbolo": "v_f", "dim": "velocita"},
+        "n_giri": {"nome": "giri compiuti", "simbolo": "n", "dim": "adimensionale"},
+        "K_rot": {"nome": "energia cinetica di rotazione alla fine", "simbolo": "K_rot", "dim": "energia"}
+      },
+      "canali": {
+        "theta": {"nome": "angolo di rotazione", "simbolo": "θ", "dim": "angolo"},
+        "omega": {"nome": "velocità angolare", "simbolo": "ω", "dim": "velocita_angolare"},
+        "y": {"nome": "discesa della massa", "simbolo": "y", "dim": "lunghezza"},
+        "energie": {"nome": "energie", "simbolo": "E", "dim": "energia"}
+      },
+      "varianti": [
+        {
+          "id": "momento",
+          "titolo": "Momento costante",
+          "descr": "un momento τ costante fa girare il corpo",
+          "parametri": ["corpo", "M", "R", "tau"],
+          "iniziali": ["omega0"],
+          "grandezze": ["I", "alpha_ang", "t_fine", "omega_fine", "n_giri", "K_rot"],
+          "grafici": ["theta", "omega", "energie"],
+          "mostra": {"forze": true, "assi": "orizzontali", "grafici": ["omega", "energie"]},
+          "equazioni": ["I\\alpha = \\tau,\\qquad \\omega(t) = \\omega_0 + \\alpha t,\\qquad \\theta(t) = \\omega_0 t + \\tfrac12\\alpha t^2", "K_{rot} = \\tfrac12 I\\omega^2 = \\text{lavoro del momento } \\tau\\,\\theta"],
+          "ipotesi": ["asse fisso senza attrito", "la scena dura 4 s"]
+        },
+        {
+          "id": "massa_appesa",
+          "titolo": "Massa appesa a una fune avvolta",
+          "descr": "la fune avvolta sul bordo (raggio R) regge una massa che scende",
+          "base": {"corpo": "disco"},
+          "parametri": ["corpo", "M", "R", "m", "h", "g"],
+          "iniziali": [],
+          "grandezze": ["I", "alpha_ang", "a", "T", "t_fine", "omega_fine", "v_fine", "n_giri", "K_rot"],
+          "grafici": ["y", "omega", "energie"],
+          "mostra": {"forze": true, "accelerazione": true, "assi": "orizzontali", "grafici": ["omega", "energie"]},
+          "equazioni": ["a = \\dfrac{m g}{m + I/R^2},\\qquad \\alpha = \\dfrac{a}{R},\\qquad T = m (g - a)", "m g h = \\tfrac12 m v^2 + \\tfrac12 I\\omega^2"],
+          "ipotesi": ["fune inestensibile e senza massa, che non scivola", "per le aste la fune è avvolta a distanza R dall'asse (su un piccolo rocchetto)"]
+        }
+      ]
+    },
+    {
+      "id": "momento_angolare",
+      "corso": "meccanica",
+      "titolo": "Conservazione del momento angolare",
+      "capitolo": "Corpo rigido",
+      "descr": "la pattinatrice che avvicina le braccia (due pesi a distanza r dall'asse) e il disco che cade su un disco che gira: il momento angolare si conserva",
+      "convenzioni": "rotazione positiva in senso antiorario (vista dall'alto)",
+      "parametri": {
+        "I_c": {"nome": "momento d'inerzia del corpo (senza i pesi)", "simbolo": "I_c", "dim": "momento_inerzia", "min": 0.0001, "max": 100000, "def": 1.2, "log": true},
+        "m": {"nome": "massa di ciascuno dei due pesi in mano", "simbolo": "m", "dim": "massa", "min": 0, "max": 1000, "def": 2, "log": true, "minlog": 0.01},
+        "r1": {"nome": "distanza dei pesi dall'asse, braccia aperte", "simbolo": "r₁", "dim": "lunghezza", "min": 0, "max": 100, "def": 0.8},
+        "r2": {"nome": "distanza dei pesi dall'asse, braccia chiuse", "simbolo": "r₂", "dim": "lunghezza", "min": 0, "max": 100, "def": 0.2},
+        "omega1": {"nome": "velocità angolare iniziale", "simbolo": "ω₁", "dim": "velocita_angolare", "min": -1000, "max": 1000, "def": 3, "cursore": [-20, 20]},
+        "t_c": {"nome": "durata della chiusura delle braccia", "simbolo": "Δt", "dim": "tempo", "min": 0.01, "max": 100, "def": 1},
+        "M1": {"nome": "massa del disco 1 (sotto, che gira)", "simbolo": "M₁", "dim": "massa", "min": 0.001, "max": 100000, "def": 2, "log": true},
+        "R1": {"nome": "raggio del disco 1", "simbolo": "R₁", "dim": "lunghezza", "min": 0.001, "max": 100, "def": 0.3, "log": true},
+        "M2": {"nome": "massa del disco 2 (che cade sopra)", "simbolo": "M₂", "dim": "massa", "min": 0.001, "max": 100000, "def": 1, "log": true},
+        "R2": {"nome": "raggio del disco 2", "simbolo": "R₂", "dim": "lunghezza", "min": 0.001, "max": 100, "def": 0.2, "log": true},
+        "omega2": {"nome": "velocità angolare iniziale del disco 2", "simbolo": "ω₂", "dim": "velocita_angolare", "min": -1000, "max": 1000, "def": 0, "cursore": [-20, 20]}
+      },
+      "grandezze": {
+        "L": {"nome": "momento angolare totale (si conserva)", "simbolo": "L", "dim": "momento_angolare"},
+        "I1": {"nome": "momento d'inerzia iniziale", "simbolo": "I₁", "dim": "momento_inerzia"},
+        "I2": {"nome": "momento d'inerzia finale", "simbolo": "I₂", "dim": "momento_inerzia"},
+        "omega_f": {"nome": "velocità angolare finale", "simbolo": "ω_f", "dim": "velocita_angolare"},
+        "K_i": {"nome": "energia cinetica iniziale", "simbolo": "K_i", "dim": "energia"},
+        "K_f": {"nome": "energia cinetica finale", "simbolo": "K_f", "dim": "energia"},
+        "W": {"nome": "lavoro fatto dalla pattinatrice per chiudere le braccia", "simbolo": "W", "dim": "energia"},
+        "K_persa": {"nome": "energia cinetica persa (dischi)", "simbolo": "ΔK", "dim": "energia"}
+      },
+      "canali": {
+        "omega": {"nome": "velocità angolare", "simbolo": "ω", "dim": "velocita_angolare"},
+        "I": {"nome": "momento d'inerzia", "simbolo": "I", "dim": "momento_inerzia"},
+        "Lz": {"nome": "momento angolare", "simbolo": "L", "dim": "momento_angolare"},
+        "energie": {"nome": "energie", "simbolo": "E", "dim": "energia"}
+      },
+      "varianti": [
+        {
+          "id": "pattinatrice",
+          "titolo": "Pattinatrice",
+          "descr": "avvicina all'asse i due pesi che tiene in mano",
+          "parametri": ["I_c", "m", "r1", "r2", "omega1", "t_c"],
+          "iniziali": [],
+          "grandezze": ["L", "I1", "I2", "omega_f", "K_i", "K_f", "W"],
+          "grafici": ["omega", "I", "Lz", "energie"],
+          "mostra": {"forze": false, "velocita": true, "assi": "orizzontali", "grafici": ["omega", "Lz", "energie"]},
+          "equazioni": ["L = I_1\\omega_1 = I_2\\omega_2,\\qquad I = I_c + 2 m r^2", "K_2 - K_1 = \\dfrac{L^2}{2}\\left(\\dfrac{1}{I_2} - \\dfrac{1}{I_1}\\right) = W"],
+          "ipotesi": ["niente attrito con il ghiaccio: nessun momento esterno sull'asse", "i pesi si avvicinano a velocità costante; l'energia cinetica cresce per il lavoro delle braccia"]
+        },
+        {
+          "id": "dischi",
+          "titolo": "Disco che cade su un disco",
+          "descr": "il disco 2 cade sul disco 1 che gira e si muovono insieme (urto anelastico di rotazione)",
+          "parametri": ["M1", "R1", "omega1", "M2", "R2", "omega2"],
+          "iniziali": [],
+          "grandezze": ["L", "I1", "I2", "omega_f", "K_i", "K_f", "K_persa"],
+          "grafici": ["omega", "Lz", "energie"],
+          "mostra": {"forze": false, "velocita": true, "assi": "orizzontali", "grafici": ["omega", "energie"]},
+          "equazioni": ["I_1\\omega_1 + I_2\\omega_2 = (I_1 + I_2)\\,\\omega_f,\\qquad I = \\tfrac12 M R^2", "\\Delta K = \\tfrac12 I_1\\omega_1^2 + \\tfrac12 I_2\\omega_2^2 - \\tfrac12 (I_1+I_2)\\omega_f^2"],
+          "ipotesi": ["dischi pieni sullo stesso asse, asse senza attrito", "il disco 2 cade a t = 1 s e i due si attaccano subito (l'attrito tra loro dissipa ΔK)"]
+        }
+      ]
+    },
+    {
+      "id": "orbita",
+      "corso": "meccanica",
+      "titolo": "Orbite e velocità di fuga",
+      "capitolo": "Gravitazione",
+      "descr": "un satellite attorno a un corpo di massa M (ellisse, cerchio, parabola o iperbole, con le leggi di Keplero), oppure un corpo lanciato in verticale dalla superficie (ricade o sfugge)",
+      "convenzioni": "angolo = inclinazione della velocità iniziale rispetto alla direzione perpendicolare al raggio (0 = orizzontale, positivo verso l'esterno)",
+      "parametri": {
+        "M": {"nome": "massa del corpo centrale (Terra 5,972·10^24 kg)", "simbolo": "M", "dim": "massa", "min": 10000000000.0, "max": 1e+32, "def": 5.972e+24, "log": true},
+        "R": {"nome": "raggio del corpo centrale (Terra 6,371·10^6 m)", "simbolo": "R", "dim": "lunghezza", "min": 1, "max": 10000000000.0, "def": 6371000.0, "log": true},
+        "m": {"nome": "massa del satellite o del proiettile", "simbolo": "m", "dim": "massa", "min": 0.001, "max": 1000000000.0, "def": 1000, "log": true},
+        "r0": {"nome": "distanza iniziale dal centro", "simbolo": "r₀", "dim": "lunghezza", "min": 1, "max": 10000000000000.0, "def": 7000000.0, "log": true},
+        "v0": {"nome": "velocità iniziale", "simbolo": "v₀", "dim": "velocita", "min": 0.001, "max": 1000000.0, "def": 8000, "log": true},
+        "angolo": {"nome": "inclinazione della velocità iniziale (0 = orizzontale)", "simbolo": "β", "dim": "angolo", "min": -89, "max": 89, "def": 0}
+      },
+      "grandezze": {
+        "regime": {"nome": "tipo di traiettoria o cosa succede", "tipo": "testo"},
+        "e": {"nome": "eccentricità", "simbolo": "e", "dim": "adimensionale"},
+        "a": {"nome": "semiasse maggiore", "simbolo": "a", "dim": "lunghezza"},
+        "periodo": {"nome": "periodo (terza legge di Keplero)", "simbolo": "T", "dim": "tempo"},
+        "r_peri": {"nome": "distanza minima dal centro (pericentro)", "simbolo": "r_p", "dim": "lunghezza"},
+        "r_apo": {"nome": "distanza massima dal centro (apocentro)", "simbolo": "r_a", "dim": "lunghezza"},
+        "v_peri": {"nome": "velocità al pericentro", "simbolo": "v_p", "dim": "velocita"},
+        "v_apo": {"nome": "velocità all'apocentro", "simbolo": "v_a", "dim": "velocita"},
+        "v_circ": {"nome": "velocità dell'orbita circolare alla distanza iniziale", "simbolo": "v_c", "dim": "velocita"},
+        "v_fuga": {"nome": "velocità di fuga dalla posizione iniziale", "simbolo": "v_f", "dim": "velocita"},
+        "E": {"nome": "energia meccanica totale", "simbolo": "E", "dim": "energia"},
+        "L": {"nome": "momento angolare", "simbolo": "L", "dim": "momento_angolare"},
+        "vel_areolare": {"nome": "velocità areolare (seconda legge di Keplero)", "simbolo": "dA/dt", "dim": "velocita_areolare"},
+        "h_max": {"nome": "altezza massima dalla superficie (lancio verticale)", "simbolo": "h_max", "dim": "lunghezza"},
+        "t_volo": {"nome": "tempo per ricadere (lancio verticale)", "simbolo": "t_v", "dim": "tempo"}
+      },
+      "canali": {
+        "r": {"nome": "distanza dal centro", "simbolo": "r", "dim": "lunghezza"},
+        "v": {"nome": "velocità", "simbolo": "v", "dim": "velocita"},
+        "energie": {"nome": "energie", "simbolo": "E", "dim": "energia"}
+      },
+      "varianti": [
+        {
+          "id": "orbita",
+          "titolo": "Orbita",
+          "descr": "il satellite parte a distanza r0 con velocità v0",
+          "parametri": ["M", "R", "m", "r0", "v0", "angolo"],
+          "iniziali": [],
+          "grandezze": ["regime", "e", "a", "periodo", "r_peri", "r_apo", "v_peri", "v_apo", "v_circ", "v_fuga", "E", "L", "vel_areolare"],
+          "grafici": ["r", "v", "energie"],
+          "mostra": {"forze": true, "velocita": true, "traiettoria": true, "assi": "orizzontali", "grafici": ["r", "v", "energie"]},
+          "equazioni": ["E = \\tfrac12 m v^2 - \\dfrac{G M m}{r} = -\\dfrac{G M m}{2a},\\qquad L = m\\,r\\,v_\\perp", "T^2 = \\dfrac{4\\pi^2}{G M}\\,a^3,\\qquad \\dfrac{dA}{dt} = \\dfrac{L}{2m}", "v_{circ} = \\sqrt{\\dfrac{GM}{r}},\\qquad v_{fuga} = \\sqrt{\\dfrac{2GM}{r}}"],
+          "ipotesi": ["due corpi, il corpo centrale fermo (M ≫ m), niente atmosfera", "soluzione esatta (equazione di Keplero); se la traiettoria tocca il corpo centrale la scena finisce all'impatto"]
+        },
+        {
+          "id": "fuga",
+          "titolo": "Lancio verticale e velocità di fuga",
+          "descr": "lanciato in verticale dalla superficie con velocità v0",
+          "parametri": ["M", "R", "m", "v0"],
+          "iniziali": [],
+          "base": {"v0": 9000},
+          "grandezze": ["regime", "v_fuga", "h_max", "t_volo", "E"],
+          "grafici": ["r", "v", "energie"],
+          "mostra": {"forze": true, "velocita": true, "assi": "orizzontali", "grafici": ["r", "v", "energie"]},
+          "equazioni": ["v_{fuga} = \\sqrt{\\dfrac{2GM}{R}}", "\\tfrac12 v_0^2 - \\dfrac{GM}{R} = -\\dfrac{GM}{R + h_{\\max}}"],
+          "ipotesi": ["niente atmosfera, pianeta fermo", "integrazione RK4 a passo piccolo; la scena si ferma a 20 raggi se il corpo sfugge"]
+        }
+      ]
+    },
+    {
+      "id": "cariche",
+      "corso": "elettromagnetismo",
+      "titolo": "Cariche puntiformi",
+      "capitolo": "Elettrostatica",
+      "descr": "da 1 a 6 cariche puntiformi ferme: campo elettrico e potenziale in un punto P (la sonda), forze tra le cariche, energia del sistema, linee di campo ed equipotenziali",
+      "convenzioni": "le cariche sono nell'elenco \"cariche\", numerate nell'ordine (F1…F6 = modulo della forza risultante su ciascuna); z è facoltativa (di base 0); V = 0 all'infinito; ang_E = angolo di E in P dall'asse x, nel piano xy; q0 è una carica di prova in P: F_P = |q0|·E_P, U_P = q0·V_P (il lavoro per portarla da lontano fino a P); U = energia potenziale del sistema (somma sulle coppie)",
+      "interruttori": ["linee", "equipotenziali", "frecce", "campo", "forze", "componenti"],
+      "parametri": {
+        "xP": {"nome": "posizione x della sonda P", "simbolo": "x_P", "dim": "lunghezza", "min": -10000, "max": 10000, "def": 0, "cursore": {"attorno": "cariche", "asse": "x"}},
+        "yP": {"nome": "posizione y della sonda P", "simbolo": "y_P", "dim": "lunghezza", "min": -10000, "max": 10000, "def": 0.03, "cursore": {"attorno": "cariche", "asse": "y"}},
+        "zP": {"nome": "posizione z della sonda P", "simbolo": "z_P", "dim": "lunghezza", "min": -10000, "max": 10000, "def": 0, "cursore": {"attorno": "cariche", "asse": "z"}},
+        "q0": {"nome": "carica di prova in P", "simbolo": "q₀", "dim": "carica", "min": -1, "max": 1, "def": 1e-09, "cursore": [-1e-08, 1e-08]}
+      },
+      "elenchi": {
+        "cariche": {"nome": "cariche puntiformi", "min": 1, "max": 6, "obbligatori": ["q", "x", "y"], "campi": {"q": {"nome": "carica", "simbolo": "q", "dim": "carica", "min": -1, "max": 1}, "x": {"nome": "posizione x", "simbolo": "x", "dim": "lunghezza", "min": -10000, "max": 10000}, "y": {"nome": "posizione y", "simbolo": "y", "dim": "lunghezza", "min": -10000, "max": 10000}, "z": {"nome": "posizione z", "simbolo": "z", "dim": "lunghezza", "min": -10000, "max": 10000, "def": 0}}, "def": [{"q": 3e-09, "x": -0.04, "y": 0, "z": 0}, {"q": -1e-09, "x": 0.04, "y": 0, "z": 0}]}
+      },
+      "grandezze": {
+        "E_P": {"nome": "modulo del campo elettrico in P", "simbolo": "E_P", "dim": "campo_elettrico"},
+        "Ex_P": {"nome": "componente x del campo in P", "simbolo": "E_x", "dim": "campo_elettrico"},
+        "Ey_P": {"nome": "componente y del campo in P", "simbolo": "E_y", "dim": "campo_elettrico"},
+        "Ez_P": {"nome": "componente z del campo in P", "simbolo": "E_z", "dim": "campo_elettrico"},
+        "ang_E": {"nome": "direzione del campo in P (angolo dall'asse x)", "simbolo": "φ_E", "dim": "angolo"},
+        "V_P": {"nome": "potenziale in P", "simbolo": "V_P", "dim": "potenziale"},
+        "F_P": {"nome": "forza sulla carica di prova in P", "simbolo": "F_P", "dim": "forza"},
+        "U_P": {"nome": "energia potenziale della carica di prova in P", "simbolo": "U_P", "dim": "energia"},
+        "F1": {"nome": "forza risultante sulla carica 1", "simbolo": "F₁", "dim": "forza"},
+        "F2": {"nome": "forza risultante sulla carica 2", "simbolo": "F₂", "dim": "forza"},
+        "F3": {"nome": "forza risultante sulla carica 3", "simbolo": "F₃", "dim": "forza"},
+        "F4": {"nome": "forza risultante sulla carica 4", "simbolo": "F₄", "dim": "forza"},
+        "F5": {"nome": "forza risultante sulla carica 5", "simbolo": "F₅", "dim": "forza"},
+        "F6": {"nome": "forza risultante sulla carica 6", "simbolo": "F₆", "dim": "forza"},
+        "U": {"nome": "energia potenziale del sistema di cariche", "simbolo": "U", "dim": "energia"},
+        "Q_tot": {"nome": "carica totale", "simbolo": "Q", "dim": "carica"}
+      },
+      "canali": {
+        "E_P": {"nome": "campo elettrico in P", "simbolo": "E_P", "dim": "campo_elettrico"},
+        "V_P": {"nome": "potenziale in P", "simbolo": "V_P", "dim": "potenziale"},
+        "V_retta": {"nome": "potenziale lungo la retta per P", "simbolo": "V", "dim": "potenziale", "tipo": "curva"},
+        "E_retta": {"nome": "campo Ex lungo la retta per P", "simbolo": "E_x", "dim": "campo_elettrico", "tipo": "curva"}
+      },
+      "varianti": [
+        {
+          "id": "base",
+          "titolo": "Cariche puntiformi",
+          "descr": "fino a 6 cariche trascinabili e una sonda P",
+          "parametri": ["xP", "yP", "zP", "q0"],
+          "iniziali": [],
+          "elenchi": ["cariche"],
+          "grandezze": ["E_P", "Ex_P", "Ey_P", "Ez_P", "ang_E", "V_P", "F_P", "U_P", "F1", "F2", "F3", "F4", "F5", "F6", "U", "Q_tot"],
+          "grafici": ["V_retta", "E_retta"],
+          "mostra": {"linee": true, "equipotenziali": true, "campo": true, "forze": true, "grafici": ["V_retta", "E_retta"]},
+          "equazioni": ["\\vec E(P) = \\sum_i k\\,\\frac{q_i}{r_i^2}\\,\\hat r_i,\\qquad k = \\frac{1}{4\\pi\\varepsilon_0}", "V(P) = \\sum_i k\\,\\frac{q_i}{r_i}", "\\vec F_{ij} = k\\,\\frac{q_i\\,q_j}{r_{ij}^2}\\,\\hat r_{ij}\\quad\\text{(su }i\\text{ dovuta a }j)", "U = \\sum_{i<j} k\\,\\frac{q_i\\,q_j}{r_{ij}}"],
+          "ipotesi": ["cariche puntiformi ferme, nel vuoto", "potenziale nullo all'infinito", "vicino a una carica (meno dell'1 % della grandezza della scena) il campo diverge: lì non si calcolano valori", "due cariche nello stesso punto si sommano (con un avviso)", "linee di campo: partono dalle cariche positive (dalle negative se la carica totale è negativa), in numero proporzionale alla carica"]
+        }
+      ]
+    },
+    {
+      "id": "dipolo",
+      "corso": "elettromagnetismo",
+      "titolo": "Dipolo elettrico",
+      "capitolo": "Elettrostatica",
+      "descr": "due cariche +q e −q a distanza d: il campo (esatto e del dipolo puntiforme) oppure il dipolo rigido che oscilla in un campo uniforme",
+      "convenzioni": "+q in (d/2, 0) e −q in (−d/2, 0): p = q·d lungo +x; il campo uniforme E0 è lungo +x; phi0 = angolo iniziale tra p ed E0; m = massa di ciascuna delle due cariche (I = m·d²/2); err_dip = errore % dell'approssimazione del dipolo puntiforme",
+      "interruttori": ["linee", "equipotenziali", "frecce", "campo", "forze", "componenti"],
+      "parametri": {
+        "q": {"nome": "carica del dipolo (+q e −q)", "simbolo": "q", "dim": "carica", "min": 1e-18, "max": 1, "def": 2e-09, "log": true, "cursore": [1e-11, 1e-06]},
+        "d": {"nome": "distanza tra le cariche", "simbolo": "d", "dim": "lunghezza", "min": 1e-12, "max": 100, "def": 0.02, "log": true, "cursore": [0.001, 1]},
+        "xP": {"nome": "posizione x della sonda P", "simbolo": "x_P", "dim": "lunghezza", "min": -10000, "max": 10000, "def": 0.06, "cursore": {"di": "d", "da": -8, "a": 8}},
+        "yP": {"nome": "posizione y della sonda P", "simbolo": "y_P", "dim": "lunghezza", "min": -10000, "max": 10000, "def": 0, "cursore": {"di": "d", "da": -8, "a": 8}},
+        "m": {"nome": "massa di ciascuna carica", "simbolo": "m", "dim": "massa", "min": 1e-30, "max": 1000, "def": 0.001, "log": true, "cursore": [1e-05, 0.1]},
+        "E0": {"nome": "campo elettrico uniforme", "simbolo": "E₀", "dim": "campo_elettrico", "min": 0, "max": 10000000000.0, "def": 100000, "log": true, "minlog": 100, "cursore": [0, 3000000]},
+        "phi0": {"nome": "angolo iniziale tra p ed E", "simbolo": "φ₀", "dim": "angolo", "min": -180, "max": 180, "def": 60},
+        "omega0": {"nome": "velocità angolare iniziale", "simbolo": "ω₀", "dim": "velocita_angolare", "min": -10000, "max": 10000, "def": 0, "cursore": [-20, 20]}
+      },
+      "grandezze": {
+        "p_dip": {"nome": "momento di dipolo", "simbolo": "p", "dim": "momento_dipolo"},
+        "E_P": {"nome": "modulo del campo in P (esatto)", "simbolo": "E_P", "dim": "campo_elettrico"},
+        "Ex_P": {"nome": "componente x del campo in P", "simbolo": "E_x", "dim": "campo_elettrico"},
+        "Ey_P": {"nome": "componente y del campo in P", "simbolo": "E_y", "dim": "campo_elettrico"},
+        "ang_E": {"nome": "direzione del campo in P (angolo dall'asse x)", "simbolo": "φ_E", "dim": "angolo"},
+        "V_P": {"nome": "potenziale in P", "simbolo": "V_P", "dim": "potenziale"},
+        "E_dip": {"nome": "campo in P del dipolo puntiforme", "simbolo": "E_dip", "dim": "campo_elettrico"},
+        "err_dip": {"nome": "errore dell'approssimazione di dipolo", "simbolo": "δ", "dim": "percento"},
+        "r_P": {"nome": "distanza di P dal centro", "simbolo": "r", "dim": "lunghezza"},
+        "theta_P": {"nome": "angolo di P dall'asse del dipolo", "simbolo": "θ", "dim": "angolo"},
+        "F": {"nome": "forza di attrazione tra le due cariche", "simbolo": "F", "dim": "forza"},
+        "U": {"nome": "energia potenziale della coppia di cariche", "simbolo": "U", "dim": "energia"},
+        "regime": {"nome": "cosa succede", "tipo": "testo"},
+        "I": {"nome": "momento d'inerzia del dipolo", "simbolo": "I", "dim": "momento_inerzia"},
+        "tau0": {"nome": "momento torcente iniziale (modulo)", "simbolo": "τ₀", "dim": "momento_forza"},
+        "U0": {"nome": "energia potenziale iniziale", "simbolo": "U₀", "dim": "energia"},
+        "periodo": {"nome": "periodo del moto", "simbolo": "T", "dim": "tempo"},
+        "T0": {"nome": "periodo delle piccole oscillazioni", "simbolo": "T₀", "dim": "tempo"},
+        "omega_max": {"nome": "velocità angolare massima", "simbolo": "ω_max", "dim": "velocita_angolare"},
+        "phi_max": {"nome": "ampiezza dell'oscillazione", "simbolo": "φ_max", "dim": "angolo"}
+      },
+      "canali": {
+        "E_P": {"nome": "campo elettrico in P", "simbolo": "E_P", "dim": "campo_elettrico"},
+        "V_P": {"nome": "potenziale in P", "simbolo": "V_P", "dim": "potenziale"},
+        "E_asse": {"nome": "campo sull'asse del dipolo", "simbolo": "E", "dim": "campo_elettrico", "tipo": "curva"},
+        "E_perp": {"nome": "campo sull'asse perpendicolare", "simbolo": "E", "dim": "campo_elettrico", "tipo": "curva"},
+        "theta": {"nome": "angolo tra p ed E", "simbolo": "φ", "dim": "angolo"},
+        "omega": {"nome": "velocità angolare", "simbolo": "ω", "dim": "velocita_angolare"},
+        "tau": {"nome": "momento torcente", "simbolo": "τ", "dim": "momento_forza"},
+        "energie": {"nome": "energie", "simbolo": "E", "dim": "energia"}
+      },
+      "varianti": [
+        {
+          "id": "campo",
+          "titolo": "Campo del dipolo",
+          "descr": "il campo esatto e quello del dipolo puntiforme, con la sonda P",
+          "parametri": ["q", "d", "xP", "yP"],
+          "iniziali": [],
+          "grandezze": ["p_dip", "E_P", "Ex_P", "Ey_P", "ang_E", "V_P", "E_dip", "err_dip", "r_P", "theta_P", "F", "U"],
+          "grafici": ["E_asse", "E_perp"],
+          "mostra": {"linee": true, "equipotenziali": true, "campo": true, "forze": false, "grafici": ["E_asse", "E_perp"]},
+          "equazioni": ["p = q\\,d", "E_{\\text{asse}} = k q\\left[\\frac{1}{(r-d/2)^2} - \\frac{1}{(r+d/2)^2}\\right] \\approx \\frac{2kp}{r^3}", "E_{\\perp} = \\frac{k p}{(r^2 + d^2/4)^{3/2}} \\approx \\frac{kp}{r^3}", "E_{\\text{dip}} = \\frac{k p}{r^3}\\sqrt{1 + 3\\cos^2\\theta}\\quad (r \\gg d)"],
+          "ipotesi": ["cariche puntiformi ferme, nel vuoto", "l'approssimazione del dipolo puntiforme vale lontano: r ≫ d"]
+        },
+        {
+          "id": "campo_uniforme",
+          "titolo": "Dipolo in un campo uniforme",
+          "descr": "il dipolo rigido ruota e oscilla attorno alla direzione del campo",
+          "interruttori": ["linee", "forze", "componenti"],
+          "parametri": ["q", "d", "m", "E0"],
+          "iniziali": ["phi0", "omega0"],
+          "grandezze": ["regime", "p_dip", "I", "tau0", "U0", "periodo", "T0", "omega_max", "phi_max"],
+          "grafici": ["theta", "omega", "tau", "energie"],
+          "mostra": {"forze": true, "linee": true, "grafici": ["theta", "energie"]},
+          "equazioni": ["\\vec\\tau = \\vec p \\times \\vec E,\\quad \\tau = -pE\\sin\\varphi", "U = -\\vec p\\cdot\\vec E = -pE\\cos\\varphi", "I\\,\\ddot\\varphi = -pE\\sin\\varphi,\\quad I = \\tfrac12 m d^2", "T = 4\\sqrt{\\tfrac{I}{pE}}\\;K\\!\\left(\\sin\\tfrac{\\varphi_{max}}{2}\\right) \\approx 2\\pi\\sqrt{\\tfrac{I}{pE}}"],
+          "ipotesi": ["dipolo rigido: due cariche di massa m su un'asta isolante senza massa", "la forza totale è nulla (campo uniforme): il centro resta fermo", "niente gravità e niente attriti", "integrazione di Störmer-Verlet (simplettica): l'energia si conserva"]
+        }
+      ]
+    },
+    {
+      "id": "gauss",
+      "corso": "elettromagnetismo",
+      "titolo": "Legge di Gauss",
+      "capitolo": "Elettrostatica",
+      "descr": "il campo di sfere, cilindri e piani carichi con la superficie gaussiana: E(r), flusso, carica interna",
+      "convenzioni": "r = raggio della superficie gaussiana (sfera o cilindro coassiale alto h); per i piani la superficie è un cilindro perpendicolare al piano con le basi (area A ciascuna) alla distanza x dal piano medio; sigma è la carica per unità di superficie del piano o della lastra (spessore s); V = 0 all'infinito (solo per le sfere); Phi = flusso totale uscente",
+      "interruttori": ["campo", "linee"],
+      "parametri": {
+        "Q": {"nome": "carica totale", "simbolo": "Q", "dim": "carica", "min": -1, "max": 1, "def": 5e-09, "cursore": [-2e-08, 2e-08]},
+        "lambda": {"nome": "carica per unità di lunghezza", "simbolo": "λ", "dim": "densita_lineare", "min": -1, "max": 1, "def": 2e-09, "cursore": [-1e-08, 1e-08]},
+        "sigma": {"nome": "carica per unità di superficie", "simbolo": "σ", "dim": "densita_superficiale", "min": -1, "max": 1, "def": 1e-08, "cursore": [-5e-08, 5e-08]},
+        "R": {"nome": "raggio del corpo carico", "simbolo": "R", "dim": "lunghezza", "min": 1e-09, "max": 10000, "def": 0.05, "cursore": [0.005, 0.5]},
+        "r": {"nome": "raggio della superficie gaussiana", "simbolo": "r", "dim": "lunghezza", "min": 1e-09, "max": 100000, "def": 0.08, "cursore": {"di": "R", "da": 0, "a": 3, "senza": [0, 0.3]}},
+        "h": {"nome": "altezza del cilindro gaussiano", "simbolo": "h", "dim": "lunghezza", "min": 1e-09, "max": 100000, "def": 0.1, "cursore": [0.01, 0.5]},
+        "s": {"nome": "spessore della lastra", "simbolo": "s", "dim": "lunghezza", "min": 1e-09, "max": 10000, "def": 0.02, "cursore": [0.002, 0.2]},
+        "x": {"nome": "distanza delle basi dal piano medio", "simbolo": "x", "dim": "lunghezza", "min": 1e-09, "max": 100000, "def": 0.03, "cursore": [0, 0.15]},
+        "A": {"nome": "area di ciascuna base", "simbolo": "A", "dim": "area", "min": 1e-15, "max": 100000000.0, "def": 0.001, "log": true, "cursore": [0.0001, 0.1]}
+      },
+      "grandezze": {
+        "E": {"nome": "modulo del campo sulla superficie gaussiana", "simbolo": "E", "dim": "campo_elettrico"},
+        "V": {"nome": "potenziale sulla superficie gaussiana", "simbolo": "V", "dim": "potenziale"},
+        "Q_int": {"nome": "carica dentro la superficie gaussiana", "simbolo": "Q_int", "dim": "carica"},
+        "Phi": {"nome": "flusso del campo attraverso la superficie gaussiana", "simbolo": "Φ", "dim": "flusso_elettrico"},
+        "E_R": {"nome": "campo sulla superficie del corpo (r = R)", "simbolo": "E_R", "dim": "campo_elettrico"},
+        "V_R": {"nome": "potenziale del corpo (r = R)", "simbolo": "V_R", "dim": "potenziale"},
+        "rho": {"nome": "densità di carica di volume", "simbolo": "ρ", "dim": "densita_volumica"},
+        "sigma": {"nome": "densità di carica sulla superficie del conduttore", "simbolo": "σ", "dim": "densita_superficiale"}
+      },
+      "canali": {
+        "E": {"nome": "campo sulla superficie gaussiana", "simbolo": "E", "dim": "campo_elettrico"},
+        "Phi": {"nome": "flusso", "simbolo": "Φ", "dim": "flusso_elettrico"},
+        "Q_int": {"nome": "carica interna", "simbolo": "Q_int", "dim": "carica"},
+        "E_r": {"nome": "campo E(r)", "simbolo": "E", "dim": "campo_elettrico", "tipo": "curva"},
+        "V_r": {"nome": "potenziale V(r)", "simbolo": "V", "dim": "potenziale", "tipo": "curva"},
+        "E_x": {"nome": "campo Ex(x) attraverso il piano", "simbolo": "E_x", "dim": "campo_elettrico", "tipo": "curva"}
+      },
+      "varianti": [
+        {
+          "id": "sfera_isolante",
+          "titolo": "Sfera isolante carica",
+          "descr": "carica distribuita in modo uniforme nel volume",
+          "parametri": ["Q", "R", "r"],
+          "iniziali": [],
+          "grandezze": ["E", "V", "Q_int", "Phi", "E_R", "V_R", "rho"],
+          "grafici": ["E_r", "V_r"],
+          "mostra": {"campo": true, "linee": false, "grafici": ["E_r", "V_r"]},
+          "equazioni": ["\\oint \\vec E\\cdot d\\vec A = \\frac{Q_{int}}{\\varepsilon_0}\\;\\Rightarrow\\; E\\,4\\pi r^2 = \\frac{Q_{int}}{\\varepsilon_0}", "r < R:\\; Q_{int} = Q\\frac{r^3}{R^3},\\quad E = \\frac{kQ\\,r}{R^3}", "r \\ge R:\\; E = \\frac{kQ}{r^2},\\quad V = \\frac{kQ}{r}", "V(r<R) = \\frac{kQ\\,(3R^2 - r^2)}{2R^3}"],
+          "ipotesi": ["simmetria sferica: E è radiale e ha lo stesso modulo su tutta la superficie gaussiana", "carica uniforme nel volume, nel vuoto (εr = 1)"]
+        },
+        {
+          "id": "sfera_conduttrice",
+          "titolo": "Sfera conduttrice carica",
+          "descr": "in equilibrio la carica sta sulla superficie e dentro E = 0",
+          "parametri": ["Q", "R", "r"],
+          "iniziali": [],
+          "grandezze": ["E", "V", "Q_int", "Phi", "E_R", "V_R", "sigma"],
+          "grafici": ["E_r", "V_r"],
+          "mostra": {"campo": true, "linee": false, "grafici": ["E_r", "V_r"]},
+          "equazioni": ["r < R:\\; E = 0,\\quad V = \\frac{kQ}{R}", "r \\ge R:\\; E = \\frac{kQ}{r^2},\\quad V = \\frac{kQ}{r}", "\\sigma = \\frac{Q}{4\\pi R^2},\\quad E(R) = \\frac{\\sigma}{\\varepsilon_0}"],
+          "ipotesi": ["conduttore in equilibrio elettrostatico: dentro E = 0 e il potenziale è uguale ovunque", "nel vuoto"]
+        },
+        {
+          "id": "guscio_sferico",
+          "titolo": "Guscio sferico sottile",
+          "descr": "carica su una superficie sferica sottile",
+          "parametri": ["Q", "R", "r"],
+          "iniziali": [],
+          "grandezze": ["E", "V", "Q_int", "Phi", "E_R", "V_R", "sigma"],
+          "grafici": ["E_r", "V_r"],
+          "mostra": {"campo": true, "linee": false, "grafici": ["E_r", "V_r"]},
+          "equazioni": ["r < R:\\; Q_{int} = 0,\\; E = 0", "r > R:\\; E = \\frac{kQ}{r^2}"],
+          "ipotesi": ["guscio di spessore trascurabile, carica uniforme", "nel vuoto"]
+        },
+        {
+          "id": "filo",
+          "titolo": "Filo infinito carico",
+          "descr": "carica uniforme λ su un filo rettilineo infinito",
+          "parametri": ["lambda", "r", "h"],
+          "iniziali": [],
+          "grandezze": ["E", "Q_int", "Phi"],
+          "grafici": ["E_r"],
+          "mostra": {"campo": true, "linee": false, "grafici": ["E_r"]},
+          "equazioni": ["E\\,2\\pi r h = \\frac{\\lambda h}{\\varepsilon_0}\\;\\Rightarrow\\; E = \\frac{\\lambda}{2\\pi\\varepsilon_0 r}", "\\text{basi del cilindro: } \\vec E \\parallel \\text{superficie},\\ \\text{flusso nullo}"],
+          "ipotesi": ["filo infinito (o molto lungo rispetto a r): E è radiale e perpendicolare al filo", "nel vuoto"]
+        },
+        {
+          "id": "cilindro_isolante",
+          "titolo": "Cilindro isolante carico",
+          "descr": "carica uniforme nel volume di un cilindro infinito",
+          "parametri": ["lambda", "R", "r", "h"],
+          "iniziali": [],
+          "grandezze": ["E", "Q_int", "Phi", "E_R", "rho"],
+          "grafici": ["E_r"],
+          "mostra": {"campo": true, "linee": false, "grafici": ["E_r"]},
+          "equazioni": ["r < R:\\; E = \\frac{\\lambda\\,r}{2\\pi\\varepsilon_0 R^2}", "r \\ge R:\\; E = \\frac{\\lambda}{2\\pi\\varepsilon_0 r}", "\\rho = \\frac{\\lambda}{\\pi R^2}"],
+          "ipotesi": ["cilindro infinito, carica uniforme nel volume", "nel vuoto"]
+        },
+        {
+          "id": "cilindro_conduttore",
+          "titolo": "Cilindro conduttore carico",
+          "descr": "carica sulla superficie di un cilindro conduttore infinito",
+          "parametri": ["lambda", "R", "r", "h"],
+          "iniziali": [],
+          "grandezze": ["E", "Q_int", "Phi", "E_R", "sigma"],
+          "grafici": ["E_r"],
+          "mostra": {"campo": true, "linee": false, "grafici": ["E_r"]},
+          "equazioni": ["r < R:\\; E = 0", "r \\ge R:\\; E = \\frac{\\lambda}{2\\pi\\varepsilon_0 r}", "\\sigma = \\frac{\\lambda}{2\\pi R}"],
+          "ipotesi": ["conduttore in equilibrio: la carica sta sulla superficie", "cilindro infinito, nel vuoto"]
+        },
+        {
+          "id": "piano",
+          "titolo": "Piano infinito carico",
+          "descr": "carica uniforme σ su un piano infinito",
+          "parametri": ["sigma", "x", "A"],
+          "iniziali": [],
+          "grandezze": ["E", "Q_int", "Phi"],
+          "grafici": ["E_x"],
+          "mostra": {"campo": true, "linee": false, "grafici": ["E_x"]},
+          "equazioni": ["E\\cdot 2A = \\frac{\\sigma A}{\\varepsilon_0}\\;\\Rightarrow\\; E = \\frac{\\sigma}{2\\varepsilon_0}", "\\text{superficie laterale: flusso nullo}"],
+          "ipotesi": ["piano infinito: E è perpendicolare al piano e non dipende dalla distanza", "nel vuoto"]
+        },
+        {
+          "id": "lastra",
+          "titolo": "Lastra isolante spessa",
+          "descr": "carica uniforme nel volume di una lastra infinita di spessore s",
+          "parametri": ["sigma", "s", "x", "A"],
+          "iniziali": [],
+          "grandezze": ["E", "Q_int", "Phi", "rho"],
+          "grafici": ["E_x"],
+          "mostra": {"campo": true, "linee": false, "grafici": ["E_x"]},
+          "equazioni": ["\\rho = \\frac{\\sigma}{s}", "|x| < s/2:\\; E = \\frac{\\rho\\,x}{\\varepsilon_0}", "|x| \\ge s/2:\\; E = \\frac{\\sigma}{2\\varepsilon_0}"],
+          "ipotesi": ["lastra infinita, carica uniforme nel volume", "nel vuoto"]
+        }
+      ]
+    },
+    {
+      "id": "condensatore",
+      "corso": "elettromagnetismo",
+      "titolo": "Condensatori",
+      "capitolo": "Elettrostatica",
+      "descr": "condensatore piano, sferico o cilindrico con V o Q assegnati e dielettrico; inserimento di una lastra di dielettrico con la batteria collegata o a condensatore isolato",
+      "convenzioni": "dato = quale tra V e Q è assegnato (l'altro lo calcola l'app); f = frazione occupata dal dielettrico (strato contro l'armatura negativa, oppure di fianco su una parte dell'area); E e sigma nella parte vuota, E_d e sigma_d nel dielettrico; sigma_p = carica di polarizzazione per unità di superficie; E1 ed E2 sulle armature interna ed esterna; nell'inserimento la lastra lunga a entra lungo il lato a: dU, W_batt (lavoro della batteria) e W_ext (lavoro di chi spinge la lastra) dall'inizio alla fine, F_el = forza che tira dentro la lastra all'inizio",
+      "interruttori": ["linee", "forze", "componenti"],
+      "parametri": {
+        "A": {"nome": "area delle armature", "simbolo": "A", "dim": "area", "min": 1e-15, "max": 100000000.0, "def": 0.01, "log": true, "cursore": [0.0001, 1]},
+        "d": {"nome": "distanza tra le armature", "simbolo": "d", "dim": "lunghezza", "min": 1e-12, "max": 1000, "def": 0.002, "log": true, "cursore": [0.0001, 0.05]},
+        "dato": {"nome": "grandezza assegnata", "tipo": "scelta", "valori": {"tensione": "è data la differenza di potenziale V", "carica": "è data la carica Q"}, "def": "tensione"},
+        "V": {"nome": "differenza di potenziale", "simbolo": "V", "dim": "potenziale", "min": -10000000000.0, "max": 10000000000.0, "def": 100, "cursore": [0, 1000]},
+        "Q": {"nome": "carica sull'armatura positiva", "simbolo": "Q", "dim": "carica", "min": -1, "max": 1, "def": 1e-09, "cursore": [0, 1e-08]},
+        "eps_r": {"nome": "costante dielettrica relativa", "simbolo": "εr", "dim": "adimensionale", "min": 1, "max": 100000, "def": 1, "log": true, "cursore": [1, 100]},
+        "f": {"nome": "frazione occupata dal dielettrico", "simbolo": "f", "dim": "adimensionale", "min": 0, "max": 1, "def": 1},
+        "disposizione": {"nome": "come sta il dielettrico", "tipo": "scelta", "valori": {"strato": "strato parallelo alle armature (in serie)", "affiancato": "di fianco, su parte dell'area (in parallelo)"}, "def": "strato"},
+        "R1": {"nome": "raggio dell'armatura interna", "simbolo": "R₁", "dim": "lunghezza", "min": 1e-09, "max": 10000, "def": 0.05, "cursore": [0.005, 0.5]},
+        "R2": {"nome": "raggio dell'armatura esterna", "simbolo": "R₂", "dim": "lunghezza", "min": 1e-09, "max": 10000, "def": 0.08, "cursore": [0.006, 0.8]},
+        "L": {"nome": "lunghezza del condensatore cilindrico", "simbolo": "L", "dim": "lunghezza", "min": 1e-09, "max": 100000, "def": 0.3, "cursore": [0.01, 2]},
+        "a": {"nome": "lato delle armature lungo cui entra la lastra", "simbolo": "a", "dim": "lunghezza", "min": 1e-09, "max": 1000, "def": 0.1, "log": true, "cursore": [0.01, 1]},
+        "b": {"nome": "altro lato delle armature", "simbolo": "b", "dim": "lunghezza", "min": 1e-09, "max": 1000, "def": 0.1, "log": true, "cursore": [0.01, 1]},
+        "V0": {"nome": "differenza di potenziale prima dell'inserimento", "simbolo": "V₀", "dim": "potenziale", "min": -10000000000.0, "max": 10000000000.0, "def": 100, "cursore": [0, 1000]},
+        "collegato": {"nome": "durante l'inserimento", "tipo": "scelta", "valori": {"batteria": "la batteria resta collegata (V costante)", "isolato": "il condensatore è isolato (Q costante)"}, "def": "batteria"}
+      },
+      "grandezze": {
+        "regime": {"nome": "cosa succede", "tipo": "testo"},
+        "C": {"nome": "capacità", "simbolo": "C", "dim": "capacita"},
+        "C0": {"nome": "capacità senza dielettrico", "simbolo": "C₀", "dim": "capacita"},
+        "Q": {"nome": "carica sull'armatura positiva", "simbolo": "Q", "dim": "carica"},
+        "V": {"nome": "differenza di potenziale", "simbolo": "V", "dim": "potenziale"},
+        "Q0": {"nome": "carica prima dell'inserimento", "simbolo": "Q₀", "dim": "carica"},
+        "E": {"nome": "campo elettrico tra le armature (parte vuota)", "simbolo": "E", "dim": "campo_elettrico"},
+        "E0": {"nome": "campo elettrico prima dell'inserimento", "simbolo": "E₀", "dim": "campo_elettrico"},
+        "E_d": {"nome": "campo elettrico nel dielettrico", "simbolo": "E_d", "dim": "campo_elettrico"},
+        "E1": {"nome": "campo sull'armatura interna", "simbolo": "E₁", "dim": "campo_elettrico"},
+        "E2": {"nome": "campo sull'armatura esterna", "simbolo": "E₂", "dim": "campo_elettrico"},
+        "sigma": {"nome": "densità di carica sulle armature (parte vuota)", "simbolo": "σ", "dim": "densita_superficiale"},
+        "sigma_d": {"nome": "densità di carica sulle armature (parte con dielettrico)", "simbolo": "σ_d", "dim": "densita_superficiale"},
+        "sigma_p": {"nome": "densità della carica di polarizzazione", "simbolo": "σ_p", "dim": "densita_superficiale"},
+        "sigma1": {"nome": "densità di carica sull'armatura interna", "simbolo": "σ₁", "dim": "densita_superficiale"},
+        "lambda": {"nome": "carica per unità di lunghezza", "simbolo": "λ", "dim": "densita_lineare"},
+        "U": {"nome": "energia immagazzinata", "simbolo": "U", "dim": "energia"},
+        "U0": {"nome": "energia prima dell'inserimento", "simbolo": "U₀", "dim": "energia"},
+        "dU": {"nome": "variazione dell'energia immagazzinata", "simbolo": "ΔU", "dim": "energia"},
+        "W_batt": {"nome": "lavoro fatto dalla batteria", "simbolo": "W_b", "dim": "energia"},
+        "W_ext": {"nome": "lavoro di chi spinge la lastra", "simbolo": "W_est", "dim": "energia"},
+        "F_el": {"nome": "forza che tira dentro la lastra (all'inizio)", "simbolo": "F", "dim": "forza"},
+        "u": {"nome": "densità di energia (parte vuota)", "simbolo": "u", "dim": "densita_energia"},
+        "u_d": {"nome": "densità di energia nel dielettrico", "simbolo": "u_d", "dim": "densita_energia"}
+      },
+      "canali": {
+        "C": {"nome": "capacità", "simbolo": "C", "dim": "capacita"},
+        "Q": {"nome": "carica", "simbolo": "Q", "dim": "carica"},
+        "V": {"nome": "differenza di potenziale", "simbolo": "V", "dim": "potenziale"},
+        "U": {"nome": "energia immagazzinata", "simbolo": "U", "dim": "energia"},
+        "E": {"nome": "campo tra le armature", "simbolo": "E", "dim": "campo_elettrico"},
+        "x_ins": {"nome": "parte della lastra dentro", "simbolo": "x", "dim": "lunghezza"},
+        "F_el": {"nome": "forza sulla lastra", "simbolo": "F", "dim": "forza"},
+        "E_x": {"nome": "campo E tra le armature", "simbolo": "E", "dim": "campo_elettrico", "tipo": "curva"},
+        "V_x": {"nome": "potenziale tra le armature", "simbolo": "V", "dim": "potenziale", "tipo": "curva"},
+        "E_r": {"nome": "campo E(r)", "simbolo": "E", "dim": "campo_elettrico", "tipo": "curva"},
+        "V_r": {"nome": "potenziale V(r)", "simbolo": "V", "dim": "potenziale", "tipo": "curva"}
+      },
+      "varianti": [
+        {
+          "id": "piano",
+          "titolo": "Condensatore piano",
+          "descr": "due armature piane parallele, anche con un dielettrico",
+          "interruttori": ["linee"],
+          "parametri": ["A", "d", "dato", "V", "Q", "eps_r", "f", "disposizione"],
+          "iniziali": [],
+          "grandezze": ["C", "C0", "Q", "V", "E", "E_d", "sigma", "sigma_d", "sigma_p", "U", "u", "u_d"],
+          "grafici": ["E_x", "V_x"],
+          "mostra": {"linee": true, "grafici": ["E_x", "V_x"]},
+          "equazioni": ["C_0 = \\frac{\\varepsilon_0 A}{d},\\quad Q = CV,\\quad U = \\tfrac12 CV^2 = \\frac{Q^2}{2C}", "E = \\frac{\\sigma}{\\varepsilon_0},\\quad E_d = \\frac{\\sigma}{\\varepsilon_0\\varepsilon_r}", "\\text{strato: } C = \\frac{\\varepsilon_0 A}{d(1-f) + d f/\\varepsilon_r}\\quad\\text{di fianco: } C = \\frac{\\varepsilon_0 A\\,[(1-f) + f\\varepsilon_r]}{d}", "\\sigma_p = \\sigma_d\\left(1 - \\frac{1}{\\varepsilon_r}\\right),\\quad u = \\tfrac12\\varepsilon_0\\varepsilon_r E^2"],
+          "ipotesi": ["armature molto più larghe della distanza d: campo uniforme, effetti di bordo trascurati", "dielettrico lineare e omogeneo; nel disegno la distanza tra le armature non è in scala"]
+        },
+        {
+          "id": "sferico",
+          "titolo": "Condensatore sferico",
+          "descr": "due gusci sferici concentrici",
+          "interruttori": ["linee"],
+          "parametri": ["R1", "R2", "dato", "V", "Q", "eps_r"],
+          "iniziali": [],
+          "grandezze": ["C", "C0", "Q", "V", "E1", "E2", "sigma1", "U"],
+          "grafici": ["E_r", "V_r"],
+          "mostra": {"linee": true, "grafici": ["E_r", "V_r"]},
+          "equazioni": ["C = 4\\pi\\varepsilon_0\\varepsilon_r\\,\\frac{R_1 R_2}{R_2 - R_1}", "E(r) = \\frac{Q}{4\\pi\\varepsilon_0\\varepsilon_r r^2}\\quad (R_1 < r < R_2)", "U = \\tfrac12 C V^2"],
+          "ipotesi": ["armature concentriche, dielettrico (se c'è) che riempie tutto lo spazio tra le armature", "fuori dall'armatura esterna il campo è nullo"]
+        },
+        {
+          "id": "cilindrico",
+          "titolo": "Condensatore cilindrico",
+          "descr": "due cilindri coassiali lunghi L",
+          "interruttori": ["linee"],
+          "parametri": ["R1", "R2", "L", "dato", "V", "Q", "eps_r"],
+          "iniziali": [],
+          "grandezze": ["C", "C0", "Q", "V", "E1", "E2", "sigma1", "lambda", "U"],
+          "grafici": ["E_r", "V_r"],
+          "mostra": {"linee": true, "grafici": ["E_r", "V_r"]},
+          "equazioni": ["C = \\frac{2\\pi\\varepsilon_0\\varepsilon_r L}{\\ln(R_2/R_1)}", "E(r) = \\frac{\\lambda}{2\\pi\\varepsilon_0\\varepsilon_r r},\\quad \\lambda = \\frac{Q}{L}", "U = \\tfrac12 C V^2"],
+          "ipotesi": ["L molto più grande di R2: effetti di bordo trascurati", "dielettrico che riempie tutto lo spazio tra le armature"]
+        },
+        {
+          "id": "dielettrico",
+          "titolo": "Inserimento di un dielettrico",
+          "descr": "una lastra di dielettrico entra nel condensatore piano: con la batteria collegata o isolato",
+          "parametri": ["a", "b", "d", "V0", "eps_r", "collegato"],
+          "iniziali": [],
+          "base": {"eps_r": 4},
+          "grandezze": ["regime", "C0", "C", "Q0", "Q", "V", "E0", "E", "U0", "U", "dU", "W_batt", "W_ext", "F_el"],
+          "grafici": ["C", "Q", "V", "U", "F_el"],
+          "mostra": {"forze": true, "linee": true, "grafici": ["Q", "V", "U"]},
+          "equazioni": ["C(x) = \\frac{\\varepsilon_0 b\\,[(a - x) + \\varepsilon_r x]}{d}", "\\text{batteria: } V = V_0,\\; W_b = V_0\\,\\Delta Q = 2\\,\\Delta U", "\\text{isolato: } Q = Q_0,\\; U = \\frac{Q_0^2}{2C}", "F = \\tfrac12 V^2\\,\\frac{dC}{dx} = \\frac{\\varepsilon_0 b\\,(\\varepsilon_r - 1)\\,V^2}{2d}"],
+          "ipotesi": ["lastra lunga a, larga b e spessa d (riempie lo spazio tra le armature)", "inserimento lento (quasi statico): chi spinge trattiene la lastra; il tempo serve solo all'animazione", "effetti di bordo trascurati (la forza nasce proprio dal campo ai bordi)"]
+        }
+      ]
+    },
+    {
+      "id": "fili",
+      "corso": "elettromagnetismo",
+      "titolo": "Fili percorsi da corrente",
+      "capitolo": "Magnetismo",
+      "descr": "da 1 a 4 fili rettilinei paralleli, perpendicolari al foglio: campo magnetico in un punto P, forze tra i fili, linee di campo chiuse",
+      "convenzioni": "fili nell'elenco \"fili\", perpendicolari al piano xy: I > 0 esce dal foglio (verso +z), I < 0 entra; F1…F4 = modulo della forza risultante su un tratto lungo L di ciascun filo (attrattiva tra correnti nello stesso verso); ang_B = angolo di B in P dall'asse x",
+      "etichette": {"campo": "Campo B"},
+      "interruttori": ["linee", "frecce", "campo", "forze", "componenti"],
+      "parametri": {
+        "xP": {"nome": "posizione x della sonda P", "simbolo": "x_P", "dim": "lunghezza", "min": -10000, "max": 10000, "def": 0, "cursore": {"attorno": "fili", "asse": "x"}},
+        "yP": {"nome": "posizione y della sonda P", "simbolo": "y_P", "dim": "lunghezza", "min": -10000, "max": 10000, "def": 0.03, "cursore": {"attorno": "fili", "asse": "y"}},
+        "L": {"nome": "tratto di filo su cui si calcolano le forze", "simbolo": "L", "dim": "lunghezza", "min": 1e-06, "max": 1000000.0, "def": 1, "log": true, "cursore": [0.01, 10]}
+      },
+      "elenchi": {
+        "fili": {"nome": "fili rettilinei", "min": 1, "max": 4, "principale": "I", "sigla": "I", "obbligatori": ["I", "x", "y"], "nota": "I fili e la sonda P si spostano anche trascinandoli nella scena 2D.", "campi": {"I": {"nome": "corrente (> 0 esce dal foglio)", "simbolo": "I", "dim": "corrente", "min": -1000000.0, "max": 1000000.0, "def": null}, "x": {"nome": "posizione x", "simbolo": "x", "dim": "lunghezza", "min": -10000, "max": 10000, "def": null}, "y": {"nome": "posizione y", "simbolo": "y", "dim": "lunghezza", "min": -10000, "max": 10000, "def": null}}, "def": [{"I": 10, "x": -0.02, "y": 0}, {"I": 10, "x": 0.02, "y": 0}]}
+      },
+      "grandezze": {
+        "B_P": {"nome": "modulo del campo magnetico in P", "simbolo": "B_P", "dim": "campo_magnetico"},
+        "Bx_P": {"nome": "componente x di B in P", "simbolo": "B_x", "dim": "campo_magnetico"},
+        "By_P": {"nome": "componente y di B in P", "simbolo": "B_y", "dim": "campo_magnetico"},
+        "ang_B": {"nome": "direzione di B in P (angolo dall'asse x)", "simbolo": "φ_B", "dim": "angolo"},
+        "F1": {"nome": "forza risultante sul filo 1 (tratto L)", "simbolo": "F₁", "dim": "forza"},
+        "F2": {"nome": "forza risultante sul filo 2 (tratto L)", "simbolo": "F₂", "dim": "forza"},
+        "F3": {"nome": "forza risultante sul filo 3 (tratto L)", "simbolo": "F₃", "dim": "forza"},
+        "F4": {"nome": "forza risultante sul filo 4 (tratto L)", "simbolo": "F₄", "dim": "forza"},
+        "I_tot": {"nome": "somma delle correnti (con il segno)", "simbolo": "ΣI", "dim": "corrente"}
+      },
+      "canali": {
+        "B_P": {"nome": "campo magnetico in P", "simbolo": "B_P", "dim": "campo_magnetico"},
+        "By_retta": {"nome": "componente By lungo la retta per P", "simbolo": "B_y", "dim": "campo_magnetico", "tipo": "curva"},
+        "B_retta": {"nome": "modulo di B lungo la retta per P", "simbolo": "B", "dim": "campo_magnetico", "tipo": "curva"}
+      },
+      "varianti": [
+        {
+          "id": "base",
+          "titolo": "Fili paralleli",
+          "descr": "fino a 4 fili trascinabili e una sonda P",
+          "parametri": ["xP", "yP", "L"],
+          "iniziali": [],
+          "grandezze": ["B_P", "Bx_P", "By_P", "ang_B", "F1", "F2", "F3", "F4", "I_tot"],
+          "grafici": ["By_retta", "B_retta"],
+          "mostra": {"linee": true, "campo": true, "forze": true, "grafici": ["By_retta", "B_retta"]},
+          "equazioni": ["B = \\frac{\\mu_0 I}{2\\pi r}\\quad\\text{(linee circolari attorno al filo, regola della mano destra)}", "\\vec B(P) = \\sum_i \\frac{\\mu_0 I_i}{2\\pi r_i}\\;\\hat z \\times \\hat r_i", "\\vec F_{ij} = \\frac{\\mu_0 I_i I_j L}{2\\pi r_{ij}}\\,\\hat r_{i\\to j}\\quad\\text{(attrattiva se le correnti sono concordi)}"],
+          "ipotesi": ["fili rettilinei infiniti e sottili, nel vuoto", "vicino a un filo (meno dell'1 % della grandezza della scena) il campo diverge: lì non si calcolano valori", "le linee di B sono le curve di livello del potenziale vettore A_z: sono chiuse e più fitte dove B è più intenso"],
+          "elenchi": ["fili"]
+        }
+      ]
+    },
+    {
+      "id": "forza_fili",
+      "corso": "elettromagnetismo",
+      "titolo": "Forza tra due fili",
+      "capitolo": "Magnetismo",
+      "descr": "due fili paralleli visti di lato: il campo di ciascuno sull'altro e la forza tra i due, attrattiva o repulsiva",
+      "convenzioni": "filo 1 sopra e filo 2 sotto, a distanza d, paralleli all'asse x; I > 0 verso destra (+x); F = forza su un tratto lungo L, f = F/L; B1 = campo del filo 1 dove sta il filo 2 (B2 il contrario)",
+      "interruttori": ["linee", "forze"],
+      "parametri": {
+        "I1": {"nome": "corrente nel filo 1", "simbolo": "I₁", "dim": "corrente", "min": -1000000.0, "max": 1000000.0, "def": 5, "cursore": [-20, 20]},
+        "I2": {"nome": "corrente nel filo 2", "simbolo": "I₂", "dim": "corrente", "min": -1000000.0, "max": 1000000.0, "def": 5, "cursore": [-20, 20]},
+        "d": {"nome": "distanza tra i fili", "simbolo": "d", "dim": "lunghezza", "min": 1e-09, "max": 10000.0, "def": 0.05, "log": true, "cursore": [0.001, 1]},
+        "L": {"nome": "tratto di filo considerato", "simbolo": "L", "dim": "lunghezza", "min": 1e-06, "max": 1000000.0, "def": 1, "log": true, "cursore": [0.01, 10]}
+      },
+      "grandezze": {
+        "F": {"nome": "modulo della forza su un tratto L di ciascun filo", "simbolo": "F", "dim": "forza"},
+        "f": {"nome": "forza per unità di lunghezza", "simbolo": "F/L", "dim": "forza_per_lunghezza"},
+        "B1": {"nome": "campo del filo 1 dove sta il filo 2", "simbolo": "B₁", "dim": "campo_magnetico"},
+        "B2": {"nome": "campo del filo 2 dove sta il filo 1", "simbolo": "B₂", "dim": "campo_magnetico"},
+        "verso": {"nome": "attrattiva o repulsiva", "tipo": "testo"}
+      },
+      "canali": {
+        "F": {"nome": "forza", "simbolo": "F", "dim": "forza"},
+        "F_d": {"nome": "forza al variare della distanza", "simbolo": "F", "dim": "forza", "tipo": "curva"}
+      },
+      "varianti": [
+        {
+          "id": "base",
+          "titolo": "Forza tra due fili",
+          "descr": "due fili paralleli lunghi",
+          "parametri": ["I1", "I2", "d", "L"],
+          "iniziali": [],
+          "grandezze": ["F", "f", "B1", "B2", "verso"],
+          "grafici": ["F_d"],
+          "mostra": {"linee": true, "forze": true, "grafici": ["F_d"]},
+          "equazioni": ["B_1 = \\frac{\\mu_0 I_1}{2\\pi d},\\qquad F = I_2 L B_1 = \\frac{\\mu_0 I_1 I_2 L}{2\\pi d}", "\\vec F = I\\,\\vec L \\times \\vec B\\quad\\text{(concordi: si attraggono; discordi: si respingono)}"],
+          "ipotesi": ["fili rettilinei, sottili e molto più lunghi di d: si considera un tratto L di due fili infiniti", "con I = 1 A e d = 1 m la forza è 2·10⁻⁷ N per metro (la vecchia definizione dell'ampere; con μ0 CODATA 2022 la differenza è meno di una parte su un miliardo)"]
+        }
+      ]
+    },
+    {
+      "id": "spira",
+      "corso": "elettromagnetismo",
+      "titolo": "Spira circolare",
+      "capitolo": "Magnetismo",
+      "descr": "spira circolare (o bobina piatta di N spire): campo magnetico esatto in ogni punto, sull'asse e nel piano della spira, linee di campo chiuse, dipolo magnetico",
+      "convenzioni": "asse della spira lungo x, centro nell'origine; il foglio contiene l'asse: con I > 0 il filo esce dal foglio in (0, R) ed entra in (0, −R) e B al centro punta verso +x; B_asse = campo sull'asse in x = xP; m_mag = N·I·π·R²; B_dip = campo del dipolo magnetico equivalente in P, err_dip = suo errore %",
+      "etichette": {"campo": "Campo B"},
+      "interruttori": ["linee", "frecce", "campo"],
+      "parametri": {
+        "R": {"nome": "raggio della spira", "simbolo": "R", "dim": "lunghezza", "min": 1e-09, "max": 10000.0, "def": 0.05, "log": true, "cursore": [0.005, 1]},
+        "I": {"nome": "corrente", "simbolo": "I", "dim": "corrente", "min": -1000000.0, "max": 1000000.0, "def": 5, "cursore": [-20, 20]},
+        "N": {"nome": "numero di spire (bobina piatta)", "simbolo": "N", "dim": "adimensionale", "min": 1, "max": 1000000.0, "def": 1, "intero": true, "log": true, "cursore": [1, 1000]},
+        "xP": {"nome": "posizione x della sonda P", "simbolo": "x_P", "dim": "lunghezza", "min": -10000, "max": 10000, "def": 0.03, "cursore": {"di": "R", "da": -4, "a": 4}},
+        "yP": {"nome": "posizione y della sonda P", "simbolo": "y_P", "dim": "lunghezza", "min": -10000, "max": 10000, "def": 0, "cursore": {"di": "R", "da": -3, "a": 3}}
+      },
+      "grandezze": {
+        "B_P": {"nome": "modulo del campo magnetico in P", "simbolo": "B_P", "dim": "campo_magnetico"},
+        "Bx_P": {"nome": "componente x (assiale) di B in P", "simbolo": "B_x", "dim": "campo_magnetico"},
+        "By_P": {"nome": "componente y (radiale) di B in P", "simbolo": "B_y", "dim": "campo_magnetico"},
+        "ang_B": {"nome": "direzione di B in P (angolo dall'asse x)", "simbolo": "φ_B", "dim": "angolo"},
+        "B_centro": {"nome": "campo al centro della spira", "simbolo": "B₀", "dim": "campo_magnetico"},
+        "B_asse": {"nome": "campo sull'asse in x = xP", "simbolo": "B_asse", "dim": "campo_magnetico"},
+        "m_mag": {"nome": "momento magnetico", "simbolo": "m", "dim": "momento_magnetico"},
+        "B_dip": {"nome": "campo del dipolo magnetico equivalente in P", "simbolo": "B_dip", "dim": "campo_magnetico"},
+        "err_dip": {"nome": "errore dell'approssimazione di dipolo", "simbolo": "errore", "dim": "percento"}
+      },
+      "canali": {
+        "B_P": {"nome": "campo magnetico in P", "simbolo": "B_P", "dim": "campo_magnetico"},
+        "B_asse": {"nome": "campo sull'asse della spira", "simbolo": "B_x", "dim": "campo_magnetico", "tipo": "curva"},
+        "B_piano": {"nome": "campo Bx nel piano della spira", "simbolo": "B_x", "dim": "campo_magnetico", "tipo": "curva"}
+      },
+      "varianti": [
+        {
+          "id": "base",
+          "titolo": "Spira circolare",
+          "descr": "spira o bobina piatta, vista in sezione",
+          "parametri": ["R", "I", "N", "xP", "yP"],
+          "iniziali": [],
+          "grandezze": ["B_P", "Bx_P", "By_P", "ang_B", "B_centro", "B_asse", "m_mag", "B_dip", "err_dip"],
+          "grafici": ["B_asse", "B_piano"],
+          "mostra": {"linee": true, "campo": true, "grafici": ["B_asse", "B_piano"]},
+          "equazioni": ["B_0 = \\frac{\\mu_0 N I}{2R},\\qquad B_{asse}(x) = \\frac{\\mu_0 N I R^2}{2\\,(R^2 + x^2)^{3/2}}", "\\text{fuori dall'asse: forma chiusa con gli integrali ellittici completi } K(k),\\ E(k),\\quad k^2 = \\frac{4R\\rho}{(R+\\rho)^2 + x^2}", "m = N I \\pi R^2,\\qquad B_{dip} = \\frac{\\mu_0 m}{4\\pi r^3}\\sqrt{1 + 3\\cos^2\\theta}"],
+          "ipotesi": ["spira circolare di filo sottile, nel vuoto; le N spire della bobina piatta stanno tutte nello stesso punto", "vicino al filo (meno dell'1 % di R) il campo diverge: lì non si calcolano valori", "le linee di B si seguono numericamente (RK4) da punti dentro la spira: sono chiuse attorno al filo"]
+        }
+      ]
+    },
+    {
+      "id": "solenoide",
+      "corso": "elettromagnetismo",
+      "titolo": "Solenoide",
+      "capitolo": "Magnetismo",
+      "descr": "solenoide finito di N spire: campo magnetico esatto sull'asse e fuori, confrontato con μ0nI; linee di campo; induttanza ed energia",
+      "convenzioni": "asse lungo x, centro nell'origine, lunghezza l, raggio R; il foglio contiene l'asse: con I > 0 le spire escono dal foglio sopra ed entrano sotto, e dentro B punta verso +x; n = N/l; scarto = differenza % tra B al centro e μ0nI; L_ind, U_B e Phi (flusso concatenato) sono quelli del solenoide lungo ideale",
+      "etichette": {"campo": "Campo B"},
+      "interruttori": ["linee", "frecce", "campo"],
+      "parametri": {
+        "N": {"nome": "numero di spire", "simbolo": "N", "dim": "adimensionale", "min": 1, "max": 10000000.0, "def": 200, "intero": true, "log": true, "cursore": [1, 10000]},
+        "l": {"nome": "lunghezza del solenoide", "simbolo": "ℓ", "dim": "lunghezza", "min": 1e-06, "max": 10000.0, "def": 0.2, "log": true, "cursore": [0.01, 2]},
+        "R": {"nome": "raggio delle spire", "simbolo": "R", "dim": "lunghezza", "min": 1e-06, "max": 1000.0, "def": 0.02, "log": true, "cursore": [0.002, 0.5]},
+        "I": {"nome": "corrente", "simbolo": "I", "dim": "corrente", "min": -1000000.0, "max": 1000000.0, "def": 2, "cursore": [-10, 10]},
+        "xP": {"nome": "posizione x della sonda P", "simbolo": "x_P", "dim": "lunghezza", "min": -10000, "max": 10000, "def": 0, "cursore": {"di": "l", "da": -1, "a": 1}},
+        "yP": {"nome": "posizione y della sonda P", "simbolo": "y_P", "dim": "lunghezza", "min": -10000, "max": 10000, "def": 0.005, "cursore": {"di": "R", "da": -3, "a": 3}}
+      },
+      "grandezze": {
+        "n": {"nome": "spire per unità di lunghezza", "simbolo": "n", "dim": "densita_spire"},
+        "B_centro": {"nome": "campo al centro (sull'asse)", "simbolo": "B₀", "dim": "campo_magnetico"},
+        "B_ideale": {"nome": "campo del solenoide ideale μ0nI", "simbolo": "B_id", "dim": "campo_magnetico"},
+        "scarto": {"nome": "scarto di B al centro dal valore ideale", "simbolo": "scarto", "dim": "percento"},
+        "B_estremo": {"nome": "campo sull'asse a un'estremità", "simbolo": "B_est", "dim": "campo_magnetico"},
+        "B_P": {"nome": "modulo del campo magnetico in P", "simbolo": "B_P", "dim": "campo_magnetico"},
+        "Bx_P": {"nome": "componente x (assiale) di B in P", "simbolo": "B_x", "dim": "campo_magnetico"},
+        "By_P": {"nome": "componente y (radiale) di B in P", "simbolo": "B_y", "dim": "campo_magnetico"},
+        "ang_B": {"nome": "direzione di B in P (angolo dall'asse x)", "simbolo": "φ_B", "dim": "angolo"},
+        "L_ind": {"nome": "induttanza", "simbolo": "L", "dim": "induttanza"},
+        "U_B": {"nome": "energia magnetica", "simbolo": "U_B", "dim": "energia"},
+        "Phi": {"nome": "flusso concatenato", "simbolo": "Φ", "dim": "flusso_magnetico"}
+      },
+      "canali": {
+        "B_P": {"nome": "campo magnetico in P", "simbolo": "B_P", "dim": "campo_magnetico"},
+        "B_asse": {"nome": "campo sull'asse del solenoide", "simbolo": "B_x", "dim": "campo_magnetico", "tipo": "curva"},
+        "B_sezione": {"nome": "campo Bx nella sezione centrale", "simbolo": "B_x", "dim": "campo_magnetico", "tipo": "curva"}
+      },
+      "varianti": [
+        {
+          "id": "base",
+          "titolo": "Solenoide",
+          "descr": "solenoide finito visto in sezione",
+          "parametri": ["N", "l", "R", "I", "xP", "yP"],
+          "iniziali": [],
+          "grandezze": ["n", "B_centro", "B_ideale", "scarto", "B_estremo", "B_P", "Bx_P", "By_P", "ang_B", "L_ind", "U_B", "Phi"],
+          "grafici": ["B_asse", "B_sezione"],
+          "mostra": {"linee": true, "campo": true, "grafici": ["B_asse", "B_sezione"]},
+          "equazioni": ["B_{ideale} = \\mu_0 n I,\\qquad n = \\frac{N}{\\ell}", "B_{asse}(x) = \\frac{\\mu_0 n I}{2}\\left[\\frac{x + \\ell/2}{\\sqrt{(x + \\ell/2)^2 + R^2}} - \\frac{x - \\ell/2}{\\sqrt{(x - \\ell/2)^2 + R^2}}\\right]", "L = \\frac{\\mu_0 N^2 \\pi R^2}{\\ell},\\qquad U_B = \\tfrac12 L I^2,\\qquad \\Phi = N B \\pi R^2"],
+          "ipotesi": ["spire fitte: le N spire sono una superficie di corrente uniforme (il limite continuo della somma delle spire), con il campo in forma chiusa (Derby e Olbert, integrale ellittico di Bulirsch)", "induttanza, energia e flusso concatenato sono quelli del solenoide lungo ideale (campo uniforme dentro, nullo fuori)", "sull'avvolgimento il campo salta: lì non si calcolano valori"]
+        }
+      ]
+    },
+    {
+      "id": "effetto_hall",
+      "corso": "elettromagnetismo",
+      "titolo": "Effetto Hall",
+      "capitolo": "Magnetismo",
+      "descr": "lastra percorsa da corrente in un campo magnetico: velocità di deriva dei portatori, accumulo di carica sui lati, campo e tensione di Hall",
+      "convenzioni": "corrente I lungo +x, larghezza w lungo y, spessore t lungo B; B > 0 esce dal foglio; V_H = V(lato +y) − V(lato −y), positiva per gli elettroni con I e B positivi; R_H = 1/(n q), negativo per gli elettroni; F_B ed F_E = forze magnetica ed elettrica su un portatore, uguali all'equilibrio",
+      "etichette": {"campo": "Campo di Hall"},
+      "interruttori": ["forze", "velocita", "campo"],
+      "parametri": {
+        "I": {"nome": "corrente", "simbolo": "I", "dim": "corrente", "min": -10000.0, "max": 10000.0, "def": 0.01, "cursore": [-0.1, 0.1]},
+        "B": {"nome": "campo magnetico (> 0 esce dal foglio)", "simbolo": "B", "dim": "campo_magnetico", "min": -100, "max": 100, "def": 0.5, "cursore": [-2, 2]},
+        "n": {"nome": "densità dei portatori di carica", "simbolo": "n", "dim": "densita_portatori", "min": 10000000000.0, "max": 1e+31, "def": 1e+22, "log": true, "cursore": [1e+18, 1e+29]},
+        "t": {"nome": "spessore della lastra (lungo B)", "simbolo": "t", "dim": "lunghezza", "min": 1e-09, "max": 1, "def": 0.0005, "log": true, "cursore": [1e-06, 0.01]},
+        "w": {"nome": "larghezza della lastra", "simbolo": "w", "dim": "lunghezza", "min": 1e-09, "max": 10, "def": 0.005, "log": true, "cursore": [0.0001, 0.1]},
+        "portatori": {"nome": "portatori di carica", "tipo": "scelta", "valori": {"elettroni": "elettroni (carica −e)", "lacune": "lacune (carica +e)"}, "def": "elettroni"}
+      },
+      "grandezze": {
+        "V_H": {"nome": "tensione di Hall", "simbolo": "V_H", "dim": "potenziale"},
+        "v_d": {"nome": "velocità di deriva dei portatori", "simbolo": "v_d", "dim": "velocita"},
+        "J": {"nome": "densità di corrente", "simbolo": "J", "dim": "densita_corrente"},
+        "E_H": {"nome": "campo di Hall", "simbolo": "E_H", "dim": "campo_elettrico"},
+        "R_H": {"nome": "coefficiente di Hall", "simbolo": "R_H", "dim": "coeff_hall"},
+        "F_B": {"nome": "forza magnetica su un portatore", "simbolo": "F_B", "dim": "forza"},
+        "F_E": {"nome": "forza elettrica su un portatore", "simbolo": "F_E", "dim": "forza"},
+        "accumulo": {"nome": "dove si accumulano i portatori", "tipo": "testo"}
+      },
+      "canali": {
+        "V_H": {"nome": "tensione di Hall", "simbolo": "V_H", "dim": "potenziale"},
+        "VH_B": {"nome": "tensione di Hall al variare di B", "simbolo": "V_H", "dim": "potenziale", "tipo": "curva"}
+      },
+      "varianti": [
+        {
+          "id": "base",
+          "titolo": "Effetto Hall",
+          "descr": "lastra conduttrice o semiconduttrice",
+          "parametri": ["I", "B", "n", "t", "w", "portatori"],
+          "iniziali": [],
+          "grandezze": ["V_H", "v_d", "J", "E_H", "R_H", "F_B", "F_E", "accumulo"],
+          "grafici": ["VH_B"],
+          "mostra": {"forze": true, "velocita": true, "campo": true, "grafici": ["VH_B"]},
+          "equazioni": ["v_d = \\frac{I}{n|q|\\,w t},\\qquad q\\,\\vec v_d \\times \\vec B + q\\,\\vec E_H = 0 \\Rightarrow E_H = v_d B", "V_H = E_H\\,w = \\frac{I B}{n |q|\\, t},\\qquad R_H = \\frac{1}{n q}"],
+          "ipotesi": ["un solo tipo di portatori, tutti con la stessa velocità di deriva", "regime stazionario: la forza elettrica del campo di Hall bilancia quella magnetica", "il disegno non è in scala: la lastra è vista dall'alto, B è perpendicolare al foglio"]
+        }
+      ]
+    },
+    {
+      "id": "carica_E",
+      "corso": "elettromagnetismo",
+      "titolo": "Carica tra due armature",
+      "capitolo": "Cariche in moto",
+      "descr": "particella carica che entra tra due armature con un campo E uniforme: parabola, deflessione, punto d'arrivo sullo schermo (come nel tubo a raggi catodici)",
+      "convenzioni": "la particella entra in (0, 0) a metà tra le armature (y = ±d/2, lunghe Lp); E > 0 punta verso +y; alpha = angolo di v0 sopra l'asse x; lo schermo è a distanza D dalla fine delle armature (D = 0: nessuno schermo); a = accelerazione lungo y, con il segno; y_usc, vy_usc e theta_usc all'uscita dalle armature; il peso è trascurato",
+      "interruttori": ["forze", "velocita", "accelerazione", "traiettoria", "linee"],
+      "parametri": {
+        "particella": {"nome": "particella", "tipo": "scelta", "valori": {"protone": "protone", "elettrone": "elettrone", "positrone": "positrone", "deutone": "deutone (nucleo di deuterio)", "alfa": "particella α (nucleo di elio)", "altra": "altra: carica q e massa m a scelta"}, "def": "elettrone"},
+        "q": {"nome": "carica della particella (con «altra»)", "simbolo": "q", "dim": "carica", "min": -1, "max": 1, "def": 1.602176634e-19, "cursore": [-1e-18, 1e-18]},
+        "m": {"nome": "massa della particella (con «altra»)", "simbolo": "m", "dim": "massa", "min": 1e-31, "max": 1000, "def": 1.67262192595e-27, "log": true, "cursore": [1e-31, 1e-24]},
+        "E": {"nome": "campo elettrico tra le armature (> 0 verso +y)", "simbolo": "E", "dim": "campo_elettrico", "min": -10000000000.0, "max": 10000000000.0, "def": 10000.0, "cursore": [-50000.0, 50000.0]},
+        "d": {"nome": "distanza tra le armature", "simbolo": "d", "dim": "lunghezza", "min": 1e-09, "max": 100, "def": 0.02, "log": true, "cursore": [0.002, 0.2]},
+        "Lp": {"nome": "lunghezza delle armature", "simbolo": "L_p", "dim": "lunghezza", "min": 1e-09, "max": 100, "def": 0.05, "log": true, "cursore": [0.005, 0.5]},
+        "D": {"nome": "distanza dello schermo dalle armature", "simbolo": "D", "dim": "lunghezza", "min": 0, "max": 1000, "def": 0.1, "cursore": [0, 0.5]},
+        "v0": {"nome": "velocità d'ingresso", "simbolo": "v₀", "dim": "velocita", "min": 1e-06, "max": 299000000.0, "def": 20000000.0, "log": true, "cursore": [10000.0, 100000000.0]},
+        "alpha": {"nome": "angolo di v0 sopra l'asse x", "simbolo": "α", "dim": "angolo", "min": -80, "max": 80, "def": 0}
+      },
+      "grandezze": {
+        "esito": {"nome": "esce dalle armature o urta un'armatura", "tipo": "testo"},
+        "a": {"nome": "accelerazione lungo y", "simbolo": "a_y", "dim": "accelerazione"},
+        "t_arm": {"nome": "tempo tra le armature", "simbolo": "t", "dim": "tempo"},
+        "y_usc": {"nome": "deflessione all'uscita", "simbolo": "y_usc", "dim": "lunghezza"},
+        "vy_usc": {"nome": "velocità verticale all'uscita", "simbolo": "v_y", "dim": "velocita"},
+        "theta_usc": {"nome": "angolo di deflessione all'uscita", "simbolo": "θ", "dim": "angolo"},
+        "y_schermo": {"nome": "quota del punto d'arrivo sullo schermo", "simbolo": "y_s", "dim": "lunghezza"},
+        "x_urto": {"nome": "dove urta l'armatura (distanza dall'ingresso)", "simbolo": "x_urto", "dim": "lunghezza"},
+        "K0": {"nome": "energia cinetica iniziale", "simbolo": "K₀", "dim": "energia", "unita": "eV"},
+        "K_fine": {"nome": "energia cinetica finale", "simbolo": "K", "dim": "energia", "unita": "eV"}
+      },
+      "canali": {
+        "y": {"nome": "quota", "simbolo": "y", "dim": "lunghezza"},
+        "vy": {"nome": "velocità verticale", "simbolo": "v_y", "dim": "velocita"},
+        "K": {"nome": "energia cinetica", "simbolo": "K", "dim": "energia", "unita": "eV"},
+        "energie": {"nome": "energie", "simbolo": "E", "dim": "energia"}
+      },
+      "varianti": [
+        {
+          "id": "base",
+          "titolo": "Carica tra due armature",
+          "descr": "deflessione elettrostatica",
+          "parametri": ["particella", "q", "m", "E", "d", "Lp", "D", "v0", "alpha"],
+          "iniziali": [],
+          "grandezze": ["esito", "a", "t_arm", "y_usc", "vy_usc", "theta_usc", "y_schermo", "x_urto", "K0", "K_fine"],
+          "grafici": ["y", "vy", "K", "energie"],
+          "mostra": {"forze": true, "velocita": true, "traiettoria": true, "linee": true, "grafici": ["y", "vy", "energie"]},
+          "equazioni": ["\\vec F = q\\vec E,\\qquad a_y = \\frac{qE}{m}", "x = v_0\\cos\\alpha\\;t,\\qquad y = v_0\\sin\\alpha\\;t + \\tfrac12 a_y t^2", "y_{usc} = \\frac{qE L_p^2}{2 m v_0^2}\\ (\\alpha = 0),\\qquad \\tan\\theta = \\frac{v_y}{v_x}"],
+          "ipotesi": ["campo uniforme tra le armature e nullo fuori (effetti di bordo trascurati)", "peso trascurato (c'è un avviso se non lo è)", "modello classico (c'è un avviso sopra 0,1 c); masse e cariche delle particelle: CODATA 2022"]
+        }
+      ]
+    },
+    {
+      "id": "carica_B",
+      "corso": "elettromagnetismo",
+      "titolo": "Carica in un campo magnetico",
+      "capitolo": "Cariche in moto",
+      "descr": "particella carica in un campo magnetico uniforme: moto circolare, elica o rettilineo; raggio, periodo, passo dell'elica",
+      "convenzioni": "B uniforme lungo z (> 0 esce dal foglio); la particella parte dall'origine; alpha = angolo tra v e B (90° = cerchio nel foglio), con la componente di v perpendicolare a B lungo +x; r = raggio, T = periodo, passo = avanzamento lungo B in un giro; la vista 2D guarda lungo B",
+      "interruttori": ["forze", "velocita", "traiettoria"],
+      "parametri": {
+        "particella": {"nome": "particella", "tipo": "scelta", "valori": {"protone": "protone", "elettrone": "elettrone", "positrone": "positrone", "deutone": "deutone (nucleo di deuterio)", "alfa": "particella α (nucleo di elio)", "altra": "altra: carica q e massa m a scelta"}, "def": "protone"},
+        "q": {"nome": "carica della particella (con «altra»)", "simbolo": "q", "dim": "carica", "min": -1, "max": 1, "def": 1.602176634e-19, "cursore": [-1e-18, 1e-18]},
+        "m": {"nome": "massa della particella (con «altra»)", "simbolo": "m", "dim": "massa", "min": 1e-31, "max": 1000, "def": 1.67262192595e-27, "log": true, "cursore": [1e-31, 1e-24]},
+        "B": {"nome": "campo magnetico (> 0 esce dal foglio)", "simbolo": "B", "dim": "campo_magnetico", "min": -100, "max": 100, "def": 0.1, "cursore": [-1, 1]},
+        "v": {"nome": "velocità della particella", "simbolo": "v", "dim": "velocita", "min": 0.001, "max": 299000000.0, "def": 1000000.0, "log": true, "cursore": [1000.0, 100000000.0]},
+        "alpha": {"nome": "angolo tra v e B", "simbolo": "α", "dim": "angolo", "min": 0, "max": 180, "def": 90}
+      },
+      "grandezze": {
+        "regime": {"nome": "tipo di moto", "tipo": "testo"},
+        "r": {"nome": "raggio della traiettoria", "simbolo": "r", "dim": "lunghezza"},
+        "T": {"nome": "periodo", "simbolo": "T", "dim": "tempo"},
+        "f": {"nome": "frequenza di ciclotrone", "simbolo": "f", "dim": "frequenza"},
+        "omega": {"nome": "velocità angolare", "simbolo": "ω", "dim": "velocita_angolare"},
+        "passo": {"nome": "passo dell'elica", "simbolo": "p", "dim": "lunghezza"},
+        "F": {"nome": "modulo della forza magnetica", "simbolo": "F", "dim": "forza"},
+        "K": {"nome": "energia cinetica (costante)", "simbolo": "K", "dim": "energia", "unita": "eV"},
+        "v_perp": {"nome": "velocità perpendicolare a B", "simbolo": "v_⊥", "dim": "velocita"},
+        "v_par": {"nome": "velocità parallela a B", "simbolo": "v_∥", "dim": "velocita"},
+        "verso": {"nome": "verso di rotazione", "tipo": "testo"}
+      },
+      "canali": {
+        "x": {"nome": "posizione x", "simbolo": "x", "dim": "lunghezza"},
+        "y": {"nome": "posizione y", "simbolo": "y", "dim": "lunghezza"},
+        "z": {"nome": "posizione z (lungo B)", "simbolo": "z", "dim": "lunghezza"},
+        "energie": {"nome": "energie", "simbolo": "E", "dim": "energia"}
+      },
+      "varianti": [
+        {
+          "id": "base",
+          "titolo": "Carica in un campo magnetico",
+          "descr": "cerchio, elica o moto rettilineo",
+          "parametri": ["particella", "q", "m", "B", "v", "alpha"],
+          "iniziali": [],
+          "grandezze": ["regime", "r", "T", "f", "omega", "passo", "F", "K", "v_perp", "v_par", "verso"],
+          "grafici": ["x", "y", "z", "energie"],
+          "mostra": {"forze": true, "velocita": true, "traiettoria": true, "grafici": ["x", "y", "energie"]},
+          "equazioni": ["\\vec F = q\\,\\vec v \\times \\vec B\\quad\\text{(perpendicolare a } \\vec v\\text{: non fa lavoro, K resta costante)}", "r = \\frac{m v_\\perp}{|q| B},\\qquad T = \\frac{2\\pi m}{|q| B},\\qquad p = v_\\parallel T"],
+          "ipotesi": ["campo uniforme e costante in tutto lo spazio; peso trascurato", "traiettoria calcolata con l'integratore di Boris (conserva l'energia); raggio, periodo e passo con le formule esatte", "modello classico (c'è un avviso sopra 0,1 c); masse e cariche delle particelle: CODATA 2022"]
+        }
+      ]
+    },
+    {
+      "id": "selettore_velocita",
+      "corso": "elettromagnetismo",
+      "titolo": "Selettore di velocità",
+      "capitolo": "Cariche in moto",
+      "descr": "campi E e B incrociati: passa dritta solo la particella con v = E/B, le altre deviano e non passano dalla fenditura",
+      "convenzioni": "armature lunghe Lp a distanza d; E punta in basso (armatura superiore positiva), B entra nel foglio; la particella entra in (0, 0) verso +x; w = larghezza della fenditura all'uscita; F_E ed F_B all'ingresso; y_usc = quota all'uscita",
+      "interruttori": ["forze", "velocita", "traiettoria"],
+      "parametri": {
+        "particella": {"nome": "particella", "tipo": "scelta", "valori": {"protone": "protone", "elettrone": "elettrone", "positrone": "positrone", "deutone": "deutone (nucleo di deuterio)", "alfa": "particella α (nucleo di elio)", "altra": "altra: carica q e massa m a scelta"}, "def": "protone"},
+        "q": {"nome": "carica della particella (con «altra»)", "simbolo": "q", "dim": "carica", "min": -1, "max": 1, "def": 1.602176634e-19, "cursore": [-1e-18, 1e-18]},
+        "m": {"nome": "massa della particella (con «altra»)", "simbolo": "m", "dim": "massa", "min": 1e-31, "max": 1000, "def": 1.67262192595e-27, "log": true, "cursore": [1e-31, 1e-24]},
+        "E": {"nome": "campo elettrico", "simbolo": "E", "dim": "campo_elettrico", "min": 0, "max": 10000000000.0, "def": 20000.0, "cursore": [0, 100000.0]},
+        "B": {"nome": "campo magnetico (entra nel foglio)", "simbolo": "B", "dim": "campo_magnetico", "min": 0, "max": 100, "def": 0.1, "cursore": [0, 0.5]},
+        "v": {"nome": "velocità d'ingresso", "simbolo": "v", "dim": "velocita", "min": 0.001, "max": 299000000.0, "def": 200000.0, "log": true, "cursore": [10000.0, 10000000.0]},
+        "d": {"nome": "distanza tra le armature", "simbolo": "d", "dim": "lunghezza", "min": 1e-09, "max": 100, "def": 0.02, "log": true, "cursore": [0.002, 0.2]},
+        "Lp": {"nome": "lunghezza delle armature", "simbolo": "L_p", "dim": "lunghezza", "min": 1e-09, "max": 100, "def": 0.1, "log": true, "cursore": [0.01, 1]},
+        "w": {"nome": "larghezza della fenditura d'uscita", "simbolo": "w", "dim": "lunghezza", "min": 1e-09, "max": 100, "def": 0.002, "log": true, "cursore": [0.0002, 0.02]}
+      },
+      "grandezze": {
+        "regime": {"nome": "come si bilanciano le forze", "tipo": "testo"},
+        "esito": {"nome": "passa o no dalla fenditura", "tipo": "testo"},
+        "v_sel": {"nome": "velocità selezionata E/B", "simbolo": "v_sel", "dim": "velocita"},
+        "F_E": {"nome": "forza elettrica", "simbolo": "F_E", "dim": "forza"},
+        "F_B": {"nome": "forza magnetica all'ingresso", "simbolo": "F_B", "dim": "forza"},
+        "y_usc": {"nome": "quota all'uscita dalle armature", "simbolo": "y_usc", "dim": "lunghezza"},
+        "theta_usc": {"nome": "angolo della velocità all'uscita", "simbolo": "θ", "dim": "angolo"}
+      },
+      "canali": {
+        "y": {"nome": "quota", "simbolo": "y", "dim": "lunghezza"},
+        "vy": {"nome": "velocità verticale", "simbolo": "v_y", "dim": "velocita"},
+        "K": {"nome": "energia cinetica", "simbolo": "K", "dim": "energia", "unita": "eV"},
+        "energie": {"nome": "energie", "simbolo": "E", "dim": "energia"}
+      },
+      "varianti": [
+        {
+          "id": "base",
+          "titolo": "Selettore di velocità",
+          "descr": "filtro di Wien",
+          "parametri": ["particella", "q", "m", "E", "B", "v", "d", "Lp", "w"],
+          "iniziali": [],
+          "grandezze": ["regime", "esito", "v_sel", "F_E", "F_B", "y_usc", "theta_usc"],
+          "grafici": ["y", "vy", "K", "energie"],
+          "mostra": {"forze": true, "velocita": true, "traiettoria": true, "grafici": ["y", "energie"]},
+          "equazioni": ["\\vec F = q\\,(\\vec E + \\vec v \\times \\vec B)", "qE = q v B \\;\\Rightarrow\\; v = \\frac{E}{B}\\quad\\text{(indipendente da carica e massa)}"],
+          "ipotesi": ["campi uniformi tra le armature e nulli fuori; peso trascurato", "traiettoria calcolata con l'integratore di Boris (la velocità E/B passa esattamente dritta)", "modello classico (c'è un avviso sopra 0,1 c); masse e cariche delle particelle: CODATA 2022"]
+        }
+      ]
+    },
+    {
+      "id": "ciclotrone",
+      "corso": "elettromagnetismo",
+      "titolo": "Ciclotrone",
+      "capitolo": "Cariche in moto",
+      "descr": "ciclotrone: spirale di mezze circonferenze sempre più larghe; frequenza di ciclotrone, energia in uscita, numero di giri",
+      "convenzioni": "due D di raggio R con la fessura lungo l'asse y; B uniforme (> 0 esce dal foglio); a ogni passaggio nella fessura la particella prende |q|·dV (tensione alternata in fase, fessura sottile); parte da ferma al centro; K_max = q²B²R²/2m; K_usc = energia dopo l'ultimo mezzo giro che sta nel raggio R; N_giri = giri fatti (anche mezzi); t_tot = tempo nel ciclotrone",
+      "interruttori": ["forze", "velocita", "traiettoria"],
+      "parametri": {
+        "particella": {"nome": "particella", "tipo": "scelta", "valori": {"protone": "protone", "elettrone": "elettrone", "positrone": "positrone", "deutone": "deutone (nucleo di deuterio)", "alfa": "particella α (nucleo di elio)", "altra": "altra: carica q e massa m a scelta"}, "def": "protone"},
+        "q": {"nome": "carica della particella (con «altra»)", "simbolo": "q", "dim": "carica", "min": -1, "max": 1, "def": 1.602176634e-19, "cursore": [-1e-18, 1e-18]},
+        "m": {"nome": "massa della particella (con «altra»)", "simbolo": "m", "dim": "massa", "min": 1e-31, "max": 1000, "def": 1.67262192595e-27, "log": true, "cursore": [1e-31, 1e-24]},
+        "B": {"nome": "campo magnetico", "simbolo": "B", "dim": "campo_magnetico", "min": 1e-06, "max": 100, "def": 1, "cursore": [0.1, 3]},
+        "R": {"nome": "raggio delle D", "simbolo": "R", "dim": "lunghezza", "min": 1e-06, "max": 100, "def": 0.3, "cursore": [0.05, 2]},
+        "dV": {"nome": "tensione tra le D", "simbolo": "ΔV", "dim": "potenziale", "min": 0.001, "max": 1000000000.0, "def": 100000.0, "log": true, "cursore": [1000.0, 1000000.0]}
+      },
+      "grandezze": {
+        "f": {"nome": "frequenza di ciclotrone (della tensione alternata)", "simbolo": "f", "dim": "frequenza"},
+        "T": {"nome": "periodo di un giro", "simbolo": "T", "dim": "tempo"},
+        "omega": {"nome": "velocità angolare", "simbolo": "ω", "dim": "velocita_angolare"},
+        "K_max": {"nome": "energia massima q²B²R²/2m", "simbolo": "K_max", "dim": "energia", "unita": "MeV"},
+        "v_max": {"nome": "velocità massima", "simbolo": "v_max", "dim": "velocita"},
+        "N_giri": {"nome": "numero di giri", "simbolo": "N", "dim": "adimensionale"},
+        "K_usc": {"nome": "energia in uscita", "simbolo": "K_usc", "dim": "energia", "unita": "MeV"},
+        "t_tot": {"nome": "tempo nel ciclotrone", "simbolo": "t_tot", "dim": "tempo"},
+        "r1": {"nome": "raggio del primo mezzo giro", "simbolo": "r₁", "dim": "lunghezza"}
+      },
+      "canali": {
+        "K": {"nome": "energia cinetica", "simbolo": "K", "dim": "energia", "unita": "MeV"},
+        "r": {"nome": "raggio del mezzo giro", "simbolo": "r", "dim": "lunghezza"}
+      },
+      "varianti": [
+        {
+          "id": "base",
+          "titolo": "Ciclotrone",
+          "descr": "acceleratore circolare",
+          "parametri": ["particella", "q", "m", "B", "R", "dV"],
+          "iniziali": [],
+          "grandezze": ["f", "T", "omega", "K_max", "v_max", "N_giri", "K_usc", "t_tot", "r1"],
+          "grafici": ["K", "r"],
+          "mostra": {"forze": true, "traiettoria": true, "grafici": ["K", "r"]},
+          "equazioni": ["f = \\frac{|q| B}{2\\pi m}\\quad\\text{(non dipende dal raggio)},\\qquad r = \\frac{m v}{|q| B}", "K_{\\max} = \\frac{q^2 B^2 R^2}{2m},\\qquad N_{giri} = \\frac{K_{\\max}}{2|q|\\Delta V}"],
+          "ipotesi": ["fessura sottile: la particella prende |q|ΔV a ogni passaggio, con la tensione alternata sempre in fase", "campo uniforme nelle D, nessun campo elettrico dentro; parte da ferma al centro", "modello classico: sopra 0,1 c la massa relativistica fa perdere il passo con la tensione (c'è un avviso)"]
+        }
+      ]
+    },
+    {
+      "id": "spettrometro",
+      "corso": "elettromagnetismo",
+      "titolo": "Spettrometro di massa",
+      "capitolo": "Cariche in moto",
+      "descr": "spettrometro di massa: ioni accelerati dalla tensione ΔV entrano in un campo B, fanno mezzo giro e arrivano sulla lastra in punti diversi secondo la massa (isotopi)",
+      "convenzioni": "ioni nell'elenco \"ioni\" (m = massa dello ione, anche in u; z = carica in unità di e): partono da fermi, sono accelerati da dV ed entrano in (0, 0) verso +y nella zona y > 0 con B (> 0 esce dal foglio); arrivano sulla lastra (y = 0) in x = ±2r, a destra se z·B > 0; v1…v4, r1…r4, x1…x4 nell'ordine dell'elenco; dx = distanza tra i punti d'arrivo dei primi due",
+      "interruttori": ["forze", "velocita", "traiettoria"],
+      "parametri": {
+        "dV": {"nome": "tensione di accelerazione", "simbolo": "ΔV", "dim": "potenziale", "min": 0.001, "max": 1000000000.0, "def": 1000, "log": true, "cursore": [100, 100000.0]},
+        "B": {"nome": "campo magnetico", "simbolo": "B", "dim": "campo_magnetico", "min": -100, "max": 100, "def": 0.2, "cursore": [-2, 2]}
+      },
+      "elenchi": {
+        "ioni": {"nome": "ioni (isotopi)", "min": 1, "max": 4, "principale": "m", "sigla": "m", "obbligatori": ["m"], "campi": {"m": {"nome": "massa dello ione", "simbolo": "m", "dim": "massa", "min": 1e-30, "max": 1e-20, "def": null, "unita": "u"}, "z": {"nome": "carica in unità di e", "simbolo": "z", "dim": "adimensionale", "min": -20, "max": 20, "def": 1, "intero": true}}, "def": [{"m": 3.32107813784e-26, "z": 1}, {"m": 3.653185951624e-26, "z": 1}]}
+      },
+      "grandezze": {
+        "v1": {"nome": "velocità dello ione 1", "simbolo": "v₁", "dim": "velocita"},
+        "v2": {"nome": "velocità dello ione 2", "simbolo": "v₂", "dim": "velocita"},
+        "v3": {"nome": "velocità dello ione 3", "simbolo": "v₃", "dim": "velocita"},
+        "v4": {"nome": "velocità dello ione 4", "simbolo": "v₄", "dim": "velocita"},
+        "r1": {"nome": "raggio della traiettoria dello ione 1", "simbolo": "r₁", "dim": "lunghezza"},
+        "r2": {"nome": "raggio della traiettoria dello ione 2", "simbolo": "r₂", "dim": "lunghezza"},
+        "r3": {"nome": "raggio della traiettoria dello ione 3", "simbolo": "r₃", "dim": "lunghezza"},
+        "r4": {"nome": "raggio della traiettoria dello ione 4", "simbolo": "r₄", "dim": "lunghezza"},
+        "x1": {"nome": "punto d'arrivo dello ione 1 sulla lastra", "simbolo": "x₁", "dim": "lunghezza"},
+        "x2": {"nome": "punto d'arrivo dello ione 2 sulla lastra", "simbolo": "x₂", "dim": "lunghezza"},
+        "x3": {"nome": "punto d'arrivo dello ione 3 sulla lastra", "simbolo": "x₃", "dim": "lunghezza"},
+        "x4": {"nome": "punto d'arrivo dello ione 4 sulla lastra", "simbolo": "x₄", "dim": "lunghezza"},
+        "dx": {"nome": "distanza tra i punti d'arrivo degli ioni 1 e 2", "simbolo": "Δx", "dim": "lunghezza"}
+      },
+      "canali": {
+        "x_m": {"nome": "punto d'arrivo al variare della massa", "simbolo": "x", "dim": "lunghezza", "tipo": "curva"}
+      },
+      "varianti": [
+        {
+          "id": "base",
+          "titolo": "Spettrometro di massa",
+          "descr": "separazione degli isotopi",
+          "parametri": ["dV", "B"],
+          "iniziali": [],
+          "grandezze": ["v1", "v2", "v3", "v4", "r1", "r2", "r3", "r4", "x1", "x2", "x3", "x4", "dx"],
+          "grafici": ["x_m"],
+          "mostra": {"forze": true, "traiettoria": true, "grafici": ["x_m"]},
+          "equazioni": ["|q|\\Delta V = \\tfrac12 m v^2 \\;\\Rightarrow\\; v = \\sqrt{\\frac{2|q|\\Delta V}{m}}", "r = \\frac{m v}{|q| B} = \\frac{1}{B}\\sqrt{\\frac{2 m \\Delta V}{|q|}},\\qquad x = 2r"],
+          "ipotesi": ["ioni che partono da fermi; campo uniforme per y > 0 e nullo sotto; peso trascurato", "la massa è quella dello ione (1 u = 1,66053906892·10⁻²⁷ kg, CODATA 2022)"],
+          "elenchi": ["ioni"]
+        }
+      ]
+    },
+    {
+      "id": "barra_binari",
+      "corso": "elettromagnetismo",
+      "titolo": "Barra sui binari",
+      "capitolo": "Induzione",
+      "descr": "barra conduttrice che scorre su due binari chiusi da una resistenza, in un campo B: f.e.m. BLv, corrente indotta, forza frenante, velocità che decresce in modo esponenziale (o che tende a una velocità limite se c'è una forza costante)",
+      "convenzioni": "vista dall'alto: binari lungo x a distanza L, resistenza in x = 0, barra in x (x0 all'inizio) che si muove verso +x; B > 0 esce dal foglio; fem e I hanno il segno: positive se la corrente gira in senso antiorario; tau = mR/(B²L²); lanciata: x_tot = strada fino a fermarsi, Q_tot = carica passata, E_diss = energia dissipata in tutto; trainata: F costante lungo +x, v_lim = FR/(B²L²)",
+      "interruttori": ["forze", "velocita", "corrente"],
+      "parametri": {
+        "B": {"nome": "campo magnetico (> 0 esce dal foglio)", "simbolo": "B", "dim": "campo_magnetico", "min": -100, "max": 100, "def": 1, "cursore": [-2, 2]},
+        "L": {"nome": "distanza tra i binari", "simbolo": "L", "dim": "lunghezza", "min": 1e-06, "max": 1000, "def": 0.5, "cursore": [0.05, 2]},
+        "R": {"nome": "resistenza del circuito", "simbolo": "R", "dim": "resistenza", "min": 1e-09, "max": 1000000000.0, "def": 1, "log": true, "cursore": [0.01, 100]},
+        "m": {"nome": "massa della barra", "simbolo": "m", "dim": "massa", "min": 1e-09, "max": 1000000.0, "def": 0.2, "log": true, "cursore": [0.01, 10]},
+        "x0": {"nome": "distanza iniziale della barra dalla resistenza", "simbolo": "x₀", "dim": "lunghezza", "min": 0, "max": 1000000.0, "def": 0.4, "cursore": [0, 2]},
+        "F": {"nome": "forza costante che tira la barra", "simbolo": "F", "dim": "forza", "min": 0, "max": 1000000.0, "def": 0.5, "cursore": [0, 2]},
+        "v0": {"nome": "velocità iniziale della barra", "simbolo": "v₀", "dim": "velocita", "min": 0, "max": 10000.0, "def": 2, "cursore": [0, 10]}
+      },
+      "grandezze": {
+        "tau": {"nome": "costante di tempo mR/(B²L²)", "simbolo": "τ", "dim": "tempo"},
+        "fem0": {"nome": "f.e.m. all'inizio", "simbolo": "ε₀", "dim": "potenziale"},
+        "I0": {"nome": "corrente all'inizio", "simbolo": "I₀", "dim": "corrente"},
+        "F0": {"nome": "forza frenante all'inizio", "simbolo": "F₀", "dim": "forza"},
+        "x_tot": {"nome": "strada percorsa fino a fermarsi", "simbolo": "x_tot", "dim": "lunghezza"},
+        "Q_tot": {"nome": "carica passata nel circuito in tutto", "simbolo": "Q", "dim": "carica"},
+        "E_diss": {"nome": "energia dissipata nella resistenza in tutto", "simbolo": "E_diss", "dim": "energia"},
+        "v_lim": {"nome": "velocità limite", "simbolo": "v_lim", "dim": "velocita"},
+        "fem_lim": {"nome": "f.e.m. alla velocità limite", "simbolo": "ε_lim", "dim": "potenziale"},
+        "I_lim": {"nome": "corrente alla velocità limite", "simbolo": "I_lim", "dim": "corrente"},
+        "P_lim": {"nome": "potenza dissipata alla velocità limite (= F·v_lim)", "simbolo": "P_lim", "dim": "potenza"},
+        "verso": {"nome": "verso della corrente indotta (vista dall'alto)", "tipo": "testo"}
+      },
+      "canali": {
+        "x": {"nome": "posizione della barra", "simbolo": "x", "dim": "lunghezza"},
+        "v": {"nome": "velocità della barra", "simbolo": "v", "dim": "velocita"},
+        "fem": {"nome": "f.e.m. indotta", "simbolo": "ε", "dim": "potenziale"},
+        "I": {"nome": "corrente indotta", "simbolo": "I", "dim": "corrente"},
+        "F_B": {"nome": "forza frenante", "simbolo": "F_B", "dim": "forza"},
+        "P": {"nome": "potenza dissipata", "simbolo": "P", "dim": "potenza"},
+        "Phi": {"nome": "flusso del campo magnetico", "simbolo": "Φ", "dim": "flusso_magnetico"},
+        "energie": {"nome": "energie", "simbolo": "E", "dim": "energia"}
+      },
+      "varianti": [
+        {
+          "id": "lanciata",
+          "titolo": "Barra lanciata",
+          "descr": "la barra parte con v0 e rallenta",
+          "parametri": ["B", "L", "R", "m", "x0"],
+          "iniziali": ["v0"],
+          "grandezze": ["tau", "fem0", "I0", "F0", "x_tot", "Q_tot", "E_diss", "verso"],
+          "grafici": ["x", "v", "fem", "I", "F_B", "P", "Phi", "energie"],
+          "mostra": {"forze": true, "velocita": true, "corrente": true, "grafici": ["v", "I", "energie"]},
+          "equazioni": ["\\Phi = B L x,\\qquad \\varepsilon = -\\frac{d\\Phi}{dt} = -B L v,\\qquad I = \\frac{\\varepsilon}{R}", "m\\frac{dv}{dt} = -\\frac{B^2 L^2}{R}\\,v \\;\\Rightarrow\\; v(t) = v_0\\,e^{-t/\\tau},\\quad \\tau = \\frac{mR}{B^2 L^2}", "x_{tot} = v_0\\tau,\\qquad Q = \\frac{\\Delta\\Phi}{R} = \\frac{B L x_{tot}}{R},\\qquad E_{diss} = \\tfrac12 m v_0^2"],
+          "ipotesi": ["binari orizzontali senza attrito e senza resistenza; la resistenza R è tutta quella del circuito", "autoinduzione del circuito trascurata; vista dall'alto: peso e reazione dei binari si bilanciano e non sono disegnati"]
+        },
+        {
+          "id": "trainata",
+          "titolo": "Barra trainata da una forza",
+          "descr": "una forza costante tira la barra fino alla velocità limite",
+          "parametri": ["B", "L", "R", "m", "x0", "F"],
+          "iniziali": ["v0"],
+          "grandezze": ["tau", "v_lim", "fem_lim", "I_lim", "P_lim", "fem0", "verso"],
+          "grafici": ["x", "v", "fem", "I", "F_B", "P", "Phi", "energie"],
+          "mostra": {"forze": true, "velocita": true, "corrente": true, "grafici": ["v", "I", "energie"]},
+          "equazioni": ["m\\frac{dv}{dt} = F - \\frac{B^2 L^2}{R}\\,v \\;\\Rightarrow\\; v(t) = v_{lim} + (v_0 - v_{lim})\\,e^{-t/\\tau}", "v_{lim} = \\frac{F R}{B^2 L^2},\\qquad P = F v_{lim} = I^2 R"],
+          "ipotesi": ["binari orizzontali senza attrito e senza resistenza; la resistenza R è tutta quella del circuito", "autoinduzione del circuito trascurata; vista dall'alto: peso e reazione dei binari si bilanciano e non sono disegnati"],
+          "base": {"v0": 0}
+        }
+      ]
+    },
+    {
+      "id": "spira_campo",
+      "corso": "elettromagnetismo",
+      "titolo": "Spira che attraversa un campo",
+      "capitolo": "Induzione",
+      "descr": "spira rettangolare che entra ed esce da una zona di campo B: flusso, f.e.m. e corrente indotta solo mentre entra o esce, con verso opposto (legge di Lenz); a velocità costante o libera e frenata",
+      "convenzioni": "il campo B (> 0 esce dal foglio) c'è solo tra x = 0 e x = D; la spira ha il lato a lungo il moto (+x) e il lato b perpendicolare; x0 = posizione iniziale del lato dietro (il lato davanti è in x0 + a); fem e I positive in senso antiorario; costante: fem, I e F (forza che serve per tirarla) mentre entra o esce, t_var = durata di ogni fase, E_diss e Q in tutto il passaggio (Q per ogni fase); libera: v_dentro = velocità quando ha finito di entrare, v_fin = velocità finale",
+      "interruttori": ["forze", "velocita", "corrente"],
+      "parametri": {
+        "a": {"nome": "lato della spira lungo il moto", "simbolo": "a", "dim": "lunghezza", "min": 1e-06, "max": 1000, "def": 0.1, "cursore": [0.01, 1]},
+        "b": {"nome": "lato della spira perpendicolare al moto", "simbolo": "b", "dim": "lunghezza", "min": 1e-06, "max": 1000, "def": 0.05, "cursore": [0.01, 1]},
+        "R": {"nome": "resistenza della spira", "simbolo": "R", "dim": "resistenza", "min": 1e-09, "max": 1000000000.0, "def": 0.5, "log": true, "cursore": [0.01, 100]},
+        "B": {"nome": "campo magnetico (> 0 esce dal foglio)", "simbolo": "B", "dim": "campo_magnetico", "min": -100, "max": 100, "def": 1, "cursore": [-2, 2]},
+        "D": {"nome": "larghezza della zona con il campo", "simbolo": "D", "dim": "lunghezza", "min": 1e-06, "max": 10000.0, "def": 0.3, "cursore": [0.01, 2]},
+        "x0": {"nome": "posizione iniziale del lato dietro", "simbolo": "x₀", "dim": "lunghezza", "min": -10000.0, "max": 10000.0, "def": -0.2, "cursore": [-1, 0.5]},
+        "v": {"nome": "velocità costante della spira", "simbolo": "v", "dim": "velocita", "min": 1e-06, "max": 10000.0, "def": 0.5, "cursore": [0.01, 5]},
+        "v0": {"nome": "velocità iniziale della spira", "simbolo": "v₀", "dim": "velocita", "min": 1e-06, "max": 10000.0, "def": 1, "cursore": [0.01, 5]},
+        "m": {"nome": "massa della spira", "simbolo": "m", "dim": "massa", "min": 1e-09, "max": 1000000.0, "def": 0.002, "log": true, "cursore": [0.0001, 1]}
+      },
+      "grandezze": {
+        "fem": {"nome": "f.e.m. mentre entra o esce", "simbolo": "ε", "dim": "potenziale"},
+        "I": {"nome": "corrente mentre entra o esce", "simbolo": "I", "dim": "corrente"},
+        "F": {"nome": "forza per tirarla mentre entra o esce", "simbolo": "F", "dim": "forza"},
+        "Phi_max": {"nome": "flusso massimo", "simbolo": "Φ_max", "dim": "flusso_magnetico"},
+        "t_var": {"nome": "durata dell'entrata (e dell'uscita)", "simbolo": "t_var", "dim": "tempo"},
+        "E_diss": {"nome": "energia dissipata in tutto il passaggio", "simbolo": "E_diss", "dim": "energia"},
+        "Q": {"nome": "carica passata mentre entra (e mentre esce)", "simbolo": "Q", "dim": "carica"},
+        "verso": {"nome": "verso della corrente entrando e uscendo", "tipo": "testo"},
+        "tau": {"nome": "costante di tempo mR/(B²b²)", "simbolo": "τ", "dim": "tempo"},
+        "v_dentro": {"nome": "velocità quando ha finito di entrare", "simbolo": "v_dentro", "dim": "velocita"},
+        "v_fin": {"nome": "velocità finale", "simbolo": "v_fin", "dim": "velocita"},
+        "x_stop": {"nome": "dove si ferma il lato dietro (se si ferma)", "simbolo": "x_stop", "dim": "lunghezza"},
+        "esito": {"nome": "se attraversa il campo o si ferma", "tipo": "testo"}
+      },
+      "canali": {
+        "x": {"nome": "posizione del lato dietro", "simbolo": "x", "dim": "lunghezza"},
+        "v": {"nome": "velocità della spira", "simbolo": "v", "dim": "velocita"},
+        "Phi": {"nome": "flusso attraverso la spira", "simbolo": "Φ", "dim": "flusso_magnetico"},
+        "fem": {"nome": "f.e.m. indotta", "simbolo": "ε", "dim": "potenziale"},
+        "I": {"nome": "corrente indotta", "simbolo": "I", "dim": "corrente"},
+        "F_B": {"nome": "forza magnetica sulla spira", "simbolo": "F_B", "dim": "forza"},
+        "energie": {"nome": "energie", "simbolo": "E", "dim": "energia"}
+      },
+      "varianti": [
+        {
+          "id": "costante",
+          "titolo": "A velocità costante",
+          "descr": "la spira è tirata a velocità costante",
+          "parametri": ["a", "b", "R", "B", "D", "x0", "v"],
+          "iniziali": [],
+          "grandezze": ["fem", "I", "F", "Phi_max", "t_var", "E_diss", "Q", "verso"],
+          "grafici": ["Phi", "fem", "I", "F_B", "energie"],
+          "mostra": {"forze": true, "velocita": true, "corrente": true, "grafici": ["Phi", "fem", "I"]},
+          "equazioni": ["\\Phi = B\\,b\\,s \\quad (s = \\text{parte della spira nel campo}),\\qquad \\varepsilon = -\\frac{d\\Phi}{dt} = \\mp B b v", "I = \\frac{B b v}{R},\\qquad F = I b B = \\frac{B^2 b^2 v}{R}\\quad\\text{(si oppone al moto: legge di Lenz)}", "E_{diss} = 2\\,\\frac{(Bbv)^2}{R}\\,\\frac{\\min(a, D)}{v},\\qquad Q = \\frac{\\Phi_{\\max}}{R}"],
+          "ipotesi": ["campo uniforme solo nella zona 0 ≤ x ≤ D, nullo fuori (bordi netti)", "autoinduzione trascurata; la spira resta nel piano del foglio"]
+        },
+        {
+          "id": "libera",
+          "titolo": "Libera, frenata dall'induzione",
+          "descr": "la spira parte con v0 e nessuno la spinge",
+          "parametri": ["a", "b", "R", "B", "D", "x0", "m"],
+          "iniziali": ["v0"],
+          "grandezze": ["tau", "v_dentro", "v_fin", "E_diss", "Phi_max", "x_stop", "esito"],
+          "grafici": ["x", "v", "Phi", "fem", "I", "F_B", "energie"],
+          "mostra": {"forze": true, "velocita": true, "corrente": true, "grafici": ["v", "I", "energie"]},
+          "equazioni": ["m\\frac{dv}{dt} = -\\frac{B^2 b^2}{R}\\,v \\;\\text{(solo mentre entra o esce)}\\;\\Rightarrow\\; \\Delta v = -\\frac{B^2 b^2}{m R}\\,\\Delta x", "\\tau = \\frac{m R}{B^2 b^2},\\qquad E_{diss} = \\tfrac12 m\\,(v_0^2 - v_{fin}^2)"],
+          "ipotesi": ["campo uniforme solo nella zona 0 ≤ x ≤ D, nullo fuori (bordi netti)", "autoinduzione trascurata; la spira resta nel piano del foglio", "nessun attrito e nessuna altra forza: la spira rallenta solo mentre il flusso cambia"]
+        }
+      ]
+    },
+    {
+      "id": "alternatore",
+      "corso": "elettromagnetismo",
+      "titolo": "Alternatore e dinamo",
+      "capitolo": "Induzione",
+      "descr": "bobina che ruota in un campo magnetico uniforme: flusso, f.e.m. sinusoidale (alternatore) o raddrizzata dal commutatore (dinamo), corrente, potenza, coppia frenante",
+      "convenzioni": "la bobina (N spire rettangolari: lato a perpendicolare all'asse, lato b lungo l'asse) ruota attorno all'asse perpendicolare al foglio; B uniforme lungo x; a t = 0 la bobina è perpendicolare a B (flusso massimo); fem e I con il segno (positive con la corrente che gira attorno alla normale della bobina); tau = momento che il motore deve dare (la coppia magnetica lo frena); valori efficaci = massimo/√2",
+      "interruttori": ["forze", "corrente"],
+      "parametri": {
+        "N": {"nome": "numero di spire", "simbolo": "N", "dim": "adimensionale", "min": 1, "max": 1000000.0, "def": 100, "intero": true, "log": true, "cursore": [1, 1000]},
+        "a": {"nome": "lato della bobina perpendicolare all'asse", "simbolo": "a", "dim": "lunghezza", "min": 1e-06, "max": 100, "def": 0.1, "cursore": [0.01, 0.5]},
+        "b": {"nome": "lato della bobina lungo l'asse", "simbolo": "b", "dim": "lunghezza", "min": 1e-06, "max": 100, "def": 0.1, "cursore": [0.01, 0.5]},
+        "B": {"nome": "campo magnetico", "simbolo": "B", "dim": "campo_magnetico", "min": 0, "max": 100, "def": 0.2, "cursore": [0, 1]},
+        "omega": {"nome": "velocità angolare", "simbolo": "ω", "dim": "velocita_angolare", "min": 0.001, "max": 1000000.0, "def": 31.4159265, "cursore": [1, 400]},
+        "R": {"nome": "resistenza del circuito", "simbolo": "R", "dim": "resistenza", "min": 1e-09, "max": 1000000000.0, "def": 10, "log": true, "cursore": [0.1, 1000]}
+      },
+      "grandezze": {
+        "A": {"nome": "area della bobina", "simbolo": "A", "dim": "area"},
+        "Phi_max": {"nome": "flusso massimo concatenato NBA", "simbolo": "Φ_max", "dim": "flusso_magnetico"},
+        "fem_max": {"nome": "f.e.m. massima NBAω", "simbolo": "ε_max", "dim": "potenziale"},
+        "fem_eff": {"nome": "f.e.m. efficace", "simbolo": "ε_eff", "dim": "potenziale"},
+        "fem_media": {"nome": "f.e.m. media raddrizzata", "simbolo": "ε_media", "dim": "potenziale"},
+        "I_max": {"nome": "corrente massima", "simbolo": "I_max", "dim": "corrente"},
+        "I_eff": {"nome": "corrente efficace", "simbolo": "I_eff", "dim": "corrente"},
+        "I_media": {"nome": "corrente media", "simbolo": "I_media", "dim": "corrente"},
+        "P_media": {"nome": "potenza media dissipata", "simbolo": "P_media", "dim": "potenza"},
+        "tau_max": {"nome": "momento massimo che serve per farla girare", "simbolo": "τ_max", "dim": "momento_forza"},
+        "f": {"nome": "frequenza", "simbolo": "f", "dim": "frequenza"},
+        "T": {"nome": "periodo", "simbolo": "T", "dim": "tempo"}
+      },
+      "canali": {
+        "Phi": {"nome": "flusso concatenato", "simbolo": "Φ", "dim": "flusso_magnetico"},
+        "fem": {"nome": "f.e.m.", "simbolo": "ε", "dim": "potenziale"},
+        "I": {"nome": "corrente", "simbolo": "I", "dim": "corrente"},
+        "P": {"nome": "potenza dissipata", "simbolo": "P", "dim": "potenza"},
+        "tau": {"nome": "momento per farla girare", "simbolo": "τ", "dim": "momento_forza"}
+      },
+      "varianti": [
+        {
+          "id": "alternatore",
+          "titolo": "Alternatore",
+          "descr": "corrente alternata",
+          "parametri": ["N", "a", "b", "B", "omega", "R"],
+          "iniziali": [],
+          "grandezze": ["A", "Phi_max", "fem_max", "fem_eff", "I_max", "I_eff", "P_media", "tau_max", "f", "T"],
+          "grafici": ["Phi", "fem", "I", "P", "tau"],
+          "mostra": {"forze": true, "corrente": true, "grafici": ["Phi", "fem", "P"]},
+          "equazioni": ["\\Phi(t) = N B A\\cos\\omega t,\\qquad \\varepsilon(t) = -\\frac{d\\Phi}{dt} = N B A\\,\\omega\\sin\\omega t", "\\varepsilon_{eff} = \\frac{\\varepsilon_{\\max}}{\\sqrt 2},\\qquad \\bar P = \\frac{\\varepsilon_{\\max}^2}{2R},\\qquad \\tau = \\frac{P}{\\omega} = N I A B\\sin\\omega t"],
+          "ipotesi": ["campo uniforme tra le espansioni polari, bobina rigida che gira a velocità angolare costante (la fa girare un motore)", "autoinduzione della bobina trascurata; R è la resistenza totale del circuito"]
+        },
+        {
+          "id": "dinamo",
+          "titolo": "Dinamo (con il commutatore)",
+          "descr": "corrente raddrizzata, sempre nello stesso verso",
+          "parametri": ["N", "a", "b", "B", "omega", "R"],
+          "iniziali": [],
+          "grandezze": ["A", "Phi_max", "fem_max", "fem_media", "I_max", "I_media", "P_media", "tau_max", "f", "T"],
+          "grafici": ["Phi", "fem", "I", "P", "tau"],
+          "mostra": {"forze": true, "corrente": true, "grafici": ["Phi", "fem", "P"]},
+          "equazioni": ["\\varepsilon_{est}(t) = N B A\\,\\omega\\,|\\sin\\omega t|,\\qquad \\bar\\varepsilon = \\frac{2}{\\pi}\\,\\varepsilon_{\\max}", "\\bar P = \\frac{\\varepsilon_{\\max}^2}{2R}\\quad\\text{(come l'alternatore: conta } \\varepsilon^2\\text{)}"],
+          "ipotesi": ["campo uniforme tra le espansioni polari, bobina rigida che gira a velocità angolare costante (la fa girare un motore)", "autoinduzione della bobina trascurata; R è la resistenza totale del circuito", "commutatore ideale: inverte i collegamenti esattamente quando la f.e.m. passa per zero"]
+        }
+      ]
+    }
+  ]
+}

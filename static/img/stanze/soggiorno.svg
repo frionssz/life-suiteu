@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000">
+  <title>Soggiorno</title>
+  <rect width="1600" height="1000" fill="#efe9f5"/>
+  <rect y="730" width="1600" height="270" fill="#cfae8c"/>
+  <g stroke="#b9966f" stroke-width="4"><path d="M0 800h1600M0 880h1600M0 960h1600M260 730v70M700 800v80M1100 730v70M480 880v80M1350 880v80"/></g>
+  <rect y="718" width="1600" height="16" fill="#e2d8ec"/>
+  <!-- finestra con tende -->
+  <rect x="1220" y="140" width="280" height="360" rx="10" fill="#c6e3f2" stroke="#ffffff" stroke-width="16"/>
+  <path d="M1360 140v360M1220 320h280" stroke="#ffffff" stroke-width="12"/>
+  <path d="M1190 120h340" stroke="#8b7aa0" stroke-width="12" stroke-linecap="round"/>
+  <path d="M1195 125c30 130 10 260 40 400h-45zM1525 125c-30 130-10 260-40 400h45z" fill="#b6a3d6"/>
+  <!-- libreria -->
+  <rect x="60" y="150" width="280" height="580" rx="10" fill="#9b7653"/>
+  <g fill="#b48c66"><rect x="75" y="165" width="250" height="120"/><rect x="75" y="300" width="250" height="120"/><rect x="75" y="435" width="250" height="120"/><rect x="75" y="570" width="250" height="145"/></g>
+  <g><rect x="85" y="195" width="24" height="90" fill="#e86d5c"/><rect x="112" y="205" width="20" height="80" fill="#f2c36b"/><rect x="135" y="185" width="28" height="100" fill="#7ca3cf"/><rect x="166" y="215" width="20" height="70" fill="#5fa36f"/>
+     <rect x="230" y="330" width="26" height="90" fill="#b6a3d6"/><rect x="259" y="340" width="22" height="80" fill="#e86d5c"/><rect x="284" y="350" width="30" height="70" fill="#f2c36b"/>
+     <rect x="90" y="470" width="24" height="85" fill="#5fa36f"/><rect x="117" y="480" width="24" height="75" fill="#7ca3cf"/><circle cx="270" cy="525" r="28" fill="#e8a7a0"/>
+     <rect x="100" y="640" width="200" height="60" rx="6" fill="#7ca3cf"/></g>
+  <!-- televisione su mobile -->
+  <rect x="480" y="610" width="420" height="120" rx="10" fill="#8b7aa0"/><path d="M480 670h420" stroke="#7a6a90" stroke-width="6"/>
+  <rect x="530" y="340" width="320" height="200" rx="12" fill="#2f3440"/><rect x="545" y="355" width="290" height="170" rx="6" fill="#5b7bb0"/>
+  <path d="M560 500l70-70 50 40 60-60 90 90z" fill="#7fb49a"/>
+  <rect x="680" y="540" width="20" height="70" fill="#3d4352"/><rect x="620" y="600" width="140" height="14" rx="6" fill="#3d4352"/>
+  <!-- quadro -->
+  <rect x="960" y="200" width="200" height="150" rx="8" fill="#f2c36b" stroke="#8b7aa0" stroke-width="12"/><circle cx="1060" cy="275" r="40" fill="#e86d5c"/>
+  <!-- divano -->
+  <rect x="900" y="560" width="560" height="120" rx="40" fill="#e86d5c"/>
+  <rect x="870" y="600" width="80" height="150" rx="30" fill="#d45b4b"/><rect x="1410" y="600" width="80" height="150" rx="30" fill="#d45b4b"/>
+  <rect x="930" y="650" width="500" height="80" rx="20" fill="#f08a7c"/><path d="M1180 650v80" stroke="#e86d5c" stroke-width="6"/>
+  <rect x="960" y="590" width="120" height="70" rx="20" fill="#f2c36b"/>
+  <rect x="900" y="750" width="16" height="30" fill="#6e4e35"/><rect x="1475" y="750" width="16" height="30" fill="#6e4e35"/>
+  <!-- tavolino e tappeto -->
+  <ellipse cx="1000" cy="880" rx="360" ry="80" fill="#b6a3d6"/><ellipse cx="1000" cy="880" rx="280" ry="56" fill="#cdbfe6"/>
+  <rect x="820" y="800" width="360" height="24" rx="10" fill="#9b7653"/><path d="M850 824v60M1150 824v60" stroke="#7a5a3e" stroke-width="14"/>
+  <path d="M960 780h60l-6 22h-48z" fill="#ffffff"/><rect x="1060" y="785" width="70" height="16" rx="4" fill="#7ca3cf"/>
+  <!-- lampada a stelo e pianta -->
+  <path d="M410 740v-430" stroke="#5e6a7a" stroke-width="10"/><path d="M360 310h100l-25-90h-50z" fill="#f2c36b"/><ellipse cx="410" cy="745" rx="50" ry="12" fill="#5e6a7a"/>
+  <path d="M1540 740h40l-8-100h-24z" fill="#c76f4c" transform="translate(-40 0)"/>
+  <path d="M1520 640c-60-60-60-150-10-180 0 60 0 110 10 180zM1520 640c50-70 80-120 60-200-40 50-50 120-60 200z" fill="#5fa36f"/>
+</svg>

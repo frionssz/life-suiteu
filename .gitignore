@@ -1,12 +1,22 @@
 # Dati personali: MAI su GitHub
 data/
+*.db
+*.db-wal
+*.db-shm
+/*.zip
 
 # Ambiente Python e cache (si ricreano da soli)
 .venv/
 __pycache__/
 *.pyc
 
-# Copie di lavoro e file di sistema
+# File locali di lavoro
 backup-stile/
+.claude/
+tests/ultimo-risultato.txt
+strumenti/ripresa-log.txt
+_da_eliminare/
+
+# File di sistema
 .DS_Store
 *.log

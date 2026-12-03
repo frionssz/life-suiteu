@@ -7,7 +7,7 @@ import { esc, I } from './util.js';
 import { folderPath, natural } from './folders.js';
 import { syncTimer } from './timer.js';
 
-const IMG = ['png', 'jpg', 'jpeg', 'gif', 'webp'];
+const IMG = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'];   // gli SVG dentro <img>: niente script, solo il disegno
 const extOf = m => (m?.filename || '').split('.').pop().toLowerCase();
 const kindOf = m => { const e = extOf(m); return e === 'pdf' ? 'pdf' : IMG.includes(e) ? 'img' : ['txt', 'md'].includes(e) ? 'text' : null; };
 const KIND_COL = { pdf: '#e0442c', img: '#7b61ff', text: '#555' };
@@ -20,8 +20,11 @@ const savePref = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(pre
 // alla pagina restano sempre almeno 640 px più i margini (con un file aperto la barra laterale si toglie di mezzo)
 const clampW = w => Math.max(340, Math.min(w, innerWidth - 700));
 
-let el = null, cur = null, hooks = {};
-const mat = () => S.materials.find(m => m.id === cur);
+let el = null, cur = null, hooks = {}, pag = 0;
+// le guide dell'app (non sono materiali: es. la guida in PDF del Laboratorio codice) si leggono nello stesso pannello;
+// ognuna è legata all'esame da cui l'hai aperta, e compare in cima all'elenco dei suoi file
+const DOCS = new Map();   // id -> { id, title, filename, src, course_id }
+const mat = () => S.materials.find(m => m.id === cur) || DOCS.get(cur);
 export const currentId = () => cur;
 
 function layout() {
@@ -41,7 +44,7 @@ function options(m) {
     groups.get(p).push(x);
   }
   const opt = x => `<option value="${x.id}" ${x.id === m.id ? 'selected' : ''}>${esc(x.title)}</option>`;
-  return [...groups.keys()].sort(natural).map(p => {
+  return [...DOCS.values()].filter(d => d.course_id === m.course_id).map(opt).join('') + [...groups.keys()].sort(natural).map(p => {
     const xs = groups.get(p).sort((a, b) => natural(a.title, b.title)).map(opt).join('');
     return p ? `<optgroup label="${esc(p)}">${xs}</optgroup>` : xs;
   }).join('');
@@ -49,7 +52,7 @@ function options(m) {
 
 // ridisegna tutto il pannello: si usa solo quando cambia il file, perché ricarica il documento
 function draw() {
-  const m = mat(), k = kindOf(m), src = `/api/files/${m.id}`;
+  const m = mat(), k = kindOf(m), src = m.src || `/api/files/${m.id}`;
   // l'icona dell'app: con il file aperto la barra laterale esce dallo schermo, da qui la riapri sopra la pagina
   el.innerHTML = `<div class="vw-h">
       <button type="button" class="vw-orb" data-act="menu" title="Menu della Life Suite" aria-controls="side"><span class="orb"></span></button>
@@ -60,8 +63,8 @@ function draw() {
       <a class="icon-btn sm" href="${src}" target="_blank" rel="noopener" title="Apri in una nuova scheda">${I.ext}</a>
       <button class="icon-btn sm" data-vw-close title="Chiudi (il file resta tra i materiali)">${I.x}</button>
     </div>
-    ${hooks.onPick ? `<label class="vw-pick"><input type="checkbox" data-vw-pick ${hooks.isPicked?.(m.id) ? 'checked' : ''}><span>Fallo leggere al tutor quando gli scrivi</span></label>` : ''}
-    <div class="vw-body">${k === 'img' ? `<img src="${src}" alt="${esc(m.title)}">` : `<iframe src="${src}${k === 'pdf' ? '#navpanes=0&view=FitH' : ''}" title="${esc(m.title)}"></iframe>`}</div>
+    ${hooks.onPick && !m.src ? `<label class="vw-pick"><input type="checkbox" data-vw-pick ${hooks.isPicked?.(m.id) ? 'checked' : ''}><span>Fallo leggere al tutor quando gli scrivi</span></label>` : ''}
+    <div class="vw-body">${k === 'img' ? `<img src="${src}" alt="${esc(m.title)}">` : `<iframe src="${src}${k === 'pdf' ? `#${pag ? `page=${pag}&` : ''}navpanes=0&view=FitH` : ''}" title="${esc(m.title)}"></iframe>`}</div>
     <div class="vw-grip" title="Trascina per allargare o stringere"></div>`;
   syncTimer();   // la capsula del timer compare subito, senza aspettare il secondo dopo
 }
@@ -71,8 +74,14 @@ export function syncPick() {
   if (cb && cur) cb.checked = !!hooks.isPicked?.(cur);
 }
 
-export function openViewer(id, h = {}) {
-  const m = S.materials.find(x => x.id === id);
+// una guida dell'app: page = la pagina a cui aprirla (anche se è già aperta)
+export function openDoc(d, h = {}, page = 0) {
+  DOCS.set(d.id, d);
+  return openViewer(d.id, h, page);
+}
+
+export function openViewer(id, h = {}, page = 0) {
+  const m = S.materials.find(x => x.id === id) || DOCS.get(id);
   if (!m || !canView(m)) return false;
   hooks = h;
   if (!el) {
@@ -83,7 +92,7 @@ export function openViewer(id, h = {}) {
     el.addEventListener('pointerdown', onGrip);
     document.body.appendChild(el);
   }
-  if (cur !== id) { cur = id; draw(); } else syncPick();
+  if (cur !== id || page) { cur = id; pag = page; draw(); } else syncPick();
   layout();
   return true;
 }
@@ -101,7 +110,7 @@ function onClick(e) {
 }
 
 function onChangeEv(e) {
-  if (e.target.matches('[data-vw-sel]')) { cur = e.target.value; draw(); layout(); }
+  if (e.target.matches('[data-vw-sel]')) { cur = e.target.value; pag = 0; draw(); layout(); }
   if (e.target.matches('[data-vw-pick]')) hooks.onPick?.(cur, e.target.checked);
 }
 

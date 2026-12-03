@@ -3,7 +3,7 @@
 // Nella chat compare come una scheda; quando la risposta è finita il testo diventa HTML (formule KaTeX, grafici e
 // disegni trasformati in immagini) e il server lo fa stampare in PDF da Chrome, salvandolo tra i materiali dell'esame
 // con origin "tutor" (riquadro "Creati dal tutor"). source_key lega il PDF al messaggio: non viene rifatto due volte.
-import { S, api, changed, onChange } from './store.js';
+import { S, api, changed, onChange, convAperte } from './store.js';
 import { esc, I, md, toast, fmtSize } from './util.js';
 import { printFigure, hydrate } from './visual.js';
 
@@ -143,7 +143,7 @@ export async function makePdf(msg, courseId) {
   swap({ state: 'making' });
   try {
     const html = await printHTML(doc.body);
-    const m = await api('ai/pdf', { method: 'POST', body: { course_id: courseId, title: doc.title || 'Dispensa', html, key } });
+    const m = await api('ai/pdf', { method: 'POST', body: { course_id: courseId, title: doc.title || 'Dispensa', html, key, conversation_id: convAperte[courseId] || null } });
     if (!S.materials.some(x => x.id === m.id)) S.materials.push(m);
     making.delete(key);
     swap({});

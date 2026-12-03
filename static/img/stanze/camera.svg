@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000">
+  <title>Camera da letto</title>
+  <!-- pareti e pavimento -->
+  <rect width="1600" height="1000" fill="#f4e7da"/>
+  <rect y="0" width="1600" height="60" fill="#ead8c6"/>
+  <rect y="720" width="1600" height="280" fill="#d8b48e"/>
+  <g stroke="#c49c75" stroke-width="4"><path d="M0 790h1600M0 870h1600M0 950h1600"/><path d="M200 720v70M560 790v80M900 720v70M1250 790v80M420 870v80M1080 870v80M1420 720v70"/></g>
+  <rect y="708" width="1600" height="16" fill="#e2cdb8"/>
+  <!-- finestra con tende -->
+  <rect x="120" y="150" width="300" height="330" rx="10" fill="#bfe1f2" stroke="#ffffff" stroke-width="16"/>
+  <path d="M270 150v330M120 315h300" stroke="#ffffff" stroke-width="12"/>
+  <circle cx="340" cy="230" r="34" fill="#fff3b0"/>
+  <path d="M90 130h360" stroke="#a0806a" stroke-width="12" stroke-linecap="round"/>
+  <path d="M95 135c30 120 10 240 40 370h-45z" fill="#e8a7a0"/><path d="M445 135c-30 120-10 240-40 370h45z" fill="#e8a7a0"/>
+  <!-- armadio -->
+  <rect x="490" y="180" width="250" height="545" rx="12" fill="#b98a63"/>
+  <rect x="505" y="195" width="108" height="515" rx="6" fill="#c99a72"/><rect x="618" y="195" width="108" height="515" rx="6" fill="#c99a72"/>
+  <circle cx="602" cy="460" r="9" fill="#7a5638"/><circle cx="630" cy="460" r="9" fill="#7a5638"/>
+  <!-- quadro sopra il letto -->
+  <rect x="930" y="170" width="300" height="190" rx="8" fill="#8fb8a8" stroke="#a0806a" stroke-width="14"/>
+  <path d="M945 345l90-100 70 70 50-40 60 70z" fill="#5f8f7c"/><circle cx="1170" cy="215" r="22" fill="#f6d28b"/>
+  <!-- letto -->
+  <rect x="820" y="420" width="40" height="320" rx="10" fill="#8a6446"/>
+  <rect x="860" y="520" width="520" height="150" rx="24" fill="#f7f2ea"/>
+  <rect x="860" y="560" width="520" height="130" rx="24" fill="#7ca3cf"/>
+  <path d="M860 600h520" stroke="#6a8fbb" stroke-width="8"/>
+  <rect x="880" y="490" width="150" height="70" rx="30" fill="#ffffff"/>
+  <rect x="860" y="690" width="520" height="40" rx="10" fill="#8a6446"/>
+  <rect x="875" y="730" width="22" height="50" fill="#6e4e35"/><rect x="1345" y="730" width="22" height="50" fill="#6e4e35"/>
+  <!-- comodino con lampada e sveglia -->
+  <rect x="1420" y="560" width="150" height="170" rx="10" fill="#c99a72"/>
+  <rect x="1432" y="600" width="126" height="50" rx="6" fill="#b5875f"/><circle cx="1495" cy="625" r="7" fill="#7a5638"/>
+  <rect x="1432" y="660" width="126" height="55" rx="6" fill="#b5875f"/><circle cx="1495" cy="688" r="7" fill="#7a5638"/>
+  <rect x="1488" y="470" width="12" height="90" fill="#7d7d85"/><path d="M1445 470h98l-22-75h-54z" fill="#f2c36b"/>
+  <circle cx="1450" cy="540" r="18" fill="#e86d5c"/><circle cx="1450" cy="540" r="11" fill="#fff"/>
+  <!-- scrivania e sedia -->
+  <rect x="80" y="560" width="330" height="26" rx="6" fill="#a0805f"/>
+  <rect x="95" y="586" width="20" height="150" fill="#8a6446"/><rect x="375" y="586" width="20" height="150" fill="#8a6446"/>
+  <rect x="140" y="470" width="130" height="90" rx="8" fill="#3d4352"/><rect x="150" y="480" width="110" height="68" rx="4" fill="#9bd3e6"/>
+  <rect x="290" y="515" width="70" height="45" rx="4" fill="#e45b6a"/><rect x="300" y="505" width="55" height="12" fill="#f2c36b"/>
+  <path d="M250 600v140M330 600v140" stroke="#5e6a7a" stroke-width="10"/><rect x="230" y="560" width="120" height="40" rx="10" fill="#7d8ca3"/>
+  <!-- tappeto e pianta -->
+  <ellipse cx="1050" cy="860" rx="300" ry="70" fill="#e8b4a6"/><ellipse cx="1050" cy="860" rx="230" ry="48" fill="#f2cdbf"/>
+  <path d="M790 860h40l-8 100h-24z" fill="#c76f4c"/>
+  <path d="M810 860c-60-60-70-140-20-170 0 60 10 110 20 170zM810 860c50-70 90-120 70-190-40 40-60 110-70 190zM810 860c-20-90 0-170 0-220 30 70 20 150 0 220z" fill="#5fa36f"/>
+  <!-- orologio a muro -->
+  <circle cx="1430" cy="160" r="50" fill="#ffffff" stroke="#a0806a" stroke-width="10"/><path d="M1430 160v-30M1430 160l22 14" stroke="#3d4352" stroke-width="7" stroke-linecap="round"/>
+</svg>

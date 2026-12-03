@@ -1,6 +1,6 @@
 // ============ componenti condivisi: chip colorati, link per tipo, scheda evento ============
 import { S, db, catColor, courseColor } from './store.js';
-import { esc, I, today, nowHM, toMin, fmtRel, toast } from './util.js';
+import { esc, safeUrl, I, today, nowHM, toMin, fmtRel, toast } from './util.js';
 import { eventForm, eventView } from './forms.js';
 
 // ---------- priorità: un colore per livello (colori di sistema Apple, cambiano da soli tra giorno e notte) ----------
@@ -39,7 +39,7 @@ export const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, 
 
 export function linkChip(l) {
   const k = linkKind(l);
-  return `<a class="lchip" href="${esc(l.url)}" target="_blank" rel="noopener" style="--c:${k.c}" title="${esc(k.name)} · ${esc(hostOf(l.url))}" data-stop>
+  return `<a class="lchip" href="${esc(safeUrl(l.url))}" target="_blank" rel="noopener" style="--c:${k.c}" title="${esc(k.name)} · ${esc(hostOf(l.url))}" data-stop>
     <span class="lchip-ic">${k.icon()}</span><span class="lchip-t">${esc(l.title || hostOf(l.url))}</span>${I.ext}</a>`;
 }
 
@@ -64,7 +64,7 @@ const TIME_COL = { now: 'var(--green)', next: 'var(--accent)', future: 'var(--in
 
 export function timeChip(e, { showDate = false, next = false } = {}) {
   const st = e.done ? 'done' : eventState(e) === 'now' ? 'now' : next ? 'next' : eventState(e);
-  const txt = e.all_day || !e.start ? 'Tutto il giorno' : `${e.start}${e.end ? ' – ' + e.end : ''}`;
+  const txt = e.all_day || !e.start ? 'Tutto il giorno' : `${esc(e.start)}${e.end ? ' – ' + esc(e.end) : ''}`;
   const date = showDate ? `${fmtRel(e.date)} · ` : '';
   const live = st === 'now' ? '<i class="live-dot"></i>' : '';
   const tail = st === 'now' ? ' · in corso' : st === 'next' ? ` · ${untilText(e.start)}` : '';
@@ -81,7 +81,7 @@ export function eventCard(e, { showDate = false, next = false } = {}) {
   const course = e.course_id && S.courses.find(c => c.id === e.course_id);
   const links = e.links || [];
   const allDay = e.all_day || !e.start;
-  const time = allDay ? '<b>Tutto</b><span>il giorno</span>' : `<b>${e.start}</b>${e.end ? `<span>${e.end}</span>` : ''}`;
+  const time = allDay ? '<b>Tutto</b><span>il giorno</span>' : `<b>${esc(e.start)}</b>${e.end ? `<span>${esc(e.end)}</span>` : ''}`;
   const state = live ? '<span class="evc-state now"><i class="live-dot"></i>In corso</span>'
     : next && !e.done && e.start ? `<span class="evc-state">${untilText(e.start)}</span>` : '';
   const meta = [

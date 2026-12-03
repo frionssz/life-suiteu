@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000">
+  <title>Bagno</title>
+  <rect width="1600" height="1000" fill="#e6f1f4"/>
+  <rect y="420" width="1600" height="330" fill="#d2e6ec"/>
+  <g stroke="#bcd6de" stroke-width="3"><path d="M0 480h1600M0 540h1600M0 600h1600M0 660h1600M0 720h1600"/><path d="M80 420v330M160 420v330M240 420v330M320 420v330M400 420v330M480 420v330M560 420v330M640 420v330M720 420v330M800 420v330M880 420v330M960 420v330M1040 420v330M1120 420v330M1200 420v330M1280 420v330M1360 420v330M1440 420v330M1520 420v330"/></g>
+  <rect y="750" width="1600" height="250" fill="#b9c6cf"/>
+  <g stroke="#a7b5bf" stroke-width="4"><path d="M0 830h1600M0 910h1600M200 750v80M600 830v80M1000 750v80M1400 830v80M400 910v90M1200 910v90"/></g>
+  <!-- vasca con doccia e tenda -->
+  <path d="M60 600h560v80a90 90 0 0 1-90 90H150a90 90 0 0 1-90-90z" fill="#ffffff"/><rect x="50" y="585" width="580" height="30" rx="14" fill="#f2f6f8"/>
+  <path d="M130 770v40M550 770v40" stroke="#9aa9bb" stroke-width="14" stroke-linecap="round"/>
+  <path d="M110 110v170M110 110h80" stroke="#9aa9bb" stroke-width="12" fill="none" stroke-linecap="round"/><path d="M170 110h60l-10 40h-40z" fill="#9aa9bb"/>
+  <g stroke="#7ca3cf" stroke-width="5" stroke-linecap="round" opacity=".7"><path d="M185 170v40M200 175v50M215 170v40"/></g>
+  <path d="M60 90h580" stroke="#9aa9bb" stroke-width="10" stroke-linecap="round"/>
+  <path d="M480 95c20 160-10 320 20 500h130V95z" fill="#f2a7b7"/><path d="M520 100c10 160-5 330 10 495M580 100c10 160 0 330 10 495" stroke="#e48a9d" stroke-width="6" fill="none"/>
+  <!-- paperella -->
+  <ellipse cx="300" cy="580" rx="40" ry="24" fill="#f6d04d"/><circle cx="330" cy="550" r="20" fill="#f6d04d"/><path d="M348 550l22 6-22 6z" fill="#f08a3c"/><circle cx="334" cy="545" r="4" fill="#2f3440"/>
+  <!-- lavandino con specchio -->
+  <rect x="760" y="150" width="240" height="280" rx="120" fill="#cfe6f2" stroke="#9aa9bb" stroke-width="12"/><path d="M820 220l60-40M840 260l70-50" stroke="#ffffff" stroke-width="12" stroke-linecap="round"/>
+  <path d="M740 520h280l-30 70H770z" fill="#ffffff"/><rect x="860" y="590" width="40" height="160" fill="#f2f6f8"/>
+  <path d="M880 520v-50h40" stroke="#9aa9bb" stroke-width="14" fill="none" stroke-linecap="round"/>
+  <rect x="770" y="480" width="34" height="40" rx="8" fill="#7fb49a"/><rect x="960" y="470" width="20" height="50" rx="6" fill="#e86d5c"/>
+  <!-- mensola con flaconi -->
+  <rect x="1080" y="250" width="230" height="16" rx="6" fill="#9b7653"/>
+  <rect x="1100" y="190" width="40" height="60" rx="10" fill="#b6a3d6"/><rect x="1150" y="200" width="34" height="50" rx="8" fill="#f2c36b"/><rect x="1200" y="180" width="30" height="70" rx="8" fill="#7ca3cf"/><circle cx="1270" cy="228" r="22" fill="#e8a7a0"/>
+  <!-- wc -->
+  <rect x="1150" y="470" width="150" height="150" rx="14" fill="#ffffff"/><path d="M1110 640h230c0 70-50 110-115 110s-115-40-115-110z" fill="#ffffff"/><rect x="1100" y="625" width="250" height="24" rx="12" fill="#f2f6f8"/>
+  <rect x="1180" y="745" width="90" height="20" rx="6" fill="#e6eef2"/>
+  <!-- porta asciugamani e porta -->
+  <path d="M1340 330h160" stroke="#9aa9bb" stroke-width="10" stroke-linecap="round"/><rect x="1360" y="330" width="120" height="180" rx="10" fill="#7fb49a"/><path d="M1360 470h120" stroke="#6a9e84" stroke-width="8"/>
+  <rect x="1530" y="120" width="70" height="640" fill="#b48c66"/><circle cx="1550" cy="470" r="10" fill="#6e4e35"/>
+  <!-- tappetino e pianta -->
+  <rect x="200" y="840" width="300" height="70" rx="30" fill="#f2a7b7"/>
+  <path d="M1420 750h50l-8-70h-34z" fill="#c76f4c"/><path d="M1445 680c-40-40-40-100-5-120 0 40 0 80 5 120zM1445 680c35-50 55-80 40-140-25 35-35 80-40 140z" fill="#5fa36f"/>
+</svg>

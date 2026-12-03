@@ -1,17 +1,20 @@
 // ============ Life Suite · avvio, router, orologio, blocco PIN ============
 import { S, api, loadAll, onChange, setLockHandler, saveSettings } from './store.js';
-import { $, $$, esc, I, GIORNI, MESI, modal, toast, wmo } from './util.js';
+import { $, $$, esc, I, GIORNI, MESI, modal, toast, wmo, wxSvg } from './util.js';
 import { eventForm } from './forms.js';
 import { initDrawer, toggleDrawer, renderDrawerMeta } from './ai.js';
 import { openSettings, applyTheme } from './settings.js';
 import { initTimer, syncTimer } from './timer.js';
+import { initUso } from './uso.js';
 import * as suite from './pages/suite.js';
 import * as agenda from './pages/agenda.js';
 import * as studio from './pages/studio.js';
+import * as memoria from './pages/memoria.js';
 
-const PAGES = { suite, agenda, studio };
-const NAV = [['suite', 'Suite', I.home], ['agenda', 'Agenda', I.cal], ['studio', 'Studio AI', I.book]];
-let current = null, view = null, pending = false, started = false, lastActivity = Date.now();
+const PAGES = { suite, agenda, studio, memoria };
+// Memoria = il secondo cervello: schede e ripasso dilazionato di tutti gli esami (pages/memoria.js, memoria.js)
+const NAV = [['suite', 'Suite', I.home], ['agenda', 'Agenda', I.cal], ['studio', 'Studio AI', I.sheet], ['memoria', 'Memoria', I.brain]];
+let current = null, view = null, pending = false, started = false, lastActivity = Date.now(), lastPing = 0;
 
 // ---------- orologio ----------
 function tick() {
@@ -21,7 +24,10 @@ function tick() {
   const time = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
   const wd = GIORNI[d.getDay()];
   const date = `${wd[0].toUpperCase() + wd.slice(1)} ${d.getDate()} ${MESI[d.getMonth()]} ${d.getFullYear()}`;
-  $('#clk-time').textContent = time; $('#clk-date').textContent = date;
+  // nella barra laterale la data corta («lun 30 nov»), intera nel suggerimento; nella schermata del PIN intera
+  const short = `${wd.slice(0, 3)} ${d.getDate()} ${MESI[d.getMonth()].slice(0, 3)}`;
+  $('#clk-time').textContent = time; $('#clk-date').textContent = short;
+  $('#clock').title = `${date} · apri l'agenda`;
   $('#lk-time').textContent = time; $('#lk-date').textContent = date;
 }
 
@@ -31,6 +37,8 @@ const isEditing = () => { const a = document.activeElement; return a && view && 
 function render(force = false) {
   if (!view || !current) return;
   if (!force && isEditing()) { pending = true; return; }
+  // mentre trascini un widget della Suite la pagina non si ridisegna: lo farà il salvataggio del nuovo ordine
+  if (document.body.classList.contains('wg-dragging')) { pending = true; return; }
   pending = false;
   const y = window.scrollY;
   PAGES[current].render(view);
@@ -63,10 +71,10 @@ function route() {
 function weatherChip() {
   const w = S.weather, el = $('#wxchip');
   if (!w || !w.current) { el.innerHTML = ''; return; }
-  const [e] = wmo(w.current.weather_code, w.current.is_day);
+  const [, t] = wmo(w.current.weather_code, w.current.is_day);
   const city = S.settings.city?.name || '';
-  el.innerHTML = `<span class="wx-e">${e}</span><b>${Math.round(w.current.temperature_2m)}°</b><span class="muted">${esc(city.slice(0, 18))}</span>`;
-  el.title = city ? `Meteo a ${city}` : 'Meteo';
+  el.innerHTML = `<span class="wx-ic">${wxSvg(w.current.weather_code, w.current.is_day)}</span><b>${Math.round(w.current.temperature_2m)}°</b><span class="muted">${esc(city.slice(0, 18))}</span>`;
+  el.title = `${t}${city ? ` a ${city}` : ''}`;
 }
 
 async function ensureWeather(force) {
@@ -83,7 +91,8 @@ function drawDots() { $('#lk-dots').innerHTML = [...Array(Math.max(4, pin.length
 export function showLock(info = {}) {
   $('#lock').hidden = false; pin = ''; drawDots(); $('#lk-msg').textContent = '';
   toggleDrawer(false);
-  $$('.modal-wrap').forEach(m => m.remove());
+  // i moduli aperti si nascondono, non si chiudono: dopo il PIN tornano con quello che avevi scritto (U1)
+  $$('.modal-wrap').forEach(m => { m.style.display = 'none'; m.dataset.lockHidden = '1'; });
   if (view) view.innerHTML = '';
   $('#app').hidden = true;
   const lanBlocked = info.code === 'pin_required_for_lan';
@@ -98,6 +107,7 @@ async function tryUnlock() {
     await api('auth/unlock', { method: 'POST', body: { pin } });
     $('#lock').hidden = true; pin = ''; lastActivity = Date.now();
     if (!started) await start(); else { await loadAll(); $('#app').hidden = false; render(true); }
+    $$('.modal-wrap[data-lock-hidden]').forEach(m => { m.style.display = ''; m.removeAttribute('data-lock-hidden'); });
   } catch (e) {
     $('#lk-msg').textContent = e.message; pin = ''; drawDots();
     $('.lock-card').classList.remove('shake'); void $('.lock-card').offsetWidth; $('.lock-card').classList.add('shake');
@@ -123,10 +133,18 @@ function initLock() {
     drawDots(); if (pin.length === 8) tryUnlock();
   }
   setLockHandler(info => { if ($('#lock').hidden) showLock(info); });
-  ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(ev => document.addEventListener(ev, () => { lastActivity = Date.now(); }, { passive: true }));
+  // M1: in cattura sulla finestra, prima di tutti: il ripasso e i palazzi fermano i tasti che usano, e prima un ripasso
+  // fatto solo con la tastiera non contava come attività (il blocco automatico scattava a metà)
+  ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(ev => window.addEventListener(ev, () => { lastActivity = Date.now(); }, { passive: true, capture: true }));
   setInterval(() => {
     const min = +S.settings?.security?.autolock_min || 0;
     if (started && S.settings?.pin_set && min > 0 && $('#lock').hidden && Date.now() - lastActivity > min * 60000) lockNow();
+    // stai lavorando (anche solo scrivendo in un modulo, senza salvare): la sessione sul server si rinnova, così al
+    // salvataggio non è scaduta (U1). Al massimo una richiesta al minuto
+    else if (started && S.settings?.pin_set && min > 0 && $('#lock').hidden && Date.now() - lastActivity < 60000 && Date.now() - lastPing > 60000) {
+      lastPing = Date.now();
+      fetch('/api/auth/status', { credentials: 'same-origin' }).catch(() => { });
+    }
   }, 15000);
 }
 
@@ -159,13 +177,16 @@ const openMenu = () => document.body.classList.add('side-m-open');
 const closeMenu = () => document.body.classList.remove('side-m-open');
 
 function initHeader() {
-  // nella barra laterale ogni pagina ha la sua icona colorata (lo Studio AI ha il colore dell'AI); in basso sul telefono icone semplici
-  const NAV_C = { suite: 'var(--orange)', agenda: 'var(--red)', studio: 'var(--indigo)' };
-  $('#tabs').innerHTML = NAV.map(([k, l, ic], i) => `<a href="#/${k}" data-page="${k}" title="${l} (${i + 1})"><i class="nav-ic${k === 'studio' ? ' ai' : ''}" style="--c:${NAV_C[k]}">${ic}</i><span>${l}</span></a>`).join('');
+  // nella barra laterale ogni pulsante è un riquadro (sb-ic) con l'icona del suo colore: Suite arancione, Agenda rossa,
+  // Studio AI viola, Memoria blu; Nuovo evento e Assistente AI sono tondi pieni. Lo stile (opaco o vetro) lo fa il CSS.
+  // In basso sul telefono icone semplici
+  const NAV_C = { suite: 'orange', agenda: 'red', studio: 'violet', memoria: 'blue' };
+  $('#tabs').innerHTML = NAV.map(([k, l, ic], i) => `<a href="#/${k}" data-page="${k}" title="${l} (${i + 1})"><i class="sb-ic sb-${NAV_C[k]}">${ic}</i><span>${l}</span></a>`).join('');
   $('#mtabs').innerHTML = NAV.map(([k, l, ic]) => `<a href="#/${k}" data-page="${k}">${ic}<span>${l}</span></a>`).join('');
-  $$('[data-act=newev]').forEach(b => { b.innerHTML = b.classList.contains('side-btn') ? `${I.plus}<span>Nuovo evento</span>` : I.plus; });
-  $$('[data-act=ai]').forEach(b => { b.innerHTML = b.classList.contains('side-btn') ? `${I.spark}<span>Assistente AI</span>` : I.spark; });
-  $('[data-act=settings]').innerHTML = I.gear; $('#btn-lock').innerHTML = I.lock;
+  $$('[data-act=newev]').forEach(b => { b.innerHTML = b.classList.contains('side-btn') ? `<i class="sb-ic sb-round sb-gold">${I.plus}</i><span>Nuovo evento</span>` : I.plus; });
+  $$('[data-act=ai]').forEach(b => { b.innerHTML = b.classList.contains('side-btn') ? `<i class="sb-ic sb-round sb-ai">${I.sparkAi}</i><span>Assistente AI</span>` : I.spark; });
+  $('[data-act=settings]').innerHTML = `<i class="sb-ic">${I.gear}</i><span>Impostazioni</span>`;
+  $('#btn-lock').innerHTML = `<i class="sb-ic">${I.lock}</i><span>Blocca</span>`;
   $('#side-toggle').innerHTML = I.sidebar; $('[data-act=menu]').innerHTML = I.menu;
   $('#clock').onclick = () => { location.hash = '#/agenda'; };
   document.addEventListener('click', e => {
@@ -206,7 +227,7 @@ function onboarding() {
   let seen = null; try { seen = localStorage.getItem('ls_welcome'); } catch { }
   if (S.settings.name || seen) return;
   const m = modal({
-    title: 'Benvenuto nella tua Life Suite ✦',
+    title: 'Benvenuto nella tua Life Suite',
     body: `<p style="line-height:1.6;color:var(--ink-2)">Tutto gira sul tuo Mac: server, database e file restano qui. Tre spazi: la <b>Suite</b> per la giornata, l'<b>Agenda</b> per il calendario e lo <b>Studio AI</b> per i corsi universitari, con un tutor intelligente.</p>
       <label class="f">Come ti chiami?<input class="in" id="wname" placeholder="Il tuo nome"></label>`,
     footer: `<button class="btn ghost" data-close>Più tardi</button><button class="btn accent" data-ok>Iniziamo</button>`,
@@ -229,6 +250,7 @@ async function start() {
   initDrawer();
   syncChrome();
   initTimer();
+  initUso();      // i minuti di utilizzo per il widget «Utilizzo»
   route();
   ensureWeather();
   onboarding();
@@ -253,6 +275,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === '1') location.hash = '#/suite';
   else if (e.key === '2') location.hash = '#/agenda';
   else if (e.key === '3') location.hash = '#/studio';
+  else if (e.key === '4') location.hash = '#/memoria';
   else if (current === 'agenda') agenda.keys(e, () => render(true));
 });
 

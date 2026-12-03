@@ -2,7 +2,7 @@
 // L'AI non genera immagini: scrive COSA disegnare. Un blocco ```grafico contiene un JSON con funzioni e regioni,
 // che qui vengono calcolate punto per punto e disegnate con Plotly (2D e 3D girevole); un blocco ```svg contiene
 // uno schema, mostrato come immagine (dentro <img> un SVG non può eseguire codice né caricare nulla da fuori).
-import { S, api, changed } from './store.js';
+import { S, api, changed, convAperte } from './store.js';
 import { esc, I, toast } from './util.js';
 
 // ---------------------------------------------------------------- interprete delle espressioni
@@ -395,10 +395,27 @@ async function drawSvg(box, code) {
   };
 }
 
+// i circuiti (blocco ```circuito) hanno un modulo a parte, caricato solo quando ne compare uno
+let circuitMod = null;
+const loadCircuit = () => circuitMod || (circuitMod = import('./circuit.js').catch(() => { circuitMod = null; throw new Error('non riesco a caricare il disegno dei circuiti'); }));
+// anche le molecole (blocco ```molecola): controlli, calcoli e disegno in molecule.js, caricato solo quando serve
+let moleculeMod = null;
+const loadMolecule = () => moleculeMod || (moleculeMod = import('./molecule.js').catch(() => { moleculeMod = null; throw new Error('non riesco a caricare il disegno delle molecole'); }));
+// e le scene di fisica (blocco ```fisica): controllo, calcoli e anteprima in fisica.js, caricato solo quando serve
+let fisicaMod = null;
+const loadFisica = () => fisicaMod || (fisicaMod = import('./fisica.js').catch(() => { fisicaMod = null; throw new Error('non riesco a caricare il laboratorio di fisica'); }));
+
+// ciò che compare un attimo dopo la chat (un riquadro d'errore) non deve far perdere il fondo della conversazione
+const keepEnd = (box, fn) => {
+  const m = box.closest('.msgs'), end = m && m.scrollHeight - m.scrollTop - m.clientHeight < 60;
+  fn();
+  if (end) m.scrollTop = m.scrollHeight;
+};
+
 function fail(box, err, code, kind) {
   box.className = 'viz viz-err';
-  box.innerHTML = `<b>Non riesco a disegnare questo ${kind === 'grafico' ? 'grafico' : 'schema'}</b>
-    <span>${esc(err.message)}. Chiedi al tutor di correggerlo.</span>
+  box.innerHTML = `<b>Non riesco a disegnare ${kind === 'grafico' ? 'questo grafico' : kind === 'circuito' ? 'questo circuito' : kind === 'molecola' ? 'questa molecola' : kind === 'fisica' ? 'questa scena' : 'questo schema'}</b>
+    <span>${esc(err.message)}. Chiedi al tutor di ${kind === 'molecola' || kind === 'fisica' ? 'correggerla' : 'correggerlo'}.</span>
     <details><summary>Vedi la descrizione</summary><pre><code>${esc(code)}</code></pre></details>`;
 }
 
@@ -407,11 +424,18 @@ const fileName = (title, ext) => `${(title || 'grafico').replace(/[^\p{L}\p{N} _
 async function onBar(e, box, o) {
   const dl = e.target.closest('[data-viz-dl]'), sv = e.target.closest('[data-viz-save]');
   if ((!dl && !sv) || !box._export) return;
-  const btn = dl || sv;
-  if (btn.disabled) return;
+  return figureAction(dl ? 'dl' : 'save', box, o, dl || sv);
+}
+
+// Scarica o Salva nei materiali: per i grafici e i disegni della chat e per il circuito nel laboratorio del tutor
+// (target ha _title e _export, che restituisce il file: PNG per grafici e disegni, SVG per gli schemi dei circuiti)
+export async function figureAction(which, target, o, btn) {
+  if (!target?._export || btn.disabled) return;
   btn.disabled = true;
+  const dl = which === 'dl';
   try {
-    const { blob, ext } = await box._export();
+    const { blob, ext } = await target._export();
+    const box = target;
     if (dl) {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob); a.download = fileName(box._title, ext); a.click();
@@ -420,10 +444,12 @@ async function onBar(e, box, o) {
       return;
     }
     const day = new Date().toLocaleDateString('it-IT', { day: 'numeric', month: 'short' });
-    const qs = new URLSearchParams({ course_id: o.courseId, topic_id: '', title: `${box._title} (tutor, ${day})`, origin: 'tutor' });
-    const r = await api('upload?' + qs, { method: 'POST', raw: blob, headers: { 'X-Filename': encodeURIComponent(fileName(box._title, ext)), 'X-Mime': 'image/png' } });
+    // la conversazione del tutor aperta in quel momento: il file la ricorda e la riapre («Creati dal tutor»)
+    const qs = new URLSearchParams({ course_id: o.courseId, topic_id: '', title: `${box._title} (tutor, ${day})`, origin: 'tutor', conversation_id: convAperte[o.courseId] || '' });
+    const r = await api('upload?' + qs, { method: 'POST', raw: blob, headers: { 'X-Filename': encodeURIComponent(fileName(box._title, ext)), 'X-Mime': /svg$/.test(ext) ? 'image/svg+xml' : /json$/.test(ext) ? 'application/json' : 'image/png' } });
     S.materials.push(r); changed('materials');
-    btn.innerHTML = `${I.check} Salvato nei materiali`;
+    btn.innerHTML = btn.classList.contains('icon-btn') ? I.check : `${I.check} Salvato nei materiali`;
+    btn.title = 'Salvato nei materiali';
     toast('Salvato nei materiali, tra i «Creati dal tutor» ✓');
   } catch (err) {
     btn.disabled = false;
@@ -431,9 +457,39 @@ async function onBar(e, box, o) {
   }
 }
 
-// trasforma i blocchi ```grafico e ```svg già scritti da md() in grafici e disegni veri
+// trasforma i blocchi ```grafico, ```svg, ```circuito, ```molecola e ```fisica già scritti da md() in grafici e disegni veri
 export function hydrate(root, o = {}) {
   root.querySelectorAll('pre.viz-src').forEach(pre => {
+    if (pre.dataset.viz === 'circuito') {
+      // un circuito: intestazione, schema e i soliti pulsanti (nel laboratorio del tutor diventa una scheda compatta)
+      const code = pre.textContent, box = document.createElement('figure');
+      box.className = 'viz circ';
+      box.innerHTML = `<div class="circ-head"></div><div class="circ-draw">Disegno il circuito…</div>${toolbar(o)}`;
+      box.addEventListener('click', e => onBar(e, box, o));
+      pre.replaceWith(box);
+      loadCircuit().then(m => m.drawCircuit(box, code, o)).catch(err => keepEnd(box, () => fail(box, err, code, 'circuito')));
+      return;
+    }
+    if (pre.dataset.viz === 'molecola') {
+      // una molecola: intestazione, struttura 2D, scheda informazioni e i soliti pulsanti
+      const code = pre.textContent, box = document.createElement('figure');
+      box.className = 'viz mol';
+      box.innerHTML = `<div class="mol-head"></div><div class="mol-draw">Disegno la molecola…</div>${toolbar(o)}`;
+      box.addEventListener('click', e => onBar(e, box, o));
+      pre.replaceWith(box);
+      loadMolecule().then(m => m.drawMolecule(box, code, o)).catch(err => keepEnd(box, () => fail(box, err, code, 'molecola')));
+      return;
+    }
+    if (pre.dataset.viz === 'fisica') {
+      // una scena di fisica: intestazione, anteprima con le forze, dati e verifica (nel laboratorio del tutor si anima)
+      const code = pre.textContent, box = document.createElement('figure');
+      box.className = 'viz fis';
+      box.innerHTML = `<div class="fis-head"></div><div class="fis-prev">Preparo la scena…</div>${toolbar(o)}`;
+      box.addEventListener('click', e => onBar(e, box, o));
+      pre.replaceWith(box);
+      loadFisica().then(m => m.drawFisica(box, code, o)).catch(err => keepEnd(box, () => fail(box, err, code, 'fisica')));
+      return;
+    }
     const kind = pre.dataset.viz === 'grafico' ? 'grafico' : 'svg', code = pre.textContent;
     let is3d = false;
     try { is3d = kind === 'grafico' && JSON.parse(code).tipo === '3d'; } catch { }
@@ -444,13 +500,23 @@ export function hydrate(root, o = {}) {
     pre.replaceWith(box);
     (kind === 'grafico' ? drawPlot(box, code, o) : drawSvg(box, code)).catch(err => fail(box, err, code, kind));
   });
+  // i blocchi di codice delle chat di un esame: sotto, «Apri nel laboratorio» (il CSS lo mostra solo nei tutor con il
+  // Laboratorio codice acceso, .tutor.lab-k; il clic lo gestisce studio.js con codelab.js)
+  if (o.courseId) root.querySelectorAll('pre[data-lang]').forEach(pre => {
+    if (!CODE_LANG.has(pre.dataset.lang) || pre.nextElementSibling?.classList.contains('code-bar')) return;
+    pre.insertAdjacentHTML('afterend', `<div class="code-bar"><button type="button" class="btn ghost sm" data-code-block title="Copia questo codice nell'editor del laboratorio">${I.code} Apri nel laboratorio</button></div>`);
+  });
 }
+const CODE_LANG = new Set(['python', 'py', 'python3', 'c', 'h', 'cpp', 'c++', 'cc', 'cxx', 'hpp', 'octave', 'matlab']);
 
 // ---------------------------------------------------------------- per le dispense in PDF
 // Un grafico diventa un'immagine chiara su fondo bianco, un disegno resta vettoriale: la stampa li tiene nitidi.
 const blobUrl = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
 export async function printFigure(kind, code) {
   try {
+    if (kind === 'circuito') return (await loadCircuit()).printCircuit(code);
+    if (kind === 'molecola') return (await loadMolecule()).printMolecule(code);
+    if (kind === 'fisica') return (await loadFisica()).printFisica(code);
     if (kind === 'grafico') {
       const spec = parseSpec(code), is3d = spec.tipo === '3d';
       const fig = (is3d ? fig3d : fig2d)(spec, theme(true));
@@ -467,6 +533,6 @@ export async function printFigure(kind, code) {
     const url = await blobUrl(new Blob([text], { type: 'image/svg+xml' }));
     return `<figure class="svg"><img alt="${esc(cap)}" src="${url}" style="width:${Math.min(80, Math.max(40, w / 7.2))}%;aspect-ratio:${w}/${h}"><figcaption>${esc(cap)}</figcaption></figure>`;
   } catch (err) {
-    return `<figure class="err">${kind === 'grafico' ? 'Grafico' : 'Disegno'} non disponibile: ${esc(err.message)}</figure>`;
+    return `<figure class="err">${kind === 'grafico' ? 'Grafico' : kind === 'circuito' ? 'Circuito' : kind === 'molecola' ? 'Molecola' : kind === 'fisica' ? 'Scena di fisica' : 'Disegno'} non disponibile: ${esc(err.message)}</figure>`;
   }
 }
