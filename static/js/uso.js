@@ -1,4 +1,4 @@
-// ============ Utilizzo: quanto usi la Life Suite, giorno per giorno (widget «Utilizzo» della Suite) ============
+// ============ Utilizzo: quanto usi la Life SuiteU, giorno per giorno (widget «Utilizzo» della Suite) ============
 // Il conteggio: ogni 30 secondi, se la pagina è in vista, l'app è sbloccata e l'hai usata negli ultimi 5 minuti (mouse,
 // tastiera, rotella, tocco, scorrimento), il browser lo dice al server (POST /api/uso). Il server conta ogni minuto
 // dell'orologio una volta sola (db.uso_segna): due schede, o il telefono insieme al Mac, non contano il doppio. Con il
@@ -53,7 +53,7 @@ export function utilizzoHTML(d = dati, err = errore) {
     : !d ? '<span>Carico…</span>'
       : vuoto ? '<span>Si conta da oggi, mentre usi l\'app</span>'
         : `<span>Ultimi 30 giorni · <b>${fmtDurata(tot30)}</b></span>`;
-  const etichetta = d ? `Utilizzo della Life Suite: oggi ${fmtDurata(oggiMin)}, ultimi 30 giorni ${fmtDurata(tot30)}` : 'Utilizzo della Life Suite';
+  const etichetta = d ? `Utilizzo della Life SuiteU: oggi ${fmtDurata(oggiMin)}, ultimi 30 giorni ${fmtDurata(tot30)}` : 'Utilizzo della Life SuiteU';
   return `<div class="wg-mh"><span class="sb-ic sb-sm sb-orange" aria-hidden="true">${I.clock}</span><b>Utilizzo</b>${d ? `<span class="wg-mh-r">Oggi ${fmtDurata(oggiMin)}</span>` : ''}</div>
     <div class="uso-corpo" role="img" aria-label="${esc(etichetta)}">
       <div class="uso-gg" aria-hidden="true"><span></span><span>lun</span><span></span><span>mer</span><span></span><span>ven</span><span></span><span></span></div>
@@ -80,7 +80,7 @@ async function carica() {
 const ridisegnaTutti = () => layout().filter(w => w.tipo === 'utilizzo').forEach(w => ridisegna(w.id));
 
 registra('utilizzo', {
-  nome: 'Utilizzo', desc: 'Quanto usi la Life Suite, giorno per giorno', icona: I.clock, colore: 'orange',
+  nome: 'Utilizzo', desc: 'Quanto usi la Life SuiteU, giorno per giorno', icona: I.clock, colore: 'orange',
   misure: ['m'], predefinita: 'm', unico: true, render: () => utilizzoHTML(), carica,
 });
 

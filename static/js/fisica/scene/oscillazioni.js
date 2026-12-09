@@ -6,6 +6,8 @@
 // e lo strappo toglie la componente radiale della velocità.
 import { rad, deg, sgn, trovaTratto, integraVerlet, cerca, interp, ellK } from '../motore.js';
 
+import { fmt } from '../unita.js';
+
 // ================================================================ MOLLA
 export function simMolla(p, variante) {
   const m = p.m, k = p.k, g = p.g, w = Math.sqrt(k / m), Tp = 2 * Math.PI / w;
@@ -260,8 +262,19 @@ export function simOscillatore(p, variante) {
   let T = g > 0 ? Math.log(100) / lento : 4 * T0;
   if (forz) T = (g > 0 ? T : 6 * T0) + 6 * (wf > 0 ? 2 * Math.PI / wf : T0);
   T = Math.min(Math.max(T, 3 * T0), 120);
+  // F14: con una molla molto rigida (centinaia di Hz) e poco smorzamento la scena durava fino a 2 minuti, cioè decine di
+  // migliaia di periodi: i 480 punti dei grafici e i 20.000 passi del lavoro erano meno di uno per periodo (grafici
+  // spezzati, W ed Ed sbagliati). Ora la scena mostra al massimo 150 periodi del moto più rapido, lo dice, e chiede ai
+  // grafici almeno 30 punti per periodo
+  const Tr = Math.min(T0, forz && wf > 0 ? 2 * Math.PI / wf : Infinity), avvisi = [];
+  if (T > 150 * Tr) {
+    const Tpieno = T;
+    T = 150 * Tr;
+    avvisi.push(`Oscillazioni molto rapide: la scena mostra i primi ${fmt(T, 's')}, cioè 150 periodi${g > 0 ? `; il moto si assesta dopo circa ${fmt(Tpieno, 's')}` : ''}.`);
+  }
+  const campioni = Math.min(6000, Math.max(480, Math.ceil(30 * T / Tr)));
   // lavoro della forzante e energia dissipata, cumulati su una griglia fine (Simpson su ogni passo, con il punto medio)
-  const N = 20000, dt = T / N, W = new Float64Array(N + 1), Ed = new Float64Array(N + 1);
+  const N = Math.max(20000, Math.ceil(60 * T / Tr)), dt = T / N, W = new Float64Array(N + 1), Ed = new Float64Array(N + 1);
   let pf = F(0) * v(0), pd = b * v(0) ** 2;
   for (let i = 1; i <= N; i++) {
     const t = i * dt, tm = t - dt / 2, vv = v(t), vm = v(tm), pf1 = F(t) * vv, pd1 = b * vv * vv;
@@ -304,6 +317,6 @@ export function simOscillatore(p, variante) {
     omega_ris: forz && b > 0 ? wr : (forz ? w0 : null),
     A_ris: forz && b > 0 && wr ? F0 / m / Math.hypot(w0 * w0 - wr * wr, 2 * g * wr) : (forz && b > 0 ? F0 / k : null),
   };
-  const avvisi = crescita ? ['Senza smorzamento e con ωf = ω₀ l\'ampiezza cresce senza limite (risonanza): nella realtà qualcosa smorza o si rompe.'] : [];
-  return { T, eventi: [], stato, riep, avvisi, curve, geo: { tipo: 'oscillatore', xmax, l0, b: lato, smorz: b > 0, forz } };
+  if (crescita) avvisi.unshift('Senza smorzamento e con ωf = ω₀ l\'ampiezza cresce senza limite (risonanza): nella realtà qualcosa smorza o si rompe.');
+  return { T, campioni, eventi: [], stato, riep, avvisi, curve, geo: { tipo: 'oscillatore', xmax, l0, b: lato, smorz: b > 0, forz } };
 }

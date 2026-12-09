@@ -3,10 +3,10 @@
 Le prove automatiche (`strumenti/prova-tutto.command`) non possono fare queste cose: usano un'AI finta, un Chrome
 senza schermo e nessun telefono vero. Qui c'è quello che resta da guardare con occhi e dita.
 
-**Dove provare.** Mai sulla Life Suite vera (porta 8790). Apri una copia con dati finti da Terminale:
+**Dove provare.** Mai sulla Life SuiteU vera (porta 8790). Apri una copia con dati finti da Terminale:
 
 ```
-cd ~/Desktop/"claude workspace"/life-suite
+cd ~/percorso/della/life-suite
 PORT=8799 LS_DATA_DIR=/tmp/ls-prova .venv/bin/python server.py
 ```
 
@@ -17,7 +17,7 @@ Alla fine chiudi con Ctrl+C e cancella `/tmp/ls-prova`.
 Spunta ogni riga quando l'hai provata. Le righe con «(bug Xn)» rimandano al problema in `RAPPORTO.md`; quelle della
 sezione 8 (secondo controllo) a `RAPPORTO-2.md`.
 
-## 0. Dopo le correzioni del 2 dicembre (da fare per primi, sulla Life Suite vera dove non serve la copia)
+## 0. Dopo le correzioni del 2 dicembre (da fare per primi, sulla Life SuiteU vera dove non serve la copia)
 - [ ] **Safari sull'iPhone** (C1, S6): Impostazioni → PIN e sicurezza → accendi «Accesso dalla rete», riavvia la Life
       Suite (doppio clic su `avvio-automatico-attiva.command`), poi dal telefono: sblocco con il PIN, una nuova attività,
       una foto o un PDF caricato nei materiali, il Laboratorio codice con Python. Se non ti serve, rispegnilo.
@@ -50,6 +50,14 @@ sezione 8 (secondo controllo) a `RAPPORTO-2.md`.
 - [ ] Esame con Laboratorio circuiti, molecole e codice accesi: chiedi un circuito, una molecola, un programma C con
       input. Si aprono nel laboratorio, i calcoli sono plausibili, «Apri nel laboratorio» funziona.
 - [ ] Il pannello dell'assistente mostra l'uso del piano; dopo il reset delle 5 ore la percentuale torna giusta.
+- [ ] Agenda per l'AI (7 dicembre): chiedi all'Assistente «quando ho le lezioni di fisica 2?»: arriva fino all'ultima
+      lezione in agenda, non solo ai prossimi 14 giorni. Chiedi qualcosa oltre l'orizzonte (es. «cosa ho a giugno?»): dice
+      fin dove vede invece di rispondere «niente».
+- [ ] Piano di studio (con l'AI vera): chiedi al tutor di Fisica 2 un piano, aggiungilo; poi chiedi al tutor di
+      Elettronica un piano: le sessioni stanno negli spazi liberi (Impostazioni → Studio) e non si sovrappongono a quelle
+      di Fisica 2. Se l'AI sbaglia, la scheda dice «si sovrappone a» e «Sposta nel primo spazio libero» funziona.
+- [ ] Ripianifica lo studio (Agenda): aggiungi una lezione sopra una sessione di studio, premi «Ripianifica lo studio»:
+      l'anteprima sposta solo quella, con il motivo; «Applica» la sposta, «Annulla» nella notifica la rimette.
 
 ## 2. Telefono (iPhone, Safari, sulla rete di casa)
 - [ ] Senza PIN nella copia: la pagina dice di impostare il PIN dal Mac.
@@ -79,7 +87,7 @@ sezione 8 (secondo controllo) a `RAPPORTO-2.md`.
 - [ ] Doppio clic veloce su «Elimina» e su «Ripristina» del cestino: nessun doppione e nessun file perso (bug D10).
 
 ## 5. Sicurezza (solo sulla copia di prova)
-- [ ] Nella Life Suite vera guarda in Impostazioni → PIN e sicurezza se il PIN è impostato. **Se non lo è, i bug
+- [ ] Nella Life SuiteU vera guarda in Impostazioni → PIN e sicurezza se il PIN è impostato. **Se non lo è, i bug
       C1–C3 sono già raggiungibili da qualsiasi sito aperto sul Mac**: imposta un PIN finché non sono corretti.
 - [ ] Impostazioni di Sistema → Rete → Firewall: Python accetta connessioni in entrata? Da un'altra rete (hotspot del
       telefono) `http://<ip del Mac>:8790` risponde? (bug S6)
@@ -184,3 +192,68 @@ devono andare bene. Sulla copia di prova, salvo dove è scritto «servizio vero�
 - [ ] AI vera, una richiesta: uno screenshot di un esercizio incollato con Cmd+V; il tutor lo legge e risponde su quello.
 - [ ] Un PDF di qualche pagina allegato all'assistente: lo riassume; il messaggio dopo («e la pagina 2?») dice di
       riallegarlo invece di inventare.
+
+**Claude e modelli locali (7 dicembre 2026)**
+- [ ] Con l'app Ollama aperta: Impostazioni → Intelligenza artificiale mostra «● acceso · 2 modelli»; «Flashcard» su
+      «Qwen 3.5 4B · locale» → genera flashcard da un argomento: arrivano, e in `ollama ps` compare il 4B.
+- [ ] Wi-Fi spento, una domanda al tutor: risponde Qwen con «Risposta di Qwen 3.5 9B (locale): Claude non era
+      disponibile, manca la connessione a internet» e l'indicatore dice «Locale (offline)». Se invece compare un errore,
+      copia il messaggio: è un testo di Claude Code che l'app non riconosce ancora (MOTIVI_CLAUDE in ai.py).
+- [ ] Wi-Fi riacceso, «Riprova Claude»: la domanda dopo risponde Claude (etichetta «Sonnet · medio»).
+- [ ] «Chat del tutor» su Qwen 3.5 9B con «Ragiona» acceso: un esercizio di fisica. Sopra la risposta compare
+      «Sta ragionando…» e poi il riquadro «Ragionamento» chiuso; la risposta non contiene il ragionamento. Con «Ragiona»
+      spento la risposta arriva prima e senza riquadro.
+- [ ] Chat su Qwen 3.5 9B, allegato un PDF vero di qualche pagina (es. le slide di una lezione): «cosa dice a pagina 2?»
+      risponde su quella pagina.
+- [ ] Allegato un PDF scansionato (solo immagini): compare «Il PDF «…» è una scansione senza testo…» e nessuna risposta.
+      Con lo stesso PDF tra i materiali scelti dell'esame la risposta arriva e in fondo dice che non l'ha potuto leggere.
+- [ ] «Tieni il modello in memoria» su «Toglilo subito»: dopo una risposta, `ollama ps` in Terminale non mostra più il
+      modello; su «30 minuti» resta con «30 minutes from now».
+
+## Google Gemini (fase 1, 7 dicembre 2026): con una chiave gratuita vera, poche richieste
+
+- [ ] Impostazioni → Intelligenza artificiale → «Aggiungi una chiave di Google Gemini»: incolla una chiave sbagliata
+      (es. cambia l'ultima lettera) e «Prova la chiave» → «La chiave di Gemini non è valida…», e non si salva. Con la
+      chiave giusta → «Chiave salvata ✓ ···» con gli ultimi 4 caratteri e il menu «Modello predefinito di Gemini» con i
+      modelli della tua chiave (un Flash segnato «proposto»). Se i nomi o il Flash proposto sembrano strani, annotalo.
+- [ ] «Flashcard» su un modello Gemini Flash → genera 5 flashcard: arrivano, con le formule impaginate.
+- [ ] «Chat del tutor» su Gemini Flash, sforzo «alto»: un esercizio di fisica. Sopra la risposta compare il riquadro
+      «Ragionamento»; sotto, «Gemini … · alto». Se invece compare un errore sul livello di ragionamento, copialo.
+- [ ] Una risposta lunga (es. «spiegami in dettaglio…») e «Ferma» dopo poche righe: il testo si ferma subito.
+- [ ] Wi-Fi spento, una domanda al tutor su Gemini: «Gemini non è raggiungibile: controlla la connessione a internet».
+
+## Google Gemini (fase 2): primo collegamento, privacy, riserve
+
+- [ ] Togli la chiave di Gemini (Impostazioni → Gemini → «Rimuovi la chiave»). In «Modello per attività» scegli
+      «Collega Gemini con la tua chiave…» su Flashcard: compare «Prima di usare Gemini» → «Ho capito», poi i 3 passi.
+      «Apri Google AI Studio» apre la pagina delle chiavi; incollata la chiave compare «Collegato ✓» e Flashcard passa a
+      Gemini Flash. I disegni si vedono bene anche con il tema scuro e sul telefono.
+- [ ] La finestra della privacy non ricompare scegliendo Gemini una seconda volta.
+- [ ] «La mia chiave è del piano a pagamento» acceso: spariscono l'avviso sotto la scheda del fornitore, quello nel
+      riquadro di Gemini e «piano gratuito» nell'etichetta della chat. Spento: tornano.
+- [ ] «Prima prova» Gemini Flash, «Poi prova» Qwen 3.5 9B; Wi-Fi spento, una domanda al tutor su Claude: risponde
+      Qwen, e sotto la risposta compaiono sia Claude sia Gemini con il motivo.
+
+## Google Gemini (fase 3): PDF e immagini interi, compatibilità con tutta l'app
+
+Con la chiave gratuita vera, circa 15 richieste in tutto (per non finire il limite del giorno). Su ogni risposta
+guarda che formule, disegni e blocchi siano come con Claude; se qualcosa esce come testo grezzo (es. il JSON di un
+blocco, una formula con i `$` visibili), copia la risposta: servirà per aggiungere al prompt delle istruzioni solo
+per Gemini, che oggi non ci sono perché le prove con il Gemini finto non ne hanno avuto bisogno.
+
+- [ ] Tutor di un esame con Gemini Flash: allega una **foto** di un esercizio scritto a mano → la risposta parla
+      dell'esercizio giusto.
+- [ ] Allega un **PDF scansionato** (solo immagini): Gemini lo legge (con Ollama invece l'app lo rifiuta).
+- [ ] Allega una **GIF** → il messaggio non parte: «… è una GIF, che Gemini non legge…».
+- [ ] Allega quattro o cinque PDF grandi (oltre 13 MB in tutto) → «Gli allegati sono troppo grandi per Gemini…».
+- [ ] «Materiali da usare»: scegli un PDF con figure → la risposta cita una figura o una tabella del PDF.
+- [ ] Una domanda che chiede formule (es. «spiegami la serie di Taylor di $e^x$»): formule impaginate.
+- [ ] Laboratorio circuiti acceso: «disegnami un partitore di tensione» → circuito disegnato.
+- [ ] Laboratorio molecole acceso: «disegna la molecola dell'ammoniaca» → molecola disegnata.
+- [ ] Laboratorio fisica acceso: «un blocco su un piano inclinato a 30°» → la scena al centro.
+- [ ] «Fammi un grafico di $\sin x$ e $\cos x$» → grafico; «uno schema a blocchi del ciclo di Carnot» → disegno svg.
+- [ ] Assistente con Gemini: «aggiungi un ripasso di Analisi domani alle 10» → proposta con «Aggiungi».
+- [ ] Quiz, Flashcard e Mappa con Gemini (una ciascuno): si generano e le formule sono impaginate.
+- [ ] «Dispensa PDF» con Gemini: la dispensa si scrive e «Crea il PDF» la salva tra i materiali.
+- [ ] Impostazioni → Guide → «Collegare Google Gemini» si apre; nella procedura in 3 passi «Guida completa» apre la
+      stessa guida.

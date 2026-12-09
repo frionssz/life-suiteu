@@ -78,7 +78,7 @@ def page(course, title, fragment):
 <body><header class="cover">
   <div class="kicker"><span>{html.escape(name)}</span><span>Dispensa</span></div>
   <h1>{html.escape(title)}</h1>
-  <div class="byline">Scritta dal tutor AI della Life Suite · {when}</div>
+  <div class="byline">Scritta dal tutor AI della Life SuiteU · {when}</div>
 </header>
 <main class="doc">{body}</main></body></html>"""
 

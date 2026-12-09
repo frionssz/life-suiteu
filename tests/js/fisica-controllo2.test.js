@@ -108,6 +108,29 @@ prova('[BUG] vista 3D: cambiando i parametri le geometrie della scena di prima v
   } finally { THREE.BufferGeometry.prototype.dispose = orig; host.remove(); }
 });
 
+prova('vista 3D: i materiali condivisi di mat() non si liberano a ogni ricostruzione, e si liberano alla chiusura', async () => {
+  const THREE = await import('three');
+  const { creaVista3d } = await import('/js/fisica/vista3d.js');
+  const { SCENE3D } = await import('/js/fisica/disegni3d.js');
+  const liberati = new Set(), orig = THREE.Material.prototype.dispose;
+  THREE.Material.prototype.dispose = function (...a) { liberati.add(this); return orig.apply(this, a); };
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;left:0;top:0;width:480px;height:320px';
+  document.body.appendChild(host);
+  try {
+    const v = creaVista3d(host);
+    if (v.failed) return;
+    let condiviso = null;
+    const b = sceltaDiBase(cat, 'piano_inclinato'), m = simula(b);
+    const costruttore = (ctx, ...r) => { condiviso = ctx.mat('#123456'); return SCENE3D.piano_inclinato(ctx, ...r); };
+    for (let i = 0; i < 5; i++) v.mostra(b, m, costruttore, { forze: true }, null, { tieni: true });
+    vero(liberati.size > 0, 'nessun materiale della scena di prima è stato liberato');
+    vero(!liberati.has(condiviso), 'un materiale di mat() è stato liberato mentre la scena nuova lo usa');
+    v.dispose();
+    vero(liberati.has(condiviso), 'alla chiusura i materiali condivisi restano nella memoria della scheda grafica');
+  } finally { THREE.Material.prototype.dispose = orig; host.remove(); }
+});
+
 // ---------------------------------------------------------------- verifiche analitiche delle scene corrette (gruppo 1)
 import { integraRK4 } from '/js/fisica/motore.js';
 const GG = 6.6743e-11;
@@ -234,4 +257,69 @@ prova('confronto con il tutor (corretto): interi tondi all\'1 %, decimali a mezz
   uguale([c('10 m', 14.9), c('10 m', 10.04), c('100 m', 149), c('100 m', 100.6), c('3000 m', 3020), c('3000 m', 3040)], ['diverso', 'ok', 'diverso', 'ok', 'ok', 'diverso']);
   uguale([c('15 m', 14.9), c('14,9 m', 14.93), c('1,5 m', 1.469), c('3,2 m', 2.78), c('2·10³ m', 2400), c('1,2e3 m', 1260)], ['ok', 'ok', 'ok', 'diverso', 'ok', 'diverso']);
   uguale([c('0 m', 0), c('0 m', 0.4)], ['ok', 'diverso']);
+});
+
+// ---------------------------------------------------------------- gruppo C (F13, F14, F15), contro le soluzioni esatte
+import { campiona } from '/js/fisica/motore.js';
+
+prova('giro della morte con rampa altissima (h/R = 50.000): arriva in fondo, tempi e velocità esatti, nessun avviso', () => {
+  for (const corpo of ['blocco', 'sfera']) {
+    const p = { R: 0.01, h: 500, m: 0.5, g: 9.81, corpo }, k = corpo === 'sfera' ? 2 / 5 : 0;
+    const { m, ms } = con('giro_della_morte', 'rampa', p);
+    // rampa a 45°: a = g·sin45/(1+k) costante, lunga h/sin45; poi il piano lungo 0,6 R a velocità vb = √(2gh/(1+k))
+    const a = p.g * Math.SQRT1_2 / (1 + k), Lr = p.h / Math.SQRT1_2, vb = Math.sqrt(2 * p.g * p.h / (1 + k));
+    const tIn = Math.sqrt(2 * Lr / a) + 0.6 * p.R / vb;
+    uguale(m.avvisi, [], `${corpo}: avvisi`);
+    const ev = n => m.eventi.find(e => e.testo.startsWith(n));
+    vero(ev('entra') && ev('in cima') && ev('esce'), `${corpo}: eventi ${JSON.stringify(m.eventi.map(e => e.testo))}`);
+    vicino(ev('entra').t, tIn, 1e-9 * tIn, `${corpo}: ingresso nell'anello`);
+    vicino(m.riep.v_basso, vb, 1e-9 * vb, `${corpo}: v nel punto più basso`);
+    const vc = Math.sqrt(vb * vb - 4 * p.g * p.R / (1 + k));
+    vicino(m.stato(ev('in cima').t).val.v, vc, 1e-6 * vc, `${corpo}: v in cima (simulata)`);
+    vicino(m.riep.v_cima, vc, 1e-9 * vc, `${corpo}: v in cima (riepilogo)`);
+    vicino(m.stato(m.T).val.v, vb, 1e-6 * vb, `${corpo}: v all'uscita (di nuovo a quota zero)`);
+    vero(m.T > ev('esce').t, `${corpo}: la scena finisce dopo l'uscita`);
+    vero(ms < 4000, `${corpo}: calcolo in ${ms.toFixed(0)} ms`);
+  }
+  // le scene di sempre restano come prima: h = 3R e il lancio a 8 m/s
+  for (const [v, extra] of [['rampa', {}], ['lanciato', {}]]) {
+    const { m } = con('giro_della_morte', v, extra);
+    uguale(m.avvisi, [], `${v} di base: avvisi`);
+    vero(m.eventi.length >= 1, `${v} di base: eventi`);
+  }
+});
+
+prova('oscillatore con molla molto rigida e poco smorzamento: 150 periodi, lo dice, grafici fitti, energia che torna', () => {
+  for (const [variante, extra] of [['smorzato', { m: 0.01, k: 20000, b: 0.001, x0: 0.1, v0: 0 }], ['forzato', { m: 0.01, k: 20000, b: 0.001, F0: 1, omega_f: 3000, x0: 0.1, v0: 0 }]]) {
+    const { m } = con('oscillatore', variante, extra);
+    const w0 = Math.sqrt(extra.k / extra.m), T0 = 2 * Math.PI / w0, Tr = Math.min(T0, extra.omega_f ? 2 * Math.PI / extra.omega_f : Infinity);
+    vero(m.T <= 150 * Tr * (1 + 1e-12), `${variante}: la scena dura ${m.T} s, cioè ${(m.T / Tr).toFixed(0)} periodi`);
+    vero(m.avvisi.some(a => a.startsWith('Oscillazioni molto rapide')), `${variante}: avviso ${JSON.stringify(m.avvisi)}`);
+    const camp = campiona(m);
+    vero(camp.t.length / (m.T / Tr) >= 24, `${variante}: ${(camp.t.length / (m.T / Tr)).toFixed(1)} punti per periodo nei grafici`);
+    // bilancio dell'energia: K + Uel = E0 + W − Ed, a metà e alla fine
+    for (const t of [m.T / 2, m.T]) {
+      const E = m.stato(t).E, E0 = m.riep.E0;
+      vicino(E.K + E.Uel - (E0 + (E.W || 0) - E.Ed), 0, 1e-6 * E0, `${variante}: bilancio a t = ${t}`);
+    }
+    if (variante === 'smorzato') {
+      // x(t) = e^(−γt)·(x0·cos ωd t + (γ x0/ωd)·sin ωd t)
+      const g = extra.b / (2 * extra.m), wd = Math.sqrt(w0 * w0 - g * g), t = m.T;
+      vicino(m.stato(t).val.x, Math.exp(-g * t) * (0.1 * Math.cos(wd * t) + g * 0.1 / wd * Math.sin(wd * t)), 1e-9, 'x alla fine');
+    }
+  }
+  // la scena di base non cambia: nessun avviso e i soliti 480 punti
+  const { m } = con('oscillatore', 'smorzato', {});
+  uguale(m.avvisi, [], 'scena di base: avvisi');
+  uguale(campiona(m).t.length >= 481 && campiona(m).t.length < 490, true, 'scena di base: punti dei grafici');
+});
+
+prova('momento angolare, due dischi: I2 è il disco 2 (½M₂R₂²), la somma è I_tot, e il confronto col tutor lo dà giusto', () => {
+  const d = leggiBlocco({ scena: 'momento_angolare', variante: 'dischi', parametri: { M1: 2, R1: 0.3, omega1: 10, M2: 1, R2: 0.2, omega2: 0 },
+    risultati: { I1: '0,09 kg·m²', I2: '0,02 kg·m²', I_tot: '0,11 kg·m²', omega_f: '8,18 rad/s' } }, cat);
+  const m = simula(d);
+  vicino(m.riep.I1, 0.09, 1e-12, 'I1 = ½·2·0,3²'); vicino(m.riep.I2, 0.02, 1e-12, 'I2 = ½·1·0,2²'); vicino(m.riep.I_tot, 0.11, 1e-12, 'I_tot');
+  vicino(m.riep.omega_f, 0.9 / 0.11, 1e-12, 'ωf = I1 ω1 / (I1 + I2)');
+  uguale(confronta(d.risultati, m.riep, d.sc).map(r => r.stato), ['ok', 'ok', 'ok', 'ok'], 'confronto');
+  vero(cat.scene.get('momento_angolare').grandezze.I_tot, 'I_tot nel catalogo (lo legge anche il tutor)');
 });

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Life Suite - doppio clic per avviare il server locale e aprire la pagina.
+# Life SuiteU - doppio clic per avviare il server locale e aprire la pagina.
 cd "$(dirname "$0")" || exit 1
 
 if [ ! -x ".venv/bin/python" ]; then
@@ -10,7 +10,7 @@ fi
 
 PORT="${PORT:-8790}"
 if lsof -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
-  echo "La Life Suite è già in esecuzione."
+  echo "La Life SuiteU è già in esecuzione."
   open "http://localhost:$PORT"
   exit 0
 fi

@@ -1,4 +1,4 @@
-/* ============ Life Suite · pulito, con i colori di prima ============ */
+/* ============ Life SuiteU · pulito, con i colori di prima ============ */
 /* Una via di mezzo tra il design pulito a colori pieni e lo stile Apple con il vetro:
    - sfondo con la sfumatura morbida dei colori del tema, ferma (niente macchie che si muovono né grana);
    - pannelli bianchi appena trasparenti, con un velo di vetro e un'ombra morbida;
@@ -3624,12 +3624,41 @@ figure.fis-err{padding:12px;border-radius:14px;background:color-mix(in srgb,var(
 .tutor .chips .model-sel.mini{background-color:var(--card-solid);box-shadow:inset 0 0 0 1px var(--hair)}
 /* sotto ogni risposta: il modello usato, in piccolo */
 .msg-model{margin-top:7px;font-size:10.5px;font-weight:600;letter-spacing:.01em;color:var(--ink-3);opacity:.85}
+.msg-model.riserva{color:var(--warn);opacity:1;line-height:1.45}
+/* il ragionamento di un modello locale: chiuso di base, sopra la risposta */
+.msg-think{margin:0 0 8px;border-radius:10px;background:var(--fill);font-size:12.5px}
+.msg-think summary{cursor:pointer;padding:6px 10px;font-weight:600;color:var(--ink-3);list-style:none;display:flex;align-items:center;gap:6px}
+.msg-think summary::-webkit-details-marker{display:none}
+.msg-think summary::before{content:"›";display:inline-block;transition:transform .15s;font-size:14px;line-height:1}
+.msg-think[open] summary::before{transform:rotate(90deg)}
+.msg-think-t{padding:2px 12px 10px;white-space:pre-wrap;color:var(--ink-2);line-height:1.5;max-height:320px;overflow:auto;overflow-wrap:anywhere}
+/* l'indicatore «Claude» / «Locale (offline)» nel pannello del tutor e dell'assistente */
+.ai-stato-box{display:inline-flex;align-items:center;gap:6px;flex:none}
+.model-box .ai-stato-box{flex:1 1 100%}
+.ai-stato{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;padding:3px 9px 3px 7px;border-radius:99px;background:var(--fill);color:var(--ink-2);white-space:nowrap}
+.ai-stato::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.ai-stato.ok{color:var(--good)}
+.ai-stato.loc{color:var(--accent)}
+.ai-stato.gem{color:#3b7be8}
+.gm-box{display:flex;flex-direction:column;gap:8px}
+.gm-stato{font-size:12.5px;line-height:1.45}
+.gm-stato.ok{color:var(--good)}
+.gm-stato.ko{color:var(--bad)}
+.ai-stato.warn{color:var(--warn)}
+.ai-stato.bad{color:var(--bad)}
+.ai-riprova{border:0;background:none;padding:2px 4px;font:inherit;font-size:11px;font-weight:600;color:var(--accent);cursor:pointer;text-decoration:underline;text-underline-offset:2px;white-space:nowrap}
 /* Impostazioni → Intelligenza artificiale → Modello per attività */
 .tk-head,.tk-row{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1.3fr) minmax(0,.9fr);gap:8px;align-items:center}
 .tk-head{padding:0 2px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
 .tk-row{padding:7px 2px;border-top:1px solid var(--hair)}
 .tk-n{font-size:13.5px;font-weight:600;min-width:0}
 .tk-row .in{padding:8px 10px;font-size:13px}
+.tk-loc{text-align:center;font-size:13px}
+.tk-think{display:flex;align-items:center;justify-content:center;gap:7px;font-size:13px;font-weight:600;color:var(--ink-2);cursor:pointer}
+.tk-think input{accent-color:var(--accent);width:16px;height:16px;margin:0}
+.s-ostato-box{display:flex;flex-direction:column;gap:6px;font-size:12.5px;font-weight:600;color:var(--ink-2)}
+#s-ostato{font-size:13px;font-weight:500;padding:9px 0}
+.tk-warn{grid-column:1/-1;font-size:11.5px;font-weight:500;color:var(--warn,#c2410c);line-height:1.4}
 @media (max-width:640px){
   .tk-head{display:none}
   .tk-row{grid-template-columns:minmax(0,1.9fr) minmax(0,1fr)}
@@ -3681,3 +3710,93 @@ figure.fis-err{padding:12px;border-radius:14px;background:color-mix(in srgb,var(
   .composer textarea{min-height:40px;padding:10px 13px;border-radius:20px}
   .att-list{padding:6px 10px 0}
 }
+
+/* ---------- Impostazioni → Studio: fasce di studio per giorno, periodi liberi ---------- */
+.st-giorni{display:flex;flex-direction:column;gap:6px}
+.st-giorno{display:grid;grid-template-columns:96px 1fr;gap:10px;align-items:center;padding:6px 0;border-bottom:.5px solid var(--hair)}
+.st-giorno:last-child{border-bottom:none}
+.st-fasce{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.st-fascia,.st-periodo{display:inline-flex;gap:4px;align-items:center;background:var(--fill);border-radius:12px;padding:3px 4px 3px 6px}
+.st-fascia .in,.st-periodo .in{width:auto;min-width:0;padding:5px 6px;height:32px}
+.st-periodo{display:flex;align-self:flex-start;flex-wrap:wrap}
+.st-libero{font-size:13px;margin-right:4px}
+@media (max-width:560px){.st-giorno{grid-template-columns:1fr;gap:4px}}
+/* le schede delle azioni proposte dall'AI: sovrapposizioni con l'agenda */
+.act-warn{flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:12.5px;line-height:1.4;color:var(--ink-2);background:color-mix(in srgb,var(--warn,#f59e0b) 14%,transparent);border:1px solid color-mix(in srgb,var(--warn,#f59e0b) 45%,transparent);border-radius:10px;padding:6px 8px}
+.act-warn b{color:var(--ink)}
+.act-warn.ok{background:color-mix(in srgb,var(--good) 12%,transparent);border-color:color-mix(in srgb,var(--good) 40%,transparent)}
+.act{flex-wrap:wrap}
+/* Agenda → «Ripianifica lo studio»: anteprima prima → dopo */
+.rp-opt{margin:10px 0}
+.rp-sum{margin:6px 0 10px;font-size:14px}
+.rp-list{display:flex;flex-direction:column;gap:6px}
+.rp-row{display:flex;flex-direction:column;gap:3px;padding:9px 12px;border-radius:12px;background:var(--chip);box-shadow:inset 0 0 0 .5px var(--hair);font-size:13px}
+.rp-t{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.rp-when{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.rp-arrow{color:var(--ink-3)}
+
+/* ---- Google Gemini: avviso sulla privacy e primo collegamento guidato (gemini.js) ---- */
+.gm-privacy{border-left:3px solid var(--warn)}
+.gm-privacy-breve{margin:-2px 2px 6px;font-size:12px;line-height:1.45;color:var(--ink-2)}
+.gm-conferma p{margin:0 0 10px;line-height:1.5}
+.gm-conferma ul{margin:0 0 10px;padding-left:20px;line-height:1.5}
+.gm-proc{display:flex;flex-direction:column;gap:14px}
+.gm-passi{display:flex;gap:8px;margin:0;padding:0;list-style:none;flex-wrap:wrap}
+.gm-passi li{display:flex;align-items:center;gap:7px;padding:6px 12px 6px 6px;border-radius:99px;background:var(--fill);font-size:12.5px;font-weight:600;color:var(--ink-2);cursor:pointer}
+.gm-passi li span{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--card-solid);font-size:12px}
+.gm-passi li.on{background:var(--accent);color:var(--accent-ink)}
+.gm-passi li.on span{color:var(--accent)}
+.gm-passi li.fatto span{background:var(--good);color:#fff}
+.gm-corpo{display:grid;grid-template-columns:minmax(150px,220px) 1fr;gap:18px;align-items:start}
+.gm-figura svg{width:100%;height:auto;display:block}
+.gm-testo h3{margin:0 0 8px;font-size:16px}
+.gm-testo p,.gm-testo ol{margin:0 0 10px;line-height:1.5}
+.gm-testo ol{padding-left:20px}
+.gm-attenzione{padding:8px 10px;border-radius:var(--r-sm);background:var(--fill);border-left:3px solid var(--bad)}
+.gm-gratis{padding:10px 12px;border-radius:var(--r-md);background:var(--fill)}
+.gm-gratis summary{cursor:pointer;font-weight:700;font-size:13.5px}
+.gm-gratis p{margin:8px 0 0;line-height:1.5;font-size:13px}
+.gm-piede{margin:0;font-size:12px;line-height:1.5}
+.gs-carta{fill:var(--card-solid);stroke:var(--stroke);stroke-width:1.5}
+.gs-barra{fill:var(--fill)}
+.gs-p1{fill:#ff5f57}.gs-p2{fill:#febc2e}.gs-p3{fill:#28c840}
+.gs-campo{fill:var(--fill);stroke:var(--stroke)}
+.gs-riga{fill:var(--ink-3);opacity:.55}.gs-riga2{fill:var(--ink-3);opacity:.3}
+.gs-bott{fill:var(--accent)}
+.gs-tbott{fill:var(--accent-ink);font:700 10px var(--font)}
+.gs-cursore{fill:var(--ink)}
+.gs-chiave{stroke:var(--accent)}
+.gs-codice{fill:var(--ink-2);font:600 11px var(--mono)}
+.gs-icona{fill:none;stroke:var(--accent-ink);stroke-width:1.8}
+.gs-etichetta{fill:var(--ink-2);font:600 10px var(--font)}
+.gs-verde{fill:var(--good)}
+.gs-ok{fill:var(--good)}
+@media (max-width:640px){
+  .gm-corpo{grid-template-columns:1fr}
+  .gm-figura{max-width:220px}
+}
+
+/* Controllo 2, gruppo D (I8, I9): sul telefono i campi hanno il corpo a 16 px (sotto, Safari su iPhone ingrandisce la
+   pagina toccandoli) e le zone da toccare sono almeno 32 px, anche allargando solo l'area che risponde (::after) dove il
+   disegno deve restare com'è. Vale sotto gli 860 px e con il tocco. */
+@media (max-width:860px),(pointer:coarse){
+  .sk-tools :is(input,select,textarea),.sk-sel select.in,.sk-tagin,.pz-title,.pz-course,
+  .pz-top :is(input,select),.pz-side :is(input,select,textarea),.fis-pannello :is(input,select,textarea),.fis-num,.fis-vel,.fis-sel{font-size:16px}
+  .fis-par-r{grid-template-columns:minmax(0,1fr) 92px 34px}
+  /* collegamenti e tag delle schede */
+  .sk-lk button,.sk-chip button{position:relative}
+  .sk-lk button::after,.sk-chip button::after{content:"";position:absolute;inset:-6px}
+  .sk-lk .sk-lk-t{min-height:32px}
+  /* periodi del grafico della borsa: più larghi, e alti 32 px per il tocco */
+  :is(.bs-per,.bs-grafico.m .bs-per) button{position:relative;padding-left:11px;padding-right:11px}
+  :is(.bs-per,.bs-grafico.m .bs-per) button::after{content:"";position:absolute;inset:-8px 0}
+  /* righe dei titoli (anche nei widget piccoli: l'elenco scorre) */
+  .bs-list .bs-row,.wg-grid[data-kind="telefono"] .bs-list.m .bs-row{min-height:32px}
+  /* icone del laboratorio di fisica */
+  .fis-scena .icon-btn,.fis-pannello .icon-btn{width:34px;height:34px}
+  /* puntine dei palazzi */
+  .pz-pin::after{content:"";position:absolute;inset:-9px;border-radius:50%}
+}
+
+/* I13: le schermate a tutto schermo ricevono il focus (isolaSchermata): niente riquadro attorno a tutto lo schermo */
+.modal-wrap:focus,.wsheet-wrap:focus{outline:none}

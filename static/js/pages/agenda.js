@@ -4,6 +4,7 @@ import { $, $$, esc, I, today, parse, iso, addDays, mondayOf, GIORNI, GIORNI_BRE
 import { eventForm, eventView } from '../forms.js';
 import { goalProgress } from './suite.js';
 import { eventCard, handleEventClick } from '../components.js';
+import { apriRipianifica } from '../ripianifica.js';
 
 const st = { mode: 'mese', anchor: today(), sel: today(), q: '', hidden: new Set(JSON.parse(localStorageGet('ls_hidden_cats') || '[]')) };
 function localStorageGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
@@ -116,6 +117,7 @@ export function render(view) {
         <h2>${headerTitle()}</h2>
         <div class="row" style="gap:4px"><button class="icon-btn sm" data-nav="-1" title="Precedente">${I.left}</button><button class="btn ghost sm" data-today>Oggi</button><button class="icon-btn sm" data-nav="1" title="Successivo">${I.right}</button></div>
         <div class="seg" data-viewmode>${['mese', 'settimana', 'giorno'].map(m => `<button data-m="${m}" class="${m === st.mode ? 'on' : ''}">${m[0].toUpperCase() + m.slice(1)}</button>`).join('')}</div>
+        <button class="btn ghost sm" data-replan title="Sposta negli spazi liberi le sessioni di studio sovrapposte o fuori posto, con l'anteprima prima di applicare">${I.refresh} Ripianifica lo studio</button>
         <label class="search">${I.search}<input class="in" id="agq" placeholder="Cerca eventi, obiettivi, attività…" value="${esc(st.q)}" autocomplete="off"></label>
       </div>
       <div class="cat-filter">${cats.map(c => `<button data-cat="${esc(c.name)}" class="${st.hidden.has(c.name) ? 'off' : ''}"><span class="dot" style="background:${shownColor(c.color)}"></span>${esc(c.name)}</button>`).join('')}</div>
@@ -147,6 +149,7 @@ export function bind(view, rerender) {
     const nd = el.closest('[data-new-on]'); if (nd) return eventForm(null, { date: nd.dataset.newOn });
     const go = el.closest('[data-go]'); if (go) { st.sel = st.anchor = go.dataset.go; st.q = ''; return rerender(); }
     if (el.closest('[data-clear-q]')) { st.q = ''; return rerender(); }
+    if (el.closest('[data-replan]')) return apriRipianifica();
     const tk = el.closest('.task [data-toggle]'); if (tk) { const x = S.tasks.find(t => t.id === tk.closest('.task').dataset.id); return db.set('tasks', x.id, { done: !x.done }); }
     const day = el.closest('[data-day]'); if (day) { st.sel = day.dataset.day; if (st.mode !== 'mese') st.anchor = st.sel; $$('.mcell.sel', view).forEach(c => c.classList.remove('sel')); day.classList.add('sel'); $('#daypanel').innerHTML = dayPanelHTML(); return; }
     const slot = el.closest('[data-slot]');

@@ -16,18 +16,21 @@ export const changed = (what) => listeners.forEach(fn => fn(what));
 let lockHandler = () => {};
 export const setLockHandler = fn => { lockHandler = fn; };
 
+export const MSG_OFFLINE = 'Non riesco a collegarmi alla Life SuiteU: controlla che sia accesa e riprova';
 export async function api(path, { method = 'GET', body, raw, headers = {} } = {}) {
   const opt = { method, headers: { ...headers }, credentials: 'same-origin' };
   if (raw !== undefined) opt.body = raw;
   else if (body !== undefined) { opt.body = JSON.stringify(body); opt.headers['Content-Type'] = 'application/json'; }
-  const r = await fetch('/api/' + path, opt);
+  let r;
+  // server spento o rete caduta: il browser dice «Failed to fetch» (in inglese, e non dice cosa fare)
+  try { r = await fetch('/api/' + path, opt); } catch (e) { throw new Error(MSG_OFFLINE); }
   if (r.status === 401 || r.status === 403 && path !== 'auth/unlock' && path !== 'auth/pin') {
     let j = {}; try { j = await r.clone().json(); } catch { }
     if (r.status === 401 || j.code === 'pin_required_for_lan') { lockHandler(j); throw new Error(j.error || 'Bloccata'); }
   }
   const ct = r.headers.get('content-type') || '';
   const data = ct.includes('json') ? await r.json() : await r.text();
-  if (!r.ok) throw new Error((data && data.error) || `Errore ${r.status}`);
+  if (!r.ok) throw Object.assign(new Error((data && data.error) || `Errore ${r.status}`), { status: r.status });   // status: chi vuole sa se è un 409
   return data;
 }
 

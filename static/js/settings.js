@@ -1,8 +1,9 @@
 // ============ impostazioni ============
 import { S, api, saveSettings, changed, loadAll, restoreTrash } from './store.js';
-import { $, $$, esc, safeColor, I, modal, toast, confirmBox, debounce, MESI } from './util.js';
-import { PROVIDER_LABEL, loadModels, syncModelUI } from './ai.js';
+import { $, $$, esc, safeColor, safeUrl, I, modal, toast, confirmBox, debounce, MESI } from './util.js';
+import { PROVIDER_LABEL, loadModels, syncModelUI, gruppiHTML, overrideOf, capacitaLocale } from './ai.js';
 import { widgetPane, montaWidgetPane } from './widgets-impostazioni.js';
+import { studioPane, montaStudioPane } from './studio-impostazioni.js';
 
 // ogni tema: nome, colore dello sfondo (tinta unita, vedi app.css) e colore principale
 export const THEMES = {
@@ -33,7 +34,7 @@ export function applyTheme(t = S.settings?.theme || {}) {
 }
 mq.addEventListener?.('change', () => applyTheme());
 
-const TABS = [['generale', 'Generale', I.user], ['aspetto', 'Aspetto', I.palette], ['widget', 'Widget', I.widgets], ['ai', 'Intelligenza artificiale', I.spark], ['sicurezza', 'PIN e sicurezza', I.shield], ['dati', 'Dati e backup', I.db], ['guide', 'Guide', I.bookOpen]];
+const TABS = [['generale', 'Generale', I.user], ['aspetto', 'Aspetto', I.palette], ['widget', 'Widget', I.widgets], ['ai', 'Intelligenza artificiale', I.spark], ['studio', 'Studio', I.clock], ['sicurezza', 'PIN e sicurezza', I.shield], ['dati', 'Dati e backup', I.db], ['guide', 'Guide', I.bookOpen]];
 
 function generale() {
   const s = S.settings;
@@ -59,7 +60,7 @@ function aspetto() {
 // Ogni miniatura ha il cestino: solo lì un'immagine si elimina davvero (va nel cestino dell'app, recuperabile)
 const BG_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'];
 function galleria(t) {
-  if (S.backgrounds === undefined) return '<div class="note">La galleria degli sfondi sarà disponibile dopo il riavvio del server della Life Suite. Lo sfondo di adesso resta com\'è.</div>';
+  if (S.backgrounds === undefined) return '<div class="note">La galleria degli sfondi sarà disponibile dopo il riavvio del server della Life SuiteU. Lo sfondo di adesso resta com\'è.</div>';
   const bgs = S.backgrounds, cur = bgs.some(b => b.id === t.bg_image) ? t.bg_image : '';
   const base = 'var(--bg-base)';   // il colore vero del fondo (chiaro o scuro)
   const dims = b => (b.width && b.height ? ` · ${b.width}×${b.height}` : '');
@@ -93,37 +94,116 @@ function aiPane() {
   const prov = (k, title, desc, badge) => `<label class="switch" style="align-items:flex-start;cursor:pointer;${a.provider === k ? 'outline:2px solid var(--accent)' : ''}">
     <span style="display:flex;flex-direction:column;gap:3px"><span>${title} ${badge || ''}</span><span class="muted" style="font-weight:500;font-size:12px;line-height:1.45">${desc}</span></span>
     <input type="radio" name="prov" value="${k}" ${a.provider === k ? 'checked' : ''} style="accent-color:var(--accent);width:18px;height:18px;flex:none"></label>`;
-  return `<h4>Fornitore</h4>
+  return `<h4>Fornitore predefinito <small class="h4-sub">per le attività a cui non scegli un modello</small></h4>
     ${prov('claude_code', 'Claude Code · piano Pro', 'Usa Claude Code installato sul Mac e i crediti del tuo abbonamento. Nessuna API key, nessun costo extra.', ok.claude_code ? '<span class="pill" style="color:var(--good)">● trovato</span>' : '<span class="pill" style="color:var(--bad)">● non trovato</span>')}
     ${prov('anthropic', 'API Anthropic', 'Il modo più veloce e completo, legge anche PDF e immagini. Serve una API key da console.anthropic.com e si paga a consumo.')}
-    ${prov('ollama', 'Ollama · 100% locale', 'Modelli open source eseguiti sul Mac, gratis e offline. Meno capaci. Installa Ollama e scarica un modello, ad esempio <code>ollama pull llama3.1</code>.')}
+    ${prov('ollama', 'Ollama · 100% locale', 'Modelli open source eseguiti sul Mac, gratis e offline. Meno capaci. Installa Ollama e scarica un modello, ad esempio <code>ollama pull qwen3.5:9b</code>. Puoi anche usarli solo per alcune attività, qui sotto.')}
+    ${prov('gemini', 'Google Gemini · con la tua chiave API', 'I modelli di Google con una chiave gratuita di Google AI Studio (piano gratuito con dei limiti di richieste) o a pagamento. Non usa il tuo abbonamento Google. Puoi anche usarlo solo per alcune attività, qui sotto.', a.has_gemini_key ? '<span class="pill" style="color:var(--good)">● chiave salvata</span>' : '')}
+    ${a.gemini_pagamento ? '' : `<p class="gm-privacy-breve"><b>Gemini e la privacy:</b> con il piano gratuito Google può usare quello che mandi (domande, appunti, allegati, materiali) per migliorare i suoi prodotti; non mandare materiali personali o riservati. Dettagli e link nel riquadro di Gemini, qui sotto.</p>`}
     <div id="s-ai-opts" class="fgrid"></div>
     <div id="s-tasks"></div>
+    <h4>Se il fornitore non è disponibile</h4>
+    <div class="fgrid"><label class="f">Prima prova<span id="s-ris-box-0"><select class="in" disabled><option>Carico i modelli…</option></select></span></label>
+    <label class="f">Poi prova<span id="s-ris-box-1"><select class="in" disabled><option>Carico i modelli…</option></select></span></label></div>
+    <div class="note">Scatta quando Claude o Gemini non rispondono per mancanza di internet, limite del piano o limite gratuito, Claude Code non trovato, login scaduto o chiave che non funziona, o un problema del servizio; non per un errore della richiesta (es. un file non valido, una risposta bloccata dai filtri). Si provano in ordine, es. Claude → Gemini Flash → Qwen 3.5 9B; sotto la risposta vedi chi ha risposto e perché. Dopo un fallimento, per qualche minuto le domande saltano quel fornitore (con il limite, fino al reset), poi lo si riprova; nel tutor e nell'assistente «Riprova» lo fa subito. Un modello locale scelto per un'attività non ha riserve.</div>
+    <h4>Agenda per il tutor e l'assistente</h4>
+    <label class="f">Fin dove vedono l'agenda<span class="row" style="gap:8px"><input class="in" type="number" id="s-agenda-giorni" min="14" max="365" step="1" value="${+a.agenda_giorni || 90}" style="max-width:110px" aria-describedby="s-agenda-nota"><span class="muted">giorni da oggi</span></span></label>
+    <div class="note" id="s-agenda-nota">I prossimi 14 giorni arrivano completi; dopo, fino a questo limite, una riga per evento. Se nomini un esame o una categoria («fisica 2», «salute») arrivano tutti i suoi eventi, a qualsiasi data. Da 14 a 365 giorni.</div>
     <div class="row"><button class="btn dark" id="s-aitest">${I.spark} Prova connessione</button><span id="s-aires" class="muted" style="font-size:13px"></span></div>`;
 }
 
 function aiOpts() {
   const a = S.settings.ai;
-  if (a.provider === 'claude_code') return `<div class="note full">Le risposte consumano i limiti del tuo piano come le chat su claude.ai. Nel pannello dell'assistente vedi la percentuale d'uso. Il modello si sceglie per ogni attività, qui sotto.</div>`;
-  if (a.provider === 'anthropic') return `<label class="f full">API key ${a.has_api_key ? '<span class="pill" style="color:var(--good)">salvata ✓</span>' : ''}<div class="row"><input class="in grow" type="password" id="s-key" placeholder="${a.has_api_key ? '••••••••••• (lascia vuoto per non cambiarla)' : 'sk-ant-…'}" autocomplete="off">${a.has_api_key ? `<button class="btn danger sm" id="s-keydel">Rimuovi</button>` : ''}</div></label>
+  const chiave = `<label class="f full">API key ${a.has_api_key ? '<span class="pill" style="color:var(--good)">salvata ✓</span>' : ''}<div class="row"><input class="in grow" type="password" id="s-key" placeholder="${a.has_api_key ? '••••••••••• (lascia vuoto per non cambiarla)' : 'sk-ant-…'}" autocomplete="off">${a.has_api_key ? `<button class="btn danger sm" id="s-keydel">Rimuovi</button>` : ''}</div></label>
     <div class="note full">La chiave resta solo nel database sul tuo Mac e non viene mai rimandata al browser. Il modello si sceglie per ogni attività, qui sotto.</div>`;
-  return `<label class="f">Indirizzo Ollama<input class="in" id="s-ourl" value="${esc(a.ollama_url)}"></label><label class="f">Modello<input class="in" id="s-omodel" value="${esc(a.ollama_model)}" placeholder="llama3.1, qwen2.5, mistral…"></label>`;
+  // Ollama: l'indirizzo c'è sempre (anche solo alcune attività possono usarlo); il modello predefinito solo se è il fornitore predefinito
+  const ollama = `<label class="f">Indirizzo Ollama<input class="in" id="s-ourl" value="${esc(a.ollama_url)}"></label>
+    <div class="f s-ostato-box"><span>Stato di Ollama</span><span id="s-ostato" class="muted">controllo…</span></div>
+    <label class="f">Tieni il modello in memoria<select class="in" id="s-keep">${[['5m', '5 minuti dopo la risposta (predefinito)'], ['30m', '30 minuti'], ['0', 'Toglilo subito']].map(([v, l]) => `<option value="${v}" ${(a.ollama_keep_alive || '5m') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <div class="note full">«Toglilo subito» libera la RAM appena finisce la risposta (la domanda dopo è più lenta); 30 minuti la tiene occupata ma risponde subito. Il contesto di ogni richiesta si adatta da solo al modello e alla RAM del Mac.</div>
+    ${a.provider === 'ollama' ? '<label class="f full">Modello predefinito<span id="s-omodel-box"></span></label>' : ''}`;
+  // Gemini: la chiave (mai rimandata alla pagina: solo «salvata» e gli ultimi 4 caratteri), la prova, il modello predefinito
+  const gem = `<div class="f full gm-box" id="s-gemini"><span>Google Gemini ${a.has_gemini_key ? `<span class="pill" style="color:var(--good)">Chiave salvata ✓ ···${esc(a.gemini_key_fine || '')}</span>` : ''}</span>
+      ${a.has_gemini_key
+        ? `<div class="row"><button class="btn ghost sm" id="s-gtest">Prova la chiave</button><button class="btn danger sm" id="s-gdel">Rimuovi la chiave</button></div>`
+        : `<div class="row"><input class="in grow" type="password" id="s-gkey" placeholder="Incolla qui la chiave di Google AI Studio" autocomplete="off" spellcheck="false"><button class="btn dark sm" id="s-gtest">Prova la chiave</button></div>`}
+      <span id="s-gres" class="gm-stato muted" role="status"></span>
+      <div class="row"><button class="btn ghost sm" id="s-gguida">Come creo la chiave?</button></div>
+      ${a.has_gemini_key ? '<label class="f">Modello predefinito di Gemini<span id="s-gmodel-box"><select class="in" disabled><option>Carico i modelli…</option></select></span></label>' : ''}
+      <label class="switch"><span>La mia chiave è del piano a pagamento<small class="muted" style="display:block;font-weight:500">Toglie l'avviso ripetuto sulla privacy (la spiegazione resta nella guida)</small></span><input type="checkbox" id="s-gpaga" ${a.gemini_pagamento ? 'checked' : ''}></label>
+      ${a.gemini_pagamento ? '' : `<div class="note gm-privacy" role="note"><b>Privacy · piano gratuito.</b> Con la chiave del piano gratuito Google può usare i contenuti che mandi (domande, appunti, allegati, materiali) per migliorare i suoi prodotti, e alcune persone possono leggerli; con il piano a pagamento no. Consiglio: non mandare materiali personali o riservati con il piano gratuito. <a href="${esc(safeUrl('https://aistudio.google.com/docs/terms'))}" target="_blank" rel="noopener noreferrer">Termini di Gemini</a> · <a href="${esc(safeUrl('https://aistudio.google.com/docs/pricing'))}" target="_blank" rel="noopener noreferrer">Prezzi</a></div>`}
+      <div class="note">Ogni studente usa la sua chiave: la crei gratis su <a href="${esc(safeUrl('https://aistudio.google.com/apikey'))}" target="_blank" rel="noopener noreferrer">Google AI Studio</a> con il tuo account Google. La chiave resta solo nel database su questo Mac, non viene mai rimandata al browser e non finisce nei backup scaricati; le richieste a Gemini partono dal Mac. L'abbonamento Google (AI Plus, Pro, Ultra) non si può usare: Google non lo permette alle app come questa.</div></div>`;
+  const gemini = a.provider === 'gemini' || a.has_gemini_key ? gem
+    : `<details class="full"><summary class="muted" style="cursor:pointer;font-size:13px">Aggiungi una chiave di Google Gemini (facoltativa, per usarlo in alcune attività)</summary><div class="fgrid" style="margin-top:8px">${gem}</div></details>`;
+  if (a.provider === 'claude_code') return `<div class="note full">Le risposte consumano i limiti del tuo piano come le chat su claude.ai. Nel pannello dell'assistente vedi la percentuale d'uso. Il modello si sceglie per ogni attività, qui sotto.</div>
+    ${a.has_api_key ? chiave : `<details class="full"><summary class="muted" style="cursor:pointer;font-size:13px">Aggiungi una API key Anthropic (facoltativa, per usare l'API in alcune attività)</summary><div class="fgrid" style="margin-top:8px">${chiave}</div></details>`}${gemini}${ollama}`;
+  if (a.provider === 'anthropic') return chiave + gemini + ollama;
+  if (a.provider === 'gemini') return gemini + ollama;
+  return ollama + gemini;
 }
 
-// «Modello per attività»: una riga per ogni tipo di richiesta, con il modello e lo sforzo (Ollama: un solo modello, sopra)
+// il menu del modello predefinito di Gemini: dall'elenco dei modelli che la chiave può usare (mai scritto a mano)
+function geminiStato(pane, m) {
+  const box = $('#s-gmodel-box', pane), g = m?.gemini; if (!box || !g) return;
+  const scelte = m.groups.find(x => x.provider === 'gemini')?.choices || [], cur = g.model || g.predefinito;
+  box.innerHTML = g.ok
+    ? `<select class="in" id="s-gmodel">${scelte.map(c => `<option value="${esc(c.id)}" ${c.id === cur ? 'selected' : ''}>${esc(c.label)}${c.id === g.predefinito ? ' · proposto' : ''}</option>`).join('')}${cur && !scelte.some(c => c.id === cur) ? `<option value="${esc(cur)}" selected>${esc(cur)} (non trovato)</option>` : ''}</select>`
+    : `<span class="gm-stato ko">${esc(g.errore || 'Gemini non risponde')}</span>`;
+}
+
+// lo stato di Ollama (acceso, quanti modelli) e il menu del modello predefinito: dall'elenco di Ollama, non da scrivere a mano
+function ollamaStato(pane, m) {
+  const st = $('#s-ostato', pane), o = m?.ollama;
+  if (st && o) st.innerHTML = o.running ? `<span style="color:var(--good)">● acceso</span> · ${o.installed.length === 1 ? '1 modello' : `${o.installed.length} modelli`}` : '<span style="color:var(--bad)">● non risponde</span>: apri l\'app Ollama';
+  // «Se il fornitore non è disponibile»: due menu in ordine, con i modelli di Gemini e di Ollama (o nessuno)
+  const ris = riserveAttuali();
+  [0, 1].forEach(i => {
+    const rb = $(`#s-ris-box-${i}`, pane); if (!rb || !o) return;
+    const cur = ris[i] ? `${ris[i].provider}|${ris[i].model}` : '';
+    const gr = m.groups.filter(g => g.provider === 'gemini' || g.provider === 'ollama').map(g => {
+      if (g.provider === 'gemini' && !m.gemini?.has_key) return `<optgroup label="Google Gemini"><option value="gemini|">Collega Gemini con la tua chiave…</option></optgroup>`;
+      const vuoto = g.provider === 'ollama' && !g.available ? '<option disabled>Ollama non risponde: avvialo</option>' : g.provider === 'gemini' && !g.available ? `<option disabled>${esc(m.gemini?.errore || 'Gemini non risponde')}</option>` : '';
+      return `<optgroup label="${esc(g.label)}">${g.choices.map(c => { const v = `${g.provider}|${c.id}`; return `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(c.label)}${g.provider === 'ollama' ? ' · locale' : ''}</option>`; }).join('')}${vuoto}</optgroup>`;
+    }).join('');
+    const trovato = !cur || m.groups.some(g => g.choices.some(c => `${g.provider}|${c.id}` === cur));
+    rb.innerHTML = `<select class="in" id="s-ris-${i}" data-riserva="${i}"><option value="" ${cur ? '' : 'selected'}>${i ? 'Nessun altro' : 'Non passare a un altro modello'}</option>${gr}${trovato ? '' : `<option value="${esc(cur)}" selected>${esc(ris[i].model)} (non trovato)</option>`}</select>`;
+  });
+  const box = $('#s-omodel-box', pane);
+  if (box && o) box.innerHTML = o.running && o.installed.length
+    ? `<select class="in" id="s-omodel">${o.installed.map(x => `<option value="${esc(x)}" ${x === o.model ? 'selected' : ''}>${esc(x)}</option>`).join('')}${o.installed.includes(o.model) ? '' : `<option value="${esc(o.model)}" selected>${esc(o.model)} (non trovato)</option>`}</select>`
+    : `<input class="in" id="s-omodel" value="${esc(o.model)}" placeholder="qwen3.5:9b"><small class="muted">Con Ollama acceso qui compare l'elenco dei modelli.</small>`;
+}
+
+// i modelli di riserva salvati: «riserve» (in ordine), oppure il modello di Ollama di «riserva» (le impostazioni di prima)
+function riserveAttuali() {
+  const a = S.settings.ai;
+  if (Array.isArray(a.riserve)) return a.riserve;
+  return a.riserva ? [{ provider: 'ollama', model: a.riserva }] : [];
+}
+
+// «Modello per attività»: una riga per ogni tipo di richiesta, con fornitore e modello insieme (Claude Code, API, Ollama)
+// e lo sforzo (solo Claude); con un modello locale che sa ragionare, al suo posto l'interruttore «Ragiona»
 function tasksHTML(m) {
   if (!m || !m.tasks) return '';
-  if (m.provider === 'ollama') return `<h4>Modello per attività</h4><div class="note">Con Ollama c'è un solo modello, quello scelto qui sopra, e lo sforzo di ragionamento non conta: tutte le attività usano quello.</div>`;
-  const sel = (attr, t, opts, cur) => `<select class="in" ${attr}="${t.id}" aria-label="${esc(attr === 'data-task-model' ? 'Modello' : 'Sforzo')} · ${esc(t.label)}">${opts.map(o => `<option value="${o.id}" ${o.id === cur ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`;
+  const eff = t => t.provider === 'ollama'
+    ? (capacitaLocale(t.model)?.thinking
+      ? `<label class="tk-think" title="Il modello ragiona prima di rispondere: più lento, meglio per matematica e fisica. Il ragionamento si apre sopra la risposta"><input type="checkbox" data-task-think="${t.id}" ${t.think ? 'checked' : ''}><span>Ragiona</span></label>`
+      : `<span class="muted tk-loc" title="Questo modello locale non ha lo sforzo né il ragionamento">—</span>`)
+    : `<select class="in" data-task-effort="${t.id}" aria-label="Sforzo · ${esc(t.label)}">${m.efforts.map(o => `<option value="${o.id}" ${o.id === t.effort ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`;
+  const spento = t => t.provider === 'gemini' ? (!m.gemini?.has_key ? `<small class="tk-warn">Manca la chiave di Gemini: aggiungila qui sopra</small>` : !m.gemini.ok ? `<small class="tk-warn">${esc(m.gemini.errore || 'Gemini non risponde')}</small>` : !(m.groups.find(g => g.provider === 'gemini')?.choices || []).some(c => c.id === t.model) ? `<small class="tk-warn">«${esc(t.model)}» non è tra i modelli della tua chiave di Gemini</small>` : '')
+    : t.provider === 'ollama' && !m.ollama?.running ? `<small class="tk-warn">Ollama non risponde: avvialo (la scelta resta)</small>` : t.provider === 'ollama' && !m.ollama?.installed.includes(t.model) ? `<small class="tk-warn">«${esc(t.model)}» non è tra i modelli di Ollama: scaricalo con ollama pull</small>` : '';
   return `<h4>Modello per attività</h4>
-    <div class="note">Ogni tipo di richiesta usa il modello e lo sforzo più adatti. <b>Haiku</b> è veloce e leggero, <b>Sonnet</b> è equilibrato, <b>Opus</b> serve per i compiti più difficili (consuma di più del piano). Il menu del modello nel tutor e nell'assistente cambia solo la chat aperta.</div>
+    <div class="note">Ogni tipo di richiesta usa il fornitore e il modello più adatti. Con Claude: <b>Haiku</b> è veloce e leggero, <b>Sonnet</b> è equilibrato, <b>Opus</b> serve per i compiti più difficili (consuma di più del piano). I modelli di <b>Ollama</b> girano sul Mac, gratis e offline, ma sono meno capaci. Il menu del modello nel tutor e nell'assistente cambia solo la chat aperta.</div>
     <div class="tk-head"><span>Attività</span><span>Modello</span><span>Sforzo</span></div>
-    ${m.tasks.map(t => `<div class="tk-row"><span class="tk-n">${esc(t.label)}</span>${sel('data-task-model', t, m.choices, t.model)}${sel('data-task-effort', t, m.efforts, t.effort)}</div>`).join('')}
+    ${m.tasks.map(t => `<div class="tk-row"><span class="tk-n">${esc(t.label)}</span><select class="in" data-task-model="${t.id}" aria-label="Modello · ${esc(t.label)}">${gruppiHTML(`${t.provider}|${t.model}`)}</select>${eff(t)}${spento(t)}</div>`).join('')}
     <div class="row"><button class="btn ghost sm" id="s-tasks-reset">${I.undo} Ripristina predefiniti</button></div>`;
 }
 async function showTasks(pane) {
   const box = $('#s-tasks', pane); if (!box) return;
-  box.innerHTML = tasksHTML(await loadModels(true));
+  const m = await loadModels(true);
+  box.innerHTML = tasksHTML(m);
+  ollamaStato(pane, m);
+  geminiStato(pane, m);
 }
 
 function sicurezza() {
@@ -141,19 +221,20 @@ function sicurezza() {
     <div class="note">${lanNote(s, lan)}</div>`;
 }
 
-// «Accesso dalla rete» vale dal riavvio della Life Suite: la nota dice com'è adesso e, se l'interruttore è cambiato, come applicarlo
+// «Accesso dalla rete» vale dal riavvio della Life SuiteU: la nota dice com'è adesso e, se l'interruttore è cambiato, come applicarlo
 function lanNote(s, lan) {
   const now = S.server?.lan ?? !!lan, want = !!s.security.lan;
-  if (want !== now) return `<b>Il cambio vale dal prossimo riavvio della Life Suite.</b> ${want ? 'Per ora si apre ancora solo da questo Mac.' : 'Fino ad allora resta raggiungibile dalla rete.'} Per riavviarla: riavvia il Mac, oppure fai doppio clic su <code>avvio-automatico-attiva.command</code> nella cartella della Life Suite.`;
-  if (!now) return 'Spento: la Life Suite si apre solo da questo Mac. Accendilo per usarla anche dal telefono (serve il PIN).';
-  return `Acceso: ${lan ? `dal telefono o dal tablet apri <b>${lan}</b>` : 'la Life Suite è raggiungibile dalla rete'}${s.pin_set ? '' : ' dopo aver impostato un PIN qui sopra (senza PIN gli altri dispositivi restano fuori)'}. Chiunque sia sulla stessa rete (anche all'università o su un hotspot) arriva alla schermata del PIN: spegnilo se non ti serve.`;
+  if (want !== now) return `<b>Il cambio vale dal prossimo riavvio della Life SuiteU.</b> ${want ? 'Per ora si apre ancora solo da questo Mac.' : 'Fino ad allora resta raggiungibile dalla rete.'} Per riavviarla: riavvia il Mac, oppure fai doppio clic su <code>avvio-automatico-attiva.command</code> nella cartella della Life SuiteU.`;
+  if (!now) return 'Spento: la Life SuiteU si apre solo da questo Mac. Accendilo per usarla anche dal telefono (serve il PIN).';
+  return `Acceso: ${lan ? `dal telefono o dal tablet apri <b>${lan}</b>` : 'la Life SuiteU è raggiungibile dalla rete'}${s.pin_set ? '' : ' dopo aver impostato un PIN qui sopra (senza PIN gli altri dispositivi restano fuori)'}. Chiunque sia sulla stessa rete (anche all'università o su un hotspot) arriva alla schermata del PIN: spegnilo se non ti serve.`;
 }
 
 // le guide in PDF dell'app (static/docs): si aprono in una nuova scheda o si scaricano. Si rigenerano con gli script di
-// strumenti/ (crea-guida-memoria.py, crea-guida-codice.py)
+// strumenti/ (crea-guida-memoria.py, crea-guida-codice.py, crea-guida-gemini.py)
 const GUIDE = [
   ['guida-memoria.pdf', 'Memoria: schede, ripasso e palazzi', 'Schede, ripasso dilazionato, collegamenti e grafo, palazzi della memoria, un metodo di studio, dove stanno i dati e tutte le prove da fare a mano.', I.brain],
   ['guida-laboratorio-codice.pdf', 'Laboratorio codice', 'Come funziona, avvertenze, installare i compilatori, primi passi e problemi comuni.', I.code],
+  ['guida-gemini.pdf', 'Collegare Google Gemini', 'La tua chiave API in tre passi, gratis o a pagamento, privacy, PDF e immagini, Gemini come riserva, i messaggi d\'errore e perché l\'abbonamento Google non si può usare.', I.sparkAi],
 ];
 function guide() {
   return `<div class="note">Le guide in PDF spiegano come funzionano le parti più grandi dell'app e come usarle. Si aprono in una nuova scheda del browser; da lì le puoi stampare o salvare.</div>
@@ -182,8 +263,9 @@ export function openSettings(tab = 'generale') {
   const pane = $('#spane', m.el);
   const show = k => {
     tab = k; $$('[data-st]', m.el).forEach(b => b.classList.toggle('on', b.dataset.st === k));
-    pane.innerHTML = { generale, aspetto, widget: widgetPane, ai: aiPane, sicurezza, dati, guide }[k]();
+    pane.innerHTML = { generale, aspetto, widget: widgetPane, ai: aiPane, studio: studioPane, sicurezza, dati, guide }[k]();
     if (k === 'widget') montaWidgetPane(pane);
+    if (k === 'studio') montaStudioPane(pane, () => { if (tab === 'studio') { const y = pane.scrollTop; show('studio'); pane.scrollTop = y; } });
     if (k === 'ai') { $('#s-ai-opts', pane).innerHTML = aiOpts(); showTasks(pane); }
     if (k === 'dati') { loadTrash(); loadBackups(); }
     if (k === 'aspetto') fillThumbs();
@@ -244,7 +326,6 @@ export function openSettings(tab = 'generale') {
   const setTheme = patch => { Object.assign(S.settings.theme, patch); applyTheme(); saveTheme(); };
   const saveCats = debounce(() => saveSettings({ categories: S.settings.categories }), 500);
   const saveName = debounce(() => saveSettings({ name: S.settings.name }), 500);
-  const saveAI = debounce(async patch => { await saveSettings({ ai: patch }); S.ai = await api('ai/status'); changed('ai'); }, 300);
 
   pane.addEventListener('input', e => {
     const id = e.target.id;
@@ -260,21 +341,52 @@ export function openSettings(tab = 'generale') {
   pane.addEventListener('change', async e => {
     const id = e.target.id;
     if (e.target.name === 'prov') {
+      if (e.target.value === 'gemini' && !(S.settings.ai.gemini_avviso_visto && S.settings.ai.has_gemini_key)) {
+        const scelta = e.target;
+        $$('input[name=prov]', pane).forEach(r => { r.checked = r.value === S.settings.ai.provider; });
+        const { preparaGemini } = await import('./gemini.js');
+        if (!await preparaGemini({ guida: (await loadModels()).gemini?.guida })) { show('ai'); return; }
+        scelta.checked = true;
+      }
       await saveSettings({ ai: { provider: e.target.value } }); S.ai = await api('ai/status'); changed('ai');
       await loadModels(true); syncModelUI(); show('ai');
     }
     // «Modello per attività»: si salva la riga cambiata, le altre restano come sono
-    const tk = e.target.dataset.taskModel || e.target.dataset.taskEffort;
+    const tk = e.target.dataset.taskModel || e.target.dataset.taskEffort || e.target.dataset.taskThink;
     if (tk) {
-      const m = await loadModels(), t = m.tasks.find(x => x.id === tk), mod = e.target.dataset.taskModel ? e.target.value : t.model, eff = e.target.dataset.taskEffort ? e.target.value : t.effort;
-      Object.assign(t, { model: mod, effort: eff });
+      const m = await loadModels(), t = m.tasks.find(x => x.id === tk);
+      if (e.target.dataset.taskModel) {
+        const o = overrideOf(e.target.value);
+        // passando da un modello locale a Claude lo sforzo riparte da quello predefinito dell'attività
+        Object.assign(t, { provider: o.provider, model: o.model, effort: o.provider === 'ollama' ? null : (t.effort || t.effort_claude),
+          think: o.provider === 'ollama' ? (t.think ?? t.think_default) : null });
+      } else if (e.target.dataset.taskThink) t.think = e.target.checked;
+      else t.effort = e.target.value;
       // si salvano solo le scelte diverse dal predefinito: se un giorno cambiano i predefiniti, chi non ha scelto li segue
-      const tasks = Object.fromEntries(m.tasks.filter(x => x.model !== x.default.model || x.effort !== x.default.effort).map(x => [x.id, { model: x.model, effort: x.effort }]));
+      const diversa = x => x.provider !== x.default.provider || x.model !== x.default.model || (x.provider === 'ollama' ? x.think !== x.think_default : x.effort !== x.default.effort);
+      const tasks = Object.fromEntries(m.tasks.filter(diversa).map(x => [x.id, x.provider === 'ollama'
+        ? { provider: 'ollama', model: x.model, ...(x.think !== x.think_default ? { think: x.think } : {}) }
+        : { provider: x.provider, model: x.model, effort: x.effort }]));
       await saveSettings({ ai: { tasks } });
       await loadModels(true); syncModelUI(); showTasks(pane); toast('Salvato');
     }
-    if (id === 's-ourl') saveAI({ ollama_url: e.target.value.trim() });
-    if (id === 's-omodel') saveAI({ ollama_model: e.target.value.trim() });
+    if (id === 's-gmodel') { await saveSettings({ ai: { gemini_model: e.target.value } }); S.ai = await api('ai/status'); changed('ai'); await loadModels(true); syncModelUI(); showTasks(pane); toast('Salvato'); }
+    if (id === 's-keep') { await saveSettings({ ai: { ollama_keep_alive: e.target.value } }); toast('Salvato'); }
+    if (e.target.dataset.riserva !== undefined && id.startsWith('s-ris-')) {
+      const ris = riserveAttuali().slice(), i = +e.target.dataset.riserva, [p, ...r] = e.target.value.split('|');
+      if (e.target.value) ris[i] = { provider: p, model: r.join('|') }; else ris.splice(i, 1);
+      const nuove = ris.filter(Boolean).filter((x, k, arr) => arr.findIndex(y => y.provider === x.provider && y.model === x.model) === k);
+      await saveSettings({ ai: { riserve: nuove } }); S.ai = await api('ai/status'); changed('ai');
+      const m = await loadModels(); ollamaStato(pane, m);
+      toast(nuove.length ? `Se il fornitore non è disponibile: ${nuove.map(x => x.provider === 'ollama' ? `${x.model} (locale)` : x.model).join(', poi ')}` : 'Se il fornitore non è disponibile non passo a un altro modello');
+    }
+    if (id === 's-gpaga') { await saveSettings({ ai: { gemini_pagamento: e.target.checked } }); S.ai = await api('ai/status'); changed('ai'); show('ai'); toast(e.target.checked ? 'Piano a pagamento: l\'avviso ripetuto sulla privacy non compare più' : 'Piano gratuito: l\'avviso sulla privacy torna visibile'); }
+    if (id === 's-ourl') { await saveSettings({ ai: { ollama_url: e.target.value.trim() } }); S.ai = await api('ai/status'); changed('ai'); await loadModels(true); syncModelUI(); showTasks(pane); }
+    if (id === 's-omodel') { await saveSettings({ ai: { ollama_model: e.target.value.trim() } }); S.ai = await api('ai/status'); changed('ai'); await loadModels(true); syncModelUI(); showTasks(pane); toast('Salvato'); }
+    if (id === 's-agenda-giorni') {
+      const n = Math.max(14, Math.min(365, Math.round(+e.target.value) || 90));
+      e.target.value = n; await saveSettings({ ai: { agenda_giorni: n } }); toast(`L'AI vede l'agenda fino a ${n} giorni da oggi`);
+    }
     if (id === 's-key' && e.target.value.trim()) { await saveSettings({ ai: { api_key: e.target.value.trim() } }); S.ai = await api('ai/status'); toast('API key salvata'); show('ai'); }
     if (id === 's-autolock') { await saveSettings({ security: { autolock_min: +e.target.value } }); changed('security'); toast('Salvato'); }
     if (id === 's-lan') { await saveSettings({ security: { lan: e.target.checked } }); toast('Salvato: vale dal prossimo riavvio'); show('sicurezza'); }
@@ -309,6 +421,28 @@ export function openSettings(tab = 'generale') {
     const cd = el.closest('[data-cdel]');
     if (cd) { if (S.settings.categories.length <= 1) return toast('Serve almeno una categoria', 'err'); S.settings.categories.splice(+cd.closest('.cat-row').dataset.i, 1); await saveSettings({ categories: S.settings.categories }); show('generale'); }
     if (el.closest('#s-tasks-reset')) { await saveSettings({ ai: { tasks: {} } }); await loadModels(true); syncModelUI(); showTasks(pane); toast('Modelli predefiniti ripristinati'); return; }
+    // Gemini: «Prova la chiave» (quella incollata, che si salva solo se funziona, o quella salvata) e «Rimuovi la chiave»
+    if (el.closest('#s-gtest')) {
+      const r = $('#s-gres', pane), k = $('#s-gkey', pane)?.value.trim() || '';
+      if ($('#s-gkey', pane) && !k) { r.className = 'gm-stato ko'; r.textContent = 'Incolla prima la chiave nel campo.'; return; }
+      r.className = 'gm-stato muted'; r.textContent = 'Provo la chiave…';
+      try {
+        const x = await api('ai/gemini/prova', { method: 'POST', body: k ? { chiave: k } : {} });
+        S.ai = x.status; changed('ai');
+        if (!x.ok) { r.className = 'gm-stato ko'; r.textContent = x.motivo; return; }
+        if (x.salvata) { await saveSettings({}); await loadModels(true); syncModelUI(); show('ai'); toast('Collegato ✓'); return; }
+        r.className = 'gm-stato ok'; r.textContent = `Collegato ✓ · ${x.modelli === 1 ? '1 modello disponibile' : `${x.modelli} modelli disponibili`}`;
+      } catch (err) { r.className = 'gm-stato ko'; r.textContent = err.message; }
+    }
+    if (el.closest('#s-gguida')) {
+      const { apriProcedura } = await import('./gemini.js');
+      if (await apriProcedura({ guida: (await loadModels()).gemini?.guida })) { await loadModels(true); syncModelUI(); show('ai'); }
+    }
+    if (el.closest('#s-gdel')) {
+      if (!await confirmBox('Rimuovere la chiave di Gemini da questo Mac? Le attività che usano Gemini non risponderanno finché non ne aggiungi una.', { ok: 'Rimuovi' })) return;
+      const x = await api('ai/gemini/chiave', { method: 'DELETE' }); S.ai = x.status;
+      await saveSettings({}); await loadModels(true); syncModelUI(); changed('ai'); show('ai'); toast('Chiave di Gemini rimossa');
+    }
     if (el.closest('#s-keydel')) { await saveSettings({ ai: { clear_api_key: true } }); S.ai = await api('ai/status'); show('ai'); toast('API key rimossa'); }
     if (el.closest('#s-aitest')) {
       const r = $('#s-aires'); r.textContent = 'Provo…';
@@ -362,7 +496,7 @@ export function openSettings(tab = 'generale') {
     if (zip) n = `un archivio .zip di ${(file.size / 1048576).toFixed(1).replace('.', ',')} MB`;
     else {
       try { data = JSON.parse(await file.text()); } catch { return toast('Il file non è un JSON valido', 'err'); }
-      if (data.app !== 'life-suite') return toast('Questo JSON non è un export della Life Suite', 'err');
+      if (data.app !== 'life-suite') return toast('Questo JSON non è un export della Life SuiteU', 'err');
       n = ['events', 'tasks', 'goals', 'courses', 'topics', 'links', 'maps', 'cards'].map(k => `${(data[k] || []).length} ${k}`).join(', ');
     }
     const box = $('#s-impres');

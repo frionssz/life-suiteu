@@ -25,16 +25,18 @@ export function creaVista3d(host) {
   const labs = document.createElement('div');
   labs.className = 'f3-labs';
   let sc = null, lab = [], C = null;
+  const mats = new Map();     // i materiali di mat(), riusati tra una scena e l'altra
   const stage = createStage(host, {
     cls: 'f3', fov: 32, near: 0.5, far: 6000, minDistance: 8, maxDistance: 2000,
     // il PNG esportato ha lo sfondo del tema, così le frecce restano leggibili
     bg: scuro() ? ['#2c2f36', '#1b1d22'] : ['#f4f6fa', '#d6dde8'],
     beforeRender: () => etichette(),
-    onDispose: () => { sc?.dispose?.(); },
+    onDispose: () => { sc?.dispose?.(); mats.forEach(m => m.dispose()); mats.clear(); },
+    // a ogni ricostruzione si liberano le risorse della scena di prima, tranne i materiali di mat() (riusati)
+    libera: r => ![...mats.values()].includes(r),
   });
   if (stage.failed) return { failed: true, el: stage.el, mostra() {}, frame() {}, opzioni() {}, dispose() { stage.dispose(); } };
   stage.el.appendChild(labs);
-  const mats = new Map();
   const mat = (col, o = {}) => {
     const k = col + JSON.stringify(o);
     if (!mats.has(k)) mats.set(k, new THREE.MeshStandardMaterial({ color: col, roughness: o.r ?? 0.55, metalness: o.m ?? 0.05, side: o.doppio ? THREE.DoubleSide : THREE.FrontSide, transparent: !!o.a, opacity: o.a ?? 1 }));

@@ -1,7 +1,7 @@
 """La Suite a widget: il layout salvato nelle impostazioni (db.clean_widgets e PUT /api/settings), un dispositivo alla
 volta, i tipi sconosciuti conservati, le misure ammesse, l'esportazione e l'importazione, il meteo di un'altra città
 (solo coordinate valide: il server non diventa un passacarte)."""
-import json, unittest
+import json, time, unittest
 
 import aiuti
 import db
@@ -131,6 +131,65 @@ class Rotte(unittest.TestCase):
         self.assertEqual(self.s.put("/api/settings", {"widgets": {"mac": {"a": 1}}}).stato, 400)
         self.s.put("/api/settings", {"widgets": {"mac": None}})
         self.assertIsNone(self.s.get("/api/bootstrap").json["settings"]["widgets"]["mac"])
+
+    def rev(self):
+        return self.s.get("/api/bootstrap").json["settings"]["widgets_rev"]
+
+    def test_due_schede_non_si_sovrascrivono(self):
+        """W5: due schede (o due dispositivi) salvavano ognuna il proprio elenco intero: vinceva l'ultimo e il layout
+        dell'altra scheda spariva in silenzio. Ora il salvataggio porta la revisione da cui parte e, se è cambiata, il
+        server risponde 409 senza toccare niente."""
+        self.s.put("/api/settings", {"widgets": {"mac": [w("a"), w("b")], "telefono": [w("t", "stato", "s")]}})
+        r0 = self.rev()
+        self.assertEqual(set(r0), {"mac", "telefono"})
+        # la scheda 1 salva partendo da r0: va bene, e cambia solo la revisione del Mac
+        r = self.s.put("/api/settings", {"widgets": {"mac": [w("a")]}, "widgets_base": {"mac": r0["mac"]}})
+        self.assertEqual(r.stato, 200)
+        r1 = r.json["widgets_rev"]
+        self.assertEqual((r1["mac"] != r0["mac"], r1["telefono"] == r0["telefono"]), (True, True))
+        self.assertEqual(self.rev(), r1)
+        # la scheda 2 (ferma a r0) salva un'altra cosa: 409, e il layout della scheda 1 resta
+        r = self.s.put("/api/settings", {"widgets": {"mac": [w("x"), w("y"), w("z")]}, "widgets_base": {"mac": r0["mac"]}})
+        self.assertEqual(r.stato, 409)
+        self.assertIn("cambiato", r.json["error"])
+        self.assertEqual([x["id"] for x in self.s.get("/api/bootstrap").json["settings"]["widgets"]["mac"]], ["a"])
+        # l'altro dispositivo non c'entra: il telefono parte ancora da r0
+        r = self.s.put("/api/settings", {"widgets": {"telefono": [w("t", "stato", "m")]}, "widgets_base": {"telefono": r0["telefono"]}})
+        self.assertEqual(r.stato, 200)
+        # la pagina che si ricarica (GET /api/widgets) riparte dalla revisione giusta e può salvare
+        g = self.s.get("/api/widgets").json
+        self.assertEqual(g["widgets_rev"], self.rev())
+        self.assertEqual([x["id"] for x in g["widgets"]["mac"]], ["a"])
+        r = self.s.put("/api/settings", {"widgets": {"mac": [w("a"), w("n")]}, "widgets_base": {"mac": g["widgets_rev"]["mac"]}})
+        self.assertEqual(r.stato, 200)
+        # senza revisione (una pagina vecchia) il salvataggio funziona come prima
+        self.assertEqual(self.s.put("/api/settings", {"widgets": {"mac": [w("k")]}}).stato, 200)
+        # «Ripristina predefinito» (null) conta come ogni altro salvataggio
+        base = self.rev()["mac"]
+        self.assertEqual(self.s.put("/api/settings", {"widgets": {"mac": None}, "widgets_base": {"mac": "vecchia"}}).stato, 409)
+        self.assertEqual(self.s.put("/api/settings", {"widgets": {"mac": None}, "widgets_base": {"mac": base}}).stato, 200)
+
+    def test_salvataggi_insieme_ne_passa_uno_solo(self):
+        """W5: lettura e scrittura delle impostazioni sono un'unica transazione: otto salvataggi che partono dalla stessa
+        revisione, nello stesso momento, ne lasciano passare uno solo."""
+        import threading
+        self.s.put("/api/settings", {"widgets": {"mac": [w("a")]}})
+        base = self.rev()["mac"]
+        esiti, via = [], threading.Barrier(6)
+
+        def salva(i):
+            via.wait()
+            for _ in range(5):          # il server ascolta con una coda corta: una connessione rifiutata si riprova
+                try:
+                    esiti.append(self.s.put("/api/settings", {"widgets": {"mac": [w(f"p{i}")]}, "widgets_base": {"mac": base}}).stato)
+                    return
+                except OSError:
+                    time.sleep(0.05)
+            esiti.append("errore")
+        ts = [threading.Thread(target=salva, args=(i,)) for i in range(6)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(sorted(map(str, esiti)), ["200"] + ["409"] * 5)
 
     def test_da_un_altro_sito_non_si_cambia(self):
         r = self.s.put("/api/settings", {"widgets": {"mac": []}}, intestazioni={"Origin": "https://sito-cattivo.example", "Sec-Fetch-Site": "cross-site"})

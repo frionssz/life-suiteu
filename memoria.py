@@ -1,4 +1,4 @@
-"""Il secondo cervello della Life Suite: schede di studio e ripasso dilazionato.
+"""Il secondo cervello della Life SuiteU: schede di studio e ripasso dilazionato.
 
 Una scheda appartiene sempre a un esame. Può essere un «concetto» (titolo, poi essenza e contenuto) o una «domanda»
 (fronte e retro). Il ripasso usa FSRS semplificato (lo stesso modello di Anki, con i pesi di base e senza ottimizzatore):
@@ -277,6 +277,9 @@ def update_card(cid, data):
     data = {k: v for k, v in data.items() if k not in SRS_FIELDS and k not in ("image", "id")}
     with db.tx():
         new = db.update("cards", cid, clean_card(data, old))
+        if new["course_id"] != old["course_id"]:
+            # M14: le valutazioni seguono la scheda nel nuovo esame (limite delle nuove di oggi, statistiche, serie)
+            db.conn().execute("UPDATE card_reviews SET course_id=? WHERE card_id=?", (new["course_id"], cid))
         if new["title"] != old["title"]:
             _rename_mentions(cid, old["title"], new["title"])
             sync_mentions(new["title"])
@@ -495,6 +498,8 @@ def review(cid, rating, mode="schede"):
     c = db.get_row("cards", cid)
     if not c:
         raise KeyError("Scheda non trovata")
+    if c.get("suspended"):
+        raise ValueError("La scheda è sospesa: riattivala per ripassarla")   # M13
     day, cfg = study_day(), settings()
     new = schedule(c, rating, day, cfg)
     prev = {k: c.get(k) for k in SRS_FIELDS}
@@ -509,11 +514,13 @@ def review(cid, rating, mode="schede"):
 
 
 def undo(review_id):
-    """Annulla una valutazione: la scheda torna esattamente com'era. Solo l'ultima di quella scheda."""
+    """Annulla una valutazione: la scheda torna esattamente com'era. Solo l'ultima di quella scheda: l'ultima inserita
+    (rowid), non quella con l'orario più grande, perché nella notte del cambio dell'ora (25 ottobre, le 2-3 si ripetono)
+    un voto dato dopo può avere un orario più basso."""
     r = db.get_row("card_reviews", review_id)
     if not r:
         raise KeyError("Valutazione non trovata")
-    last = db.conn().execute("SELECT id FROM card_reviews WHERE card_id=? ORDER BY rated_at DESC, rowid DESC LIMIT 1",
+    last = db.conn().execute("SELECT id FROM card_reviews WHERE card_id=? ORDER BY rowid DESC LIMIT 1",
                              (r["card_id"],)).fetchone()
     if not last or last["id"] != review_id:
         raise ValueError("Si può annullare solo l'ultima valutazione di una scheda")
@@ -627,15 +634,22 @@ def sync_links(cid):
 
 def sync_mentions(*titles):
     """Le schede che scrivono [[uno di questi titoli]]: ricalcola i loro collegamenti (es. una scheda appena nata, o
-    ripristinata dal cestino, adesso c'è e il collegamento si chiude da solo)."""
+    ripristinata dal cestino, adesso c'è e il collegamento si chiude da solo; o una scheda eliminata: chi la citava si
+    ricollega a un'altra con lo stesso titolo). Con molti titoli (un esame intero) si legge una volta sola."""
     ids = set()
-    for t in titles:
-        t = re.sub(r"\s+", " ", str(t or "")).strip()
-        if not t:
-            continue
-        like = _like("[[" + t + "]]")
-        q = " OR ".join(f"{f} LIKE ? ESCAPE '\\'" for f in TEXT_FIELDS)
-        ids |= {r[0] for r in db.conn().execute(f"SELECT id FROM cards WHERE {q}", [like] * len(TEXT_FIELDS))}
+    ts = [re.sub(r"\s+", " ", str(t or "")).strip() for t in titles]
+    ts = [t for t in dict.fromkeys(ts) if t]
+    if len(ts) > 20:
+        chiavi = {_key(t) for t in ts}
+        q = " OR ".join(f"{f} LIKE '%[[%'" for f in TEXT_FIELDS)
+        for r in db.conn().execute(f"SELECT id, {','.join(TEXT_FIELDS)} FROM cards WHERE {q}"):
+            if chiavi & {_key(x) for x in wiki_titles(dict(r))}:
+                ids.add(r["id"])
+    else:
+        for t in ts:
+            like = _like("[[" + t + "]]")
+            q = " OR ".join(f"{f} LIKE ? ESCAPE '\\'" for f in TEXT_FIELDS)
+            ids |= {r[0] for r in db.conn().execute(f"SELECT id FROM cards WHERE {q}", [like] * len(TEXT_FIELDS))}
     for i in ids:
         sync_links(i)
 

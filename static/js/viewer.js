@@ -55,7 +55,7 @@ function draw() {
   const m = mat(), k = kindOf(m), src = m.src || `/api/files/${m.id}`;
   // l'icona dell'app: con il file aperto la barra laterale esce dallo schermo, da qui la riapri sopra la pagina
   el.innerHTML = `<div class="vw-h">
-      <button type="button" class="vw-orb" data-act="menu" title="Menu della Life Suite" aria-controls="side"><span class="orb"></span></button>
+      <button type="button" class="vw-orb" data-act="menu" title="Menu della Life SuiteU" aria-controls="side"><span class="orb"></span></button>
       <button type="button" class="tm-pill vw-tm" data-tm-pill data-tm-open hidden title="Timer di studio"></button>
       <span class="vw-fi" style="background:${KIND_COL[k]}">${esc(extOf(m).slice(0, 4))}</span>
       <select class="in vw-sel" data-vw-sel title="Cambia file">${options(m)}</select>

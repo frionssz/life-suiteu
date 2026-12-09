@@ -9,7 +9,7 @@ import { palacesHTML, mountPalaces } from '../palazzi.js';
 
 export function render(view) {
   if (!memOn()) {
-    view.innerHTML = `<section class="card glass span-12">${emptyState(I.brain, 'Memoria in arrivo', 'Le schede e il ripasso saranno disponibili dopo il riavvio del server della Life Suite.')}</section>`;
+    view.innerHTML = `<section class="card glass span-12">${emptyState(I.brain, 'Memoria in arrivo', 'Le schede e il ripasso saranno disponibili dopo il riavvio del server della Life SuiteU.')}</section>`;
     return;
   }
   const m = S.memoria, n = totalToDo(), tot = totalCards(), rows = todayRowsHTML({ all: true });

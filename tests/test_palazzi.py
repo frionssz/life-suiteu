@@ -46,6 +46,35 @@ class Palazzi(unittest.TestCase):
         palazzi.reorder_rooms(p["id"], [r2["id"]])
         self.assertEqual([r["title"] for r in palazzi.get_palace(p["id"])["rooms"]], ["La mia cucina", "Camera da letto"])
 
+    def test_da_fare_conta_schede_distinte_sospese_e_limite(self):
+        """M13: «da fare» e il Richiamo contavano due volte la scheda su due postazioni, includevano le sospese e le
+        nuove oltre il limite del giorno."""
+        db.set_setting("memoria", {"nuove_al_giorno": 2})
+        nuove = [memoria.create_card({"course_id": self.a["id"], "title": f"Nuova {i}"}) for i in range(4)]
+        sospesa = memoria.create_card({"course_id": self.a["id"], "title": "Sospesa"})
+        memoria.update_card(sospesa["id"], {"suspended": True})
+        scaduta = memoria.create_card({"course_id": self.a["id"], "title": "Scaduta"})
+        db.update("cards", scaduta["id"], {"srs_state": "ripasso", "due": "2000-01-01", "ivl": 3, "stability": 3, "difficulty": 5, "reps": 2})
+        futura = memoria.create_card({"course_id": self.a["id"], "title": "Futura"})
+        db.update("cards", futura["id"], {"srs_state": "ripasso", "due": "2999-01-01", "ivl": 3, "stability": 3, "difficulty": 5, "reps": 2})
+        p = self.palazzo()
+        rid = p["rooms"][0]["id"]
+        # la prima nuova su due postazioni; poi le altre, la sospesa, la scaduta, la futura
+        for c in [nuove[0], nuove[0], nuove[1], nuove[2], nuove[3], sospesa, scaduta, futura]:
+            palazzi.update_locus(palazzi.add_locus(rid, {})["id"], {"card_id": c["id"]})
+        da_fare = lambda: palazzi.list_palaces()[0]["da_fare"]
+        passi = lambda: [s["card"]["title"] for s in palazzi.walk(p["id"], solo_da_fare=True)["steps"]]
+        # limite 2: due nuove (le prime nella passeggiata) + la scaduta; la scheda doppia vale una volta
+        self.assertEqual(passi(), ["Nuova 0", "Nuova 1", "Scaduta"])
+        self.assertEqual(da_fare(), 3)
+        self.assertEqual(palazzi.today()[0]["da_fare"], 3)
+        # una nuova introdotta oggi in un altro modo: resta una sola nuova
+        memoria.review(memoria.create_card({"course_id": self.a["id"], "title": "Altrove"})["id"], 3)
+        self.assertEqual(passi(), ["Nuova 0", "Scaduta"])
+        self.assertEqual(da_fare(), 2)
+        # senza «solo da fare» la passeggiata le ha tutte (8 postazioni)
+        self.assertEqual(len(palazzi.walk(p["id"])["steps"]), 8)
+
     def test_palazzo_generale_e_esame_che_non_esiste(self):
         self.assertIsNone(palazzi.create_palace({"title": "Generale"})["course_id"])
         with self.assertRaises(ValueError):
@@ -222,6 +251,23 @@ class CestinoInOrdineDiverso(unittest.TestCase):
             pulito = palazzi.clean_svg(sporco).lower()
             self.assertNotIn("<script", pulito, sporco)
             self.assertNotIn("onload", pulito, sporco)
+
+    def test_disegno_del_tutor_lista_bianca(self):
+        """X5: restano forme, testo e gradienti con i loro attributi (anche viewBox e linearGradient con le maiuscole);
+        stili, immagini, indirizzi esterni e «javascript:» no, e il testo non apre tag."""
+        buono = ('<svg viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g"><stop offset="0" '
+                 'stop-color="#f00"/></linearGradient></defs><rect width="10" height="5" fill="url(#g)"/>'
+                 '<text x="1" y="2">Forza &amp; massa: 1&lt;2</text><path d="M0 0L5 5" stroke="#333"/></svg>')
+        pulito = palazzi.clean_svg(buono)
+        for pezzo in ('viewBox="0 0 400 300"', "<linearGradient", 'fill="url(#g)"', "<text", "Forza &amp; massa: 1&lt;2", '<path d="M0 0L5 5"'):
+            self.assertIn(pezzo, pulito)
+        sporco = ('<svg><rect width="3" style="background:url(http://x.it/a)" fill="url(http://x.it/b)" stroke="javascript:alert(1)"/>'
+                  '<image href="http://x.it/c.png"/><use xlink:href="data:image/svg+xml,x"/><text x="1">&lt;script&gt;alert(1)&lt;/script&gt;</text>'
+                  '<style>rect{fill:red}</style></svg>')
+        p2 = palazzi.clean_svg(sporco).lower()
+        for male in ("style", "x.it", "javascript", "<image", "<use", "xlink", "data:", "<script"):
+            self.assertNotIn(male, p2, male)
+        self.assertIn("<rect", p2)
 
     def test_passeggiata_con_stanze_vuote_e_schede_eliminate(self):
         vuota = palazzi.add_room(self.p["id"], {"bg": "stanza:bagno"})["id"]

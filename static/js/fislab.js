@@ -33,7 +33,7 @@ export { ICONA as ICONA_FISICA };
 // ---------------------------------------------------------------- nel modulo dell'esame
 export function fisFormHTML(c) {
   const f = fisCfg(c), ok = fisReady();
-  const note = !ok ? 'Si potrà attivare dopo il riavvio del server della Life Suite.'
+  const note = !ok ? 'Si potrà attivare dopo il riavvio del server della Life SuiteU.'
     : `Una volta attivato, nel Tutor AI lo accendi e lo spegni dal pannello a destra.${f.abilitato && !f.on ? ' Adesso è spento: lo riaccendi da lì.' : ''}`;
   return `<div class="f full lab-form">
     <div class="lab-card fis ${f.abilitato ? 'on' : ''}">

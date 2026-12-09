@@ -1,4 +1,4 @@
-// ============ Life Suite · avvio, router, orologio, blocco PIN ============
+// ============ Life SuiteU · avvio, router, orologio, blocco PIN ============
 import { S, api, loadAll, onChange, setLockHandler, saveSettings } from './store.js';
 import { $, $$, esc, I, GIORNI, MESI, modal, toast, wmo, wxSvg } from './util.js';
 import { eventForm } from './forms.js';
@@ -98,7 +98,7 @@ export function showLock(info = {}) {
   const lanBlocked = info.code === 'pin_required_for_lan';
   $('#lk-title').textContent = lanBlocked ? 'Accesso dalla rete non attivo' : 'Inserisci il PIN';
   $('#lk-pad').hidden = $('#lk-dots').hidden = lanBlocked;
-  if (lanBlocked) $('#lk-msg').innerHTML = '<span style="color:var(--ink-2);font-weight:500">Per usare la Life Suite da questo dispositivo, imposta prima un PIN dal Mac in Impostazioni → PIN e sicurezza.</span>';
+  if (lanBlocked) $('#lk-msg').innerHTML = '<span style="color:var(--ink-2);font-weight:500">Per usare la Life SuiteU da questo dispositivo, imposta prima un PIN dal Mac in Impostazioni → PIN e sicurezza.</span>';
 }
 
 async function tryUnlock() {
@@ -209,11 +209,11 @@ function initHeader() {
 function setBrand() {
   if (!current) return;
   const name = (S.settings?.name || '').trim();
-  $('#pg-title').textContent = name || 'Life Suite';
-  $('#pg-sub').textContent = name ? 'Life Suite' : PAGES[current].subtitle;
+  $('#pg-title').textContent = name || 'Life SuiteU';
+  $('#pg-sub').textContent = name ? 'Life SuiteU' : PAGES[current].subtitle;
   $('#m-title').textContent = PAGES[current].title;
   $('#m-sub').textContent = PAGES[current].subtitle;
-  document.title = `${PAGES[current].title} · ${name || 'Life Suite'}`;
+  document.title = `${PAGES[current].title} · ${name || 'Life SuiteU'}`;
 }
 
 function syncChrome() {
@@ -227,7 +227,7 @@ function onboarding() {
   let seen = null; try { seen = localStorage.getItem('ls_welcome'); } catch { }
   if (S.settings.name || seen) return;
   const m = modal({
-    title: 'Benvenuto nella tua Life Suite',
+    title: 'Benvenuto nella tua Life SuiteU',
     body: `<p style="line-height:1.6;color:var(--ink-2)">Tutto gira sul tuo Mac: server, database e file restano qui. Tre spazi: la <b>Suite</b> per la giornata, l'<b>Agenda</b> per il calendario e lo <b>Studio AI</b> per i corsi universitari, con un tutor intelligente.</p>
       <label class="f">Come ti chiami?<input class="in" id="wname" placeholder="Il tuo nome"></label>`,
     footer: `<button class="btn ghost" data-close>Più tardi</button><button class="btn accent" data-ok>Iniziamo</button>`,
@@ -297,6 +297,6 @@ setInterval(() => { if (started) ensureWeather(); }, 10 * 60000);
     if (!st.unlocked) return showLock(!st.pin_set && !st.local ? { code: 'pin_required_for_lan' } : {});
     await start();
   } catch (e) {
-    document.body.insertAdjacentHTML('beforeend', `<div class="glass" style="position:fixed;inset:auto 20px 20px;padding:18px">Impossibile avviare la Life Suite: ${esc(e.message)}</div>`);
+    document.body.insertAdjacentHTML('beforeend', `<div class="glass" style="position:fixed;inset:auto 20px 20px;padding:18px">Impossibile avviare la Life SuiteU: ${esc(e.message)}</div>`);
   }
 })();

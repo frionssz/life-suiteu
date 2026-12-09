@@ -533,7 +533,12 @@ export function render(view) {
 
 // la griglia si rimisura quando cambia la larghezza della finestra; passando da telefono a Mac (o viceversa) cambia layout
 let resizeBound = false, lastKind = null;
-const saveDay = debounce(async patch => { S.today = await api('daylog/' + today(), { method: 'PUT', body: patch }); }, 500);
+// I7: se il salvataggio non riesce (server spento) lo si dice e, per l'umore, torna quello di prima; il testo del focus
+// resta nel campo, così non si perde e si può riprovare
+const saveDay = debounce(async (patch, ripristina) => {
+  try { S.today = await api('daylog/' + today(), { method: 'PUT', body: patch }); }
+  catch (e) { ripristina?.(); toast(`Non salvato: ${e.message}`, 'err'); }
+}, 500);
 
 const OPTIMIZE = 'Analizza il mio programma di oggi, gli eventi ancora da fare, le attività aperte con le loro priorità e scadenze e i miei esami. Proponimi l\'ordine migliore per il resto della giornata con blocchi orari realistici e pause. Se serve, proponi come azioni nuovi eventi o attività.';
 
@@ -555,9 +560,10 @@ export function bind(view, rerender) {
     if (await handleEventClick(el)) return;                     // schede del programma di oggi
     if (el.closest('a')) return;                                 // link e collegamenti si aprono da soli
     if (el.closest('[data-mood]')) {
-      const v = +el.closest('[data-mood]').dataset.mood; S.today.mood = S.today.mood === v ? null : v;
-      $$('[data-mood]', view).forEach(b => b.classList.toggle('on', +b.dataset.mood === S.today.mood));
-      saveDay({ mood: S.today.mood }); return;
+      const v = +el.closest('[data-mood]').dataset.mood, prima = S.today.mood;
+      const segna = () => $$('[data-mood]', view).forEach(b => b.classList.toggle('on', +b.dataset.mood === S.today.mood));
+      S.today.mood = S.today.mood === v ? null : v; segna();
+      saveDay({ mood: S.today.mood }, () => { S.today.mood = prima; segna(); }); return;
     }
     const sf = el.closest('[data-sf]'); if (sf) { schedFilter = sf.dataset.sf; return rerender(); }
     if (el.closest('[data-showdone]')) { showDone = !showDone; return rerender(); }
@@ -579,9 +585,14 @@ export function bind(view, rerender) {
     if (task && el.closest('[data-toggle]')) {
       const x = S.tasks.find(t => t.id === task.dataset.id);
       if (!x.done) { task.classList.add('leaving'); await new Promise(r => setTimeout(r, 280)); }
-      await db.set('tasks', x.id, { done: !x.done }); if (!x.done) toast('Ben fatto ✓'); return;
+      try { await db.set('tasks', x.id, { done: !x.done }); if (!x.done) toast('Ben fatto ✓'); }
+      catch (err) { task.classList.toggle('leaving', false); toast(`Non salvato: ${err.message}`, 'err'); }   // I7: com'era prima, con il motivo
+      return;
     }
-    if (task && el.closest('[data-deltask]')) return db.del('tasks', task.dataset.id, { label: 'Attività eliminata' });
+    if (task && el.closest('[data-deltask]')) {
+      try { await db.del('tasks', task.dataset.id, { label: 'Attività eliminata' }); } catch (err) { toast(`Non eliminata: ${err.message}`, 'err'); }
+      return;
+    }
     if (el.closest('[data-newgoal]')) return goalForm();
     const g = el.closest('[data-goal]');
     if (g && el.closest('[data-editgoal]')) return goalForm(S.goals.find(x => x.id === g.dataset.goal));
@@ -593,7 +604,8 @@ export function bind(view, rerender) {
   view.addEventListener('change', async e => {
     if (e.target.matches('[data-gprog]')) {
       const id = e.target.closest('[data-goal]').dataset.goal, v = +e.target.value;
-      await db.set('goals', id, { progress: v, status: v >= 100 ? 'completato' : 'attivo' }); if (v >= 100) toast('Obiettivo raggiunto! 🏆');
+      try { await db.set('goals', id, { progress: v, status: v >= 100 ? 'completato' : 'attivo' }); if (v >= 100) toast('Obiettivo raggiunto! 🏆'); }
+      catch (err) { toast(`Non salvato: ${err.message}`, 'err'); rerender(); }   // I7: il cursore torna dov'era
     }
   });
   view.addEventListener('input', e => {
@@ -607,7 +619,8 @@ export function bind(view, rerender) {
     f.dataset.busy = '1';   // Invio premuto due volte con la rete lenta: una sola attività (U5)
     try {
       await db.add('tasks', { title, priority: newPrio, due: f.due.value || null, course_id: f.course_id?.value || null, goal_id: f.goal_id?.value || null, done: false });
-    } finally { f.removeAttribute('data-busy'); }
+    } catch (err) { return toast(`Attività non aggiunta: ${err.message}`, 'err'); }   // I7: il testo resta nel campo
+    finally { delete f.dataset.busy; }
     // I3: il campo si svuota e l'elenco si aggiorna subito (prima il ridisegno aspettava che uscissi dal campo, il testo
     // restava lì e un secondo Invio creava un doppione); poi il cursore torna nel campo per scriverne un'altra
     f.title.value = '';
@@ -619,7 +632,9 @@ export function bind(view, rerender) {
   view.addEventListener('focusout', async e => {
     if (!e.target.matches('[data-edit]')) return;
     const id = e.target.closest('.tk').dataset.id, x = S.tasks.find(t => t.id === id), v = e.target.textContent.trim();
-    if (v && v !== x.title) { await db.set('tasks', id, { title: v }); toast('Salvato'); } else e.target.textContent = x.title;
+    if (v && v !== x.title) {
+      try { await db.set('tasks', id, { title: v }); toast('Salvato'); } catch (err) { e.target.textContent = x.title; toast(`Non salvato: ${err.message}`, 'err'); }
+    } else e.target.textContent = x.title;
   });
 }
 

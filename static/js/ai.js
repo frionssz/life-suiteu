@@ -1,11 +1,11 @@
 // ============ AI: chat riutilizzabile + pannello assistente ============
-import { S, api, db, changed, saveSettings, convAperte } from './store.js';
-import { $, esc, I, md, toast, today, fmtShort, debounce, modal } from './util.js';
+import { S, api, db, changed, onChange, saveSettings, convAperte } from './store.js';
+import { $, esc, I, md, toast, today, fmtShort, debounce, modal, confirmBox } from './util.js';
 import { hydrate } from './visual.js';
 import { splitDoc, docHTML, makePdf, fillDocRead } from './dispensa.js';
 import { MAX_ALLEGATI, prepara, carica, anteprimeHTML, allegatiMsgHTML, apriAllegato, salvaNeiMateriali } from './allegati.js';
 
-export const PROVIDER_LABEL = { claude_code: 'Claude Code · piano Pro', anthropic: 'API Anthropic', ollama: 'Ollama (locale)' };
+export const PROVIDER_LABEL = { claude_code: 'Claude Code · piano Pro', anthropic: 'API Anthropic', ollama: 'Ollama (locale)', gemini: 'Google Gemini' };
 const ACT_RE = /```azioni\s*([\s\S]*?)```/;
 
 // le azioni proposte dall'AI vengono controllate prima di mostrarle: solo i quattro tipi conosciuti, titolo di testo,
@@ -42,38 +42,138 @@ function actionDesc(a) {
 }
 
 // ---------- scelta del modello ----------
-// Ogni attività ha il suo modello e il suo sforzo (Impostazioni → Intelligenza artificiale → Modello per attività). I menu
-// qui sotto non toccano le impostazioni: quello della chat vale solo per la conversazione aperta («solo per questa
-// chat»), quello accanto a Dispensa PDF e ai quiz solo per quella richiesta
+// Ogni attività ha il suo fornitore e il suo modello (Impostazioni → Intelligenza artificiale → Modello per attività):
+// Claude Code, API Anthropic o un modello di Ollama. I menu qui sotto non toccano le impostazioni: quello della chat vale
+// solo per la conversazione aperta («solo per questa chat»), quello accanto a Dispensa PDF e ai quiz solo per quella
+// richiesta. Il valore di un'opzione è «fornitore|modello» (es. «claude_code|opus», «ollama|qwen3.5:9b»)
 let modelsCache = null;
 const chatAperte = new Map();   // scope → la chat aperta: i menu fuori dalla chat (barra del tutor, intestazione) la ritrovano da qui
 export const taskOfScope = scope => (scope === 'global' ? 'assistente' : 'tutor');
 
 export async function loadModels(force = false) {
-  if (!modelsCache || force) { try { modelsCache = await api('ai/models'); } catch { modelsCache = { provider: null, choices: [], tasks: [] }; } }
+  if (!modelsCache || force) { try { modelsCache = await api('ai/models'); } catch { modelsCache = { provider: null, groups: [], choices: [], tasks: [] }; } }
   return modelsCache;
 }
 
-// le opzioni di un menu: «Predefinito · Sonnet · medio» (quello delle impostazioni) e i modelli del fornitore
+// le opzioni dei gruppi (Claude Code, API Anthropic se c'è la chiave, Ollama, Gemini se c'è la sua chiave): quelle non
+// disponibili restano visibili ma spente, e se Ollama è spento (o Gemini non risponde) il gruppo lo dice. extra: un valore
+// scelto che non è più nell'elenco (resta, segnato)
+export function gruppiHTML(sel = '', extra = true) {
+  const m = modelsCache; if (!m?.groups) return '';
+  let trovato = !sel;
+  const h = m.groups.filter(g => g.provider !== 'anthropic' || g.available).map(g => {
+    const opts = g.choices.map(c => { const v = `${g.provider}|${c.id}`; if (v === sel) trovato = true; return `<option value="${esc(v)}" ${v === sel ? 'selected' : ''} ${g.available ? '' : 'disabled'}>${esc(g.provider === 'ollama' ? `${c.label} · locale` : c.label)}</option>`; }).join('');
+    const vuoto = g.provider === 'ollama' && !g.available ? '<option disabled>Ollama non risponde: avvialo</option>' : g.provider === 'ollama' && !g.choices.length ? '<option disabled>Nessun modello: scaricane uno con ollama pull</option>'
+      : g.provider === 'gemini' && !g.available ? `<option disabled>${esc(m.gemini?.errore || 'Gemini non risponde')}</option>` : '';
+    // Gemini senza chiave: una voce che apre il primo collegamento guidato (vedi sotto, «scegliere Gemini»)
+    if (g.provider === 'gemini' && !m.gemini?.has_key) return `<optgroup label="${esc(g.label)}"><option value="gemini|">Collega Gemini con la tua chiave…</option></optgroup>`;
+    return `<optgroup label="${esc(g.label)}${g.available || g.provider === 'ollama' || g.provider === 'gemini' ? '' : ' · non trovato'}">${opts}${vuoto}</optgroup>`;
+  }).join('');
+  return h + (!trovato && extra ? `<option value="${esc(sel)}" selected>${esc(nomeScelta(sel))} (non trovato)</option>` : '');
+}
+// «ollama|qwen3.5:9b» → «Qwen 3.5 9B (locale)», «claude_code|opus» → «Opus»
+export function nomeScelta(v) {
+  const [p, ...r] = String(v || '').split('|'), id = r.join('|');
+  const c = modelsCache?.groups?.find(g => g.provider === p)?.choices.find(x => x.id === id);
+  return p === 'ollama' ? `${c?.label || id} (locale)` : (c?.label.split(' · ')[0] || id);
+}
+
+// le opzioni di un menu: «Predefinito · Sonnet · medio» (quello delle impostazioni) e i modelli di tutti i fornitori
 export function taskOptionsHTML(task, sel = '') {
   const m = modelsCache;
-  if (!m || m.provider === 'ollama') return '';
+  if (!m?.groups) return '';
   const t = (m.tasks || []).find(x => x.id === task);
-  return `<option value="">Predefinito · ${esc(t?.label_now || '')}</option>` + m.choices.map(c => `<option value="${esc(c.id)}" ${c.id === sel ? 'selected' : ''}>${esc(c.label)}</option>`).join('');
+  return `<option value="">Predefinito · ${esc(t?.label_now || '')}</option>` + gruppiHTML(sel);
 }
-export const overrideOf = v => (v ? { model: v } : null);
+export const overrideOf = v => {
+  if (!v) return null;
+  const [p, ...r] = v.split('|');
+  return r.length ? { provider: p, model: r.join('|') } : { model: v };
+};
+// fornitore e modello che userà una richiesta: la scelta al volo, altrimenti quella dell'attività
+export function sceltaEffettiva(task, v) {
+  const o = overrideOf(v), t = (modelsCache?.tasks || []).find(x => x.id === task);
+  if (o?.provider) return o;
+  return t ? { provider: t.provider, model: t.model } : null;
+}
+export function capacitaLocale(model) {
+  return modelsCache?.groups?.find(g => g.provider === 'ollama')?.choices.find(c => c.id === model) || null;
+}
+
+// l'indicatore nel pannello del tutor e dell'assistente: «Claude», «Locale» (la chat usa un modello locale) oppure, dopo un
+// fallimento di Claude, «Locale (offline)» / «Locale (limite)»… con «Riprova Claude» (S.ai.pausa e S.ai.riserva da ai.status)
+const TIPO_PAUSA = { rete: 'offline', limite: 'limite', servizio: 'servizio', login: 'login', assente: 'Claude assente', chiave: 'chiave' };
+// con Gemini l'avviso sulla privacy resta visibile accanto al fornitore (tolto con «La mia chiave è del piano a pagamento»)
+const PRIVACY_GEMINI = 'Con il piano gratuito Google può usare quello che mandi a Gemini (domande, appunti, allegati, materiali) per migliorare i suoi prodotti. Non mandare materiali personali o riservati.';
+export function statoAIHTML(scope = 'global') {
+  const sc = sceltaEffettiva(taskOfScope(scope), chatAperte.get(scope)?.modello() || '');
+  if (!sc) return '';
+  if (sc.provider === 'ollama') return `<span class="ai-stato loc" title="Questa chat usa un modello locale di Ollama">Locale</span>`;
+  const gem = sc.provider === 'gemini', nome = gem ? 'Gemini' : 'Claude';
+  const p = S.ai?.pausa?.[sc.provider];
+  if (!p) return gem
+    ? `<span class="ai-stato gem" title="${esc(S.ai?.gemini_pagamento ? 'Questa chat usa Google Gemini con la tua chiave API (piano a pagamento)' : `Questa chat usa Google Gemini con la tua chiave API. ${PRIVACY_GEMINI}`)}">${S.ai?.gemini_pagamento ? 'Gemini' : 'Gemini · piano gratuito'}</span>`
+    : `<span class="ai-stato ok" title="Le risposte arrivano da Claude">Claude</span>`;
+  const ora = new Date(p.fino * 1000).toTimeString().slice(0, 5), rp = `<button type="button" class="ai-riprova" data-riprova-claude title="Prova di nuovo ${nome} alla prossima domanda">Riprova ${nome}</button>`;
+  const ris = S.ai?.riserva;
+  if (ris) return `<span class="ai-stato warn" title="${nome} non era disponibile (${esc(p.motivo)}): fino alle ${ora} risponde ${esc(ris.label)}">${ris.provider === 'gemini' ? 'Gemini' : 'Locale'} (${esc(TIPO_PAUSA[p.tipo] || p.tipo)})</span>${rp}`;
+  return `<span class="ai-stato bad" title="${nome} non era disponibile (${esc(p.motivo)}). Puoi scegliere un modello di riserva in Impostazioni → Intelligenza artificiale">${nome} non disponibile</span>${rp}`;
+}
+// lo stato dell'AI cambia dopo ogni risposta (done ed error portano ai.status) e con «Riprova Claude»: gli indicatori si ridisegnano
+onChange(w => { if (w === 'ai' || w === 'all') document.querySelectorAll('[data-ai-stato]').forEach(el => { el.innerHTML = statoAIHTML(el.dataset.aiStato); }); });
+document.addEventListener('click', async e => {
+  if (!e.target.closest?.('[data-riprova-claude]')) return;
+  try { S.ai = await api('ai/riprova', { method: 'POST' }); changed('ai'); toast('Alla prossima domanda riprovo Claude'); }
+  catch (err) { toast(err.message, 'err'); }
+});
+
+// il ragionamento di un modello locale: un riquadro chiuso di base sopra la risposta, che non entra nel testo
+export function pensieroHTML(p, { live = false, aperto = false } = {}) {
+  const t = String(p || '').trim();
+  if (!t) return '';
+  return `<details class="msg-think"${aperto ? ' open' : ''}><summary>${live ? 'Sta ragionando…' : 'Ragionamento'}</summary><div class="msg-think-t">${esc(t)}</div></details>`;
+}
 
 export function modelSelectHTML(scope = 'global') {
   const m = modelsCache;
   if (!m) return `<select class="model-sel" data-model-sel disabled><option>Carico i modelli…</option></select>`;
-  if (m.provider === 'ollama') return `<span class="model-note" title="Con Ollama c'è un solo modello, scelto in Impostazioni → Intelligenza artificiale">Ollama · ${esc(m.ollama?.model || '')}</span>`;
-  return `<select class="model-sel" data-model-sel data-model-scope="${esc(scope)}" title="Cambia il modello solo per questa chat: le impostazioni non cambiano" aria-label="Modello solo per questa chat">${taskOptionsHTML(taskOfScope(scope), chatAperte.get(scope)?.modello() || '')}</select><small class="model-note">solo per questa chat</small>`;
+  return `<span class="ai-stato-box" data-ai-stato="${esc(scope)}">${statoAIHTML(scope)}</span><select class="model-sel" data-model-sel data-model-scope="${esc(scope)}" title="Cambia il modello solo per questa chat: le impostazioni non cambiano" aria-label="Modello solo per questa chat">${taskOptionsHTML(taskOfScope(scope), chatAperte.get(scope)?.modello() || '')}</select><small class="model-note">solo per questa chat</small>`;
 }
 
 // ridisegna le opzioni dei menu (dopo aver cambiato le impostazioni, il modello della chat o la chat)
 export function syncModelUI() {
   document.querySelectorAll('[data-model-sel][data-model-scope]').forEach(sel => { const sc = sel.dataset.modelScope; sel.innerHTML = taskOptionsHTML(taskOfScope(sc), chatAperte.get(sc)?.modello() || ''); });
+  document.querySelectorAll('[data-ai-stato]').forEach(el => { el.innerHTML = statoAIHTML(el.dataset.aiStato); });
   chatAperte.forEach(c => c.aggiornaMenu());
+}
+
+// Scegliere Gemini da un menu qualsiasi (riga del «Modello per attività», chat, Dispensa PDF, quiz, riserva): la prima
+// volta la conferma sulla privacy e, senza chiave, il primo collegamento guidato (gemini.js, caricato solo adesso).
+// Intanto il menu torna alla scelta di prima; se va tutto bene la scelta si rifà, e allora arriva a chi la salva
+const sceltaPrima = new WeakMap();
+document.addEventListener('focusin', e => { if (e.target instanceof HTMLSelectElement) sceltaPrima.set(e.target, e.target.value); }, true);
+document.addEventListener('change', async e => {
+  const t = e.target;
+  if (!(t instanceof HTMLSelectElement) || !t.value.startsWith('gemini|') || t.dataset.gmOk) return;
+  const a = S.settings?.ai || {};
+  if (a.gemini_avviso_visto && a.has_gemini_key && t.value !== 'gemini|') return;
+  e.stopImmediatePropagation();
+  const scelto = t.value;
+  t.value = sceltaPrima.has(t) ? sceltaPrima.get(t) : ([...t.options].find(o => o.defaultSelected)?.value ?? '');
+  const { preparaGemini } = await import('./gemini.js');
+  if (!await preparaGemini({ guida: modelsCache?.gemini?.guida })) return;
+  const m = await loadModels(true);
+  const v = scelto === 'gemini|' ? (m.gemini?.model || m.gemini?.predefinito ? `gemini|${m.gemini.model || m.gemini.predefinito}` : '') : scelto;
+  // il menu può essere stato ridisegnato intanto (la chat, le impostazioni): si ritrova dai suoi attributi
+  const qui = t.isConnected ? t : t.id ? document.getElementById(t.id)
+    : document.querySelector('select' + [...t.attributes].filter(x => x.name.startsWith('data-')).map(x => `[${x.name}="${CSS.escape(x.value)}"]`).join(''));
+  if (!v || !qui) { syncModelUI(); return; }
+  return sceltaGemini(qui, v);
+}, true);
+function sceltaGemini(t, v) {
+  if (![...t.options].some(o => o.value === v)) t.insertAdjacentHTML('beforeend', `<option value="${esc(v)}">${esc(nomeScelta(v))}</option>`);
+  t.value = v; t.dataset.gmOk = '1';
+  try { t.dispatchEvent(new Event('change', { bubbles: true })); } finally { delete t.dataset.gmOk; }
 }
 
 document.addEventListener('change', e => {
@@ -104,6 +204,52 @@ function actionsHTML(actions) {
   return `<div class="actions-box">${actions.map((a, i) => `<div class="act" data-i="${i}"><div class="grow"><span class="k">${esc(KIND[a.type])}</span><b>${esc(a.title || '')}</b><small class="muted">${esc(actionDesc(a))}</small></div>
     <button class="btn accent sm" data-apply="${i}">${I.plus} Aggiungi</button></div>`).join('')}
     ${actions.length > 1 ? `<button class="btn ghost sm" data-apply-all style="align-self:flex-start">Aggiungi tutto (${actions.length})</button>` : ''}</div>`;
+}
+
+// ---------- sovrapposizioni: le proposte «evento» controllate dal server contro l'agenda e tra loro ----------
+// (agenda_ai.controlla: stessi orari, eventi di tutto il giorno, a cavallo della mezzanotte; e il primo spazio libero
+// nelle fasce di Impostazioni → Studio). Una proposta già in agenda (stesso titolo, giorno e ora) non si riaggiunge.
+const confTesto = c => `${c.title}${c.proposta ? ' (proposta qui sopra)' : ''} (${fmtShort(c.date)}${c.all_day ? ', tutto il giorno' : ` ${c.start}${c.end ? '–' + c.end : ''}`})`;
+const spazioTesto = x => `${fmtShort(x.date)} ${x.start}–${x.end}`;
+export async function controllaAzioni(msg) {
+  const acts = msg._actions || [];
+  const pend = acts.map((a, i) => ({ ...a, i })).filter(a => a.type === 'event' && !msg.querySelector(`.act[data-i="${a.i}"]`)?.classList.contains('done'));
+  if (!pend.length) return [];
+  let r;
+  try { r = (await api('agenda/controlla', { method: 'POST', body: { azioni: pend } })).risultati; } catch { return null; }
+  for (const x of r) segnaRiga(msg, x);
+  return r;
+}
+function segnaRiga(msg, x) {
+  const row = msg.querySelector(`.act[data-i="${x.i}"]`); if (!row || row.classList.contains('done')) return;
+  row.querySelector('.act-warn')?.remove();
+  if (x.gia_presente) {
+    row.classList.add('done');
+    row.querySelector('[data-apply]')?.replaceWith(Object.assign(document.createElement('span'), { className: 'pill', textContent: 'Già in agenda' }));
+    return;
+  }
+  if (!x.sovrapposizioni.length) return;
+  row.insertAdjacentHTML('beforeend', `<div class="act-warn" role="status"><span>⚠️ Si sovrappone a: <b>${x.sovrapposizioni.map(c => esc(confTesto(c))).join('</b>, <b>')}</b></span>${x.spazio
+    ? `<button type="button" class="btn ghost sm" data-move="${x.i}" data-to="${esc(JSON.stringify(x.spazio))}">Sposta nel primo spazio libero · ${esc(spazioTesto(x.spazio))}</button>`
+    : '<span class="muted">Nessuno spazio libero adatto nei prossimi 60 giorni (vedi Impostazioni → Studio)</span>'}</div>`);
+}
+function sposta(msg, i, to) {
+  const a = msg._actions[i]; Object.assign(a, { date: to.date, start: to.start, end: to.end });
+  const row = msg.querySelector(`.act[data-i="${i}"]`);
+  if (row) { row.querySelector('.act-warn')?.remove(); const sm = row.querySelector('.grow small'); if (sm) sm.textContent = actionDesc(a); }
+}
+// «Aggiungi tutto» con proposte sovrapposte: cosa fare di quelle
+function sceltaSovrapposti(n) {
+  return new Promise(res => {
+    let scelta = null;
+    const m = modal({
+      title: n === 1 ? 'Un evento si sovrappone' : `${n} eventi si sovrappongono`,
+      body: `<p style="line-height:1.5">${n === 1 ? 'Una delle proposte si sovrappone' : `${n} proposte si sovrappongono`} all'agenda o a un'altra proposta dello stesso messaggio. Le altre si aggiungono comunque.</p>`,
+      footer: `<button class="btn ghost" data-close>Annulla</button><button class="btn ghost" data-sc="salta">Saltale</button><button class="btn ghost" data-sc="comunque">Aggiungile comunque</button><button class="btn accent" data-sc="sposta">Spostale nel primo spazio libero</button>`,
+      onClose: () => res(scelta),
+    });
+    m.el.querySelectorAll('[data-sc]').forEach(b => { b.onclick = () => { scelta = b.dataset.sc; m.close(); }; });
+  });
 }
 
 // una risposta dell'assistente: testo, eventuale dispensa (scheda del PDF) e azioni da confermare
@@ -313,13 +459,14 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
     el.insertAdjacentHTML('beforeend', `<div class="msg-tools"><button type="button" class="msg-save" data-msg-save title="Il tutor propone titolo, essenza e tipo; tu controlli e salvi">${I.cards}<span>Salva come scheda</span></button></div>`);
   };
   // sotto la risposta, in piccolo: con quale modello e sforzo è stata scritta
-  const etichetta = (el, m) => { if (m) el.insertAdjacentHTML('beforeend', `<div class="msg-model" title="Modello e sforzo usati per questa risposta">${esc(m)}</div>`); };
-  const bubble = (role, text, cls = '', usato = '', att = null) => {
+  // con il modello di riserva l'etichetta lo dice per intero («Risposta di Qwen 3.5 9B (locale): Claude non era disponibile, …»)
+  const etichetta = (el, m) => { if (m) el.insertAdjacentHTML('beforeend', `<div class="msg-model${/^Risposta di /.test(m) ? ' riserva' : ''}" title="Modello usato per questa risposta">${esc(m)}</div>`); };
+  const bubble = (role, text, cls = '', usato = '', att = null, pensato = '') => {
     const el = document.createElement('div');
     el.className = `msg ${role} ${cls}`;
     // un messaggio che non si riesce a disegnare si mostra come testo semplice: non ferma più il resto della chat
     try {
-      if (role === 'assistant') { const r = assistantHTML(text, { courseId }); el.innerHTML = r.html; el._actions = r.actions; el._doc = r.doc; }
+      if (role === 'assistant') { const r = assistantHTML(text, { courseId }); el.innerHTML = r.html; el._actions = r.actions; el._doc = r.doc; if (r.actions.some(a => a.type === 'event')) controllaAzioni(el); }
       else { userText(el, text); if (att?.length) { el.insertAdjacentHTML('beforeend', allegatiMsgHTML(att)); el._att = att; } }
     } catch (err) {
       console.warn('Messaggio mostrato come testo semplice:', err);
@@ -327,6 +474,7 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
     }
     box.appendChild(el);
     if (role === 'assistant') {
+      if (pensato) el.insertAdjacentHTML('afterbegin', pensieroHTML(pensato));
       try { hydrate(el, { courseId }); } catch (err) { console.warn('Disegni del messaggio non riusciti:', err); }
       tools(el, text);
       etichetta(el, usato);
@@ -362,7 +510,7 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
   const renderAll = () => {
     box.innerHTML = '';
     if (!history.length && empty) box.innerHTML = `<div class="empty">${empty}</div>`;
-    history.forEach(h => bubble(h.role, h.content, '', h.model, h.attachments));
+    history.forEach(h => bubble(h.role, h.content, '', h.model, h.attachments, h.thinking));
     scrollEnd();
     onHistory(history.length);
     onConv(conv, history.length);
@@ -377,15 +525,47 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
     if (msg?._raw && e.target.closest('[data-msg-save]')) return saveCard({ text: msg._raw });
     if (msg?._doc && e.target.closest('[data-doc-make]')) return makePdf(msg, courseId);
     if (!msg || !msg._actions) return;
-    const one = e.target.closest('[data-apply]'), all = e.target.closest('[data-apply-all]');
+    const one = e.target.closest('[data-apply]'), all = e.target.closest('[data-apply-all]'), mv = e.target.closest('[data-move]');
     const run = async i => {
-      const row = msg.querySelector(`.act[data-i="${i}"]`); if (row.classList.contains('done')) return;
+      const row = msg.querySelector(`.act[data-i="${i}"]`); if (row.classList.contains('done')) return false;
       await applyAction(msg._actions[i], courseId);
-      row.classList.add('done'); row.querySelector('button').outerHTML = `<span class="pill">${I.check.replace('<svg', '<svg width="12" height="12"')} Aggiunto</span>`;
+      row.classList.add('done'); row.querySelector('.act-warn')?.remove();
+      row.querySelector('[data-apply]')?.insertAdjacentHTML('afterend', `<span class="pill">${I.check.replace('<svg', '<svg width="12" height="12"')} Aggiunto</span>`);
+      row.querySelector('[data-apply]')?.remove();
+      return true;
     };
+    const fatti = () => msg.querySelectorAll('.act:not(.done)').length === 0;
     try {
-      if (one) { await run(+one.dataset.apply); toast('Aggiunto ✓'); }
-      if (all) { for (let i = 0; i < msg._actions.length; i++) await run(i); all.remove(); toast('Tutto aggiunto ✓'); }
+      if (mv) {   // «Sposta nel primo spazio libero»: la proposta cambia giorno e ora, poi si ricontrolla tutto il messaggio
+        const to = JSON.parse(mv.dataset.to); sposta(msg, +mv.dataset.move, to);
+        toast(`Spostato: ${spazioTesto(to)}`); await controllaAzioni(msg); return;
+      }
+      if (one) {
+        await run(+one.dataset.apply); toast('Aggiunto ✓');
+        await controllaAzioni(msg);              // le altre proposte ora si confrontano anche con questa
+        if (fatti()) msg.querySelector('[data-apply-all]')?.remove();
+      }
+      if (all) {
+        // l'agenda può essere cambiata: si ricontrolla adesso. Le sovrapposte non si aggiungono senza chiedere
+        const r = await controllaAzioni(msg);
+        if (r === null && !await confirmBox('Non riesco a controllare le sovrapposizioni con l\'agenda. Aggiungere tutto lo stesso?', { ok: 'Aggiungi tutto', danger: false })) return;
+        const conf = (r || []).filter(x => x.sovrapposizioni.length).map(x => x.i);
+        let scelta = 'comunque';
+        if (conf.length) { scelta = await sceltaSovrapposti(conf.length); if (!scelta) return; }
+        let n = 0, saltate = 0, ferme = 0;
+        for (let i = 0; i < msg._actions.length; i++) if (!conf.includes(i) || scelta === 'comunque') n += await run(i) ? 1 : 0;
+        if (scelta === 'sposta') {
+          for (const i of conf) {   // una alla volta: ognuna si confronta con quelle già aggiunte
+            const x = (await controllaAzioni(msg))?.find(y => y.i === i);
+            if (x && !x.sovrapposizioni.length) { n += await run(i) ? 1 : 0; continue; }
+            if (x?.spazio) { sposta(msg, i, x.spazio); n += await run(i) ? 1 : 0; } else ferme++;
+          }
+          await controllaAzioni(msg);
+        }
+        if (scelta === 'salta') saltate = conf.length;
+        if (fatti()) all.remove();
+        toast(saltate || ferme ? `Aggiunti ${n}; ${saltate ? `${saltate} sovrapposti lasciati da parte` : `${ferme} senza uno spazio libero`}` : 'Tutto aggiunto ✓');
+      }
     } catch (err) { toast(err.message, 'err'); }
   });
 
@@ -394,10 +574,11 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
     const task = opts.task || proxima?.task || null;
     text = (text || '').trim(); if ((!text && !extra && !allegati.length) || busy) return;
     if (preparo) return toast('Aspetta: sto preparando gli allegati', 'err');
-    // Ollama: solo con un modello che legge le immagini, e mai i PDF. Meglio dirlo prima che ignorarli in silenzio
-    if (allegati.length && modelsCache?.provider === 'ollama') {
-      if (allegati.some(a => a.pdf)) return toast('Ollama non legge i PDF: togli il PDF dagli allegati o usa un altro fornitore', 'err', { ms: 8000 });
-      if (!modelsCache.ollama?.vision) return toast(`Il modello di Ollama «${modelsCache.ollama?.model || ''}» non legge le immagini: toglile, scegli un modello con la visione (es. llava) o usa un altro fornitore`, 'err', { ms: 9000 });
+    // un modello di Ollama: le immagini solo se le legge (meglio dirlo prima che ignorarle in silenzio). I PDF li controlla
+    // il server: ne passa il testo, e una scansione senza testo la rifiuta con il motivo
+    const usera = allegati.length ? sceltaEffettiva(task || taskOfScope(scope), (task && pick[task]) || modello) : null;
+    if (usera?.provider === 'ollama') {
+      if (allegati.some(a => !a.pdf) && !capacitaLocale(usera.model)?.vision) return toast(`Il modello di Ollama «${usera.model}» non legge le immagini: toglile, scegli un modello con la visione o usa un altro fornitore`, 'err', { ms: 9000 });
     }
     if (!text && allegati.length) text = allegati.length === 1 ? 'Guarda l\'allegato.' : 'Guarda gli allegati.';
     // gli allegati si caricano adesso: se qualcosa va storto il messaggio non parte e le anteprime restano
@@ -420,18 +601,28 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
     }
     busy = true; ta.value = ''; fitta(ta); proxima = null;
     // la scelta di questa richiesta (menu accanto a Dispensa PDF) vale più di quella della chat, e solo per una volta
-    const scelta = (task && pick[task]) || modello; if (task) delete pick[task];
+    const scelta = opts.model || (task && pick[task]) || modello; if (task) delete pick[task];
     aggiornaMenu();
     let usato = '';
     if (!history.length) box.innerHTML = '';
     history.push({ role: 'user', content: text, attachments: caricati }); bubble('user', text, '', '', caricati);
     const out = bubble('assistant', ''); out.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>'; scrollEnd();
-    let acc = '', fine = false;
-    // la risposta arrivata solo in parte (errore dell'AI a metà, connessione caduta): si vede quello che c'è, con una nota
+    let acc = '', fine = false, rifai = null, pensato = '', avviso = '';
+    // il riquadro del ragionamento resta aperto se l'hai aperto tu, anche mentre la risposta si ridisegna
+    const think = live => pensieroHTML(pensato, { live, aperto: !!out.querySelector('.msg-think')?.open });
+    const disegnaLive = () => {
+      const h = acc ? assistantHTML(acc, { live: true, courseId }).html : '';
+      out.innerHTML = think(!acc) + (h || '<span class="typing"><i></i><i></i><i></i></span>' + avviso);
+    };
+    // la risposta arrivata solo in parte (errore dell'AI a metà, connessione caduta): si vede quello che c'è, con una nota.
+    // Se era Claude a non essere più disponibile, «Rifai con il modello locale» rimanda la stessa domanda al modello di riserva
+    const domanda = text;
     const parziale = nota => {
       const d = assistantHTML(acc, { courseId });
-      out.innerHTML = d.html + `<div class="note msg-cut" style="margin-top:8px">⚠️ ${esc(nota)}</div>`;
-      out._actions = d.actions; out._doc = d.doc;
+      out.innerHTML = think(false) + d.html + `<div class="note msg-cut" style="margin-top:8px">⚠️ ${esc(nota)}${rifai ? `<div><button type="button" class="btn ghost sm" data-rifai>Rifai con ${esc(rifai.label)}</button></div>` : ''}</div>`;
+      const rf = rifai, b = out.querySelector('[data-rifai]');
+      b?.addEventListener('click', () => { if (busy) return toast('Aspetta la fine della risposta', 'err'); b.disabled = true; send(domanda, { task, model: `${rf.provider || 'ollama'}|${rf.model}` }); });
+      out._actions = d.actions; out._doc = d.doc; if (d.actions.some(a => a.type === 'event')) controllaAzioni(out);
       hydrate(out, { courseId }); tools(out, acc);
       etichetta(out, usato);
       history.push({ role: 'assistant', content: acc, model: usato });
@@ -452,16 +643,20 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
           const line = buf.slice(0, k).replace(/^data: /, ''); buf = buf.slice(k + 2);
           if (!line) continue;
           const ev = JSON.parse(line);
-          if (ev.t === 'delta') { acc += ev.text; const near = box.scrollHeight - box.scrollTop - box.clientHeight < 80; out.innerHTML = assistantHTML(acc, { live: true, courseId }).html || out.innerHTML; if (near) scrollEnd(); }
+          if (ev.t === 'delta' || ev.t === 'thinking') {
+            if (ev.t === 'delta') acc += ev.text; else pensato += ev.text;
+            const near = box.scrollHeight - box.scrollTop - box.clientHeight < 80; disegnaLive(); if (near) scrollEnd();
+          }
           if (ev.model) usato = ev.model;
-          if (ev.t === 'error') { nata(ev); throw new Error(ev.msg); }
+          if (ev.t === 'riserva' && !acc) { avviso = `<div class="msg-model riserva">${esc(ev.model)}</div>`; disegnaLive(); }
+          if (ev.t === 'error') { nata(ev); rifai = ev.rifai || null; if (ev.status) { S.ai = ev.status; changed('ai'); } throw new Error(ev.msg); }
           if (ev.t === 'done') { fine = true; nata(ev); if (ev.status) { S.ai = ev.status; changed('ai'); } }
         }
       }
       // finita senza «done»: la connessione si è chiusa prima della fine (server riavviato, rete caduta)
       if (!fine) { if (acc.trim()) parziale('Risposta interrotta: la connessione si è chiusa prima della fine. Puoi chiedere al tutor di continuare.'); else throw new Error('Risposta interrotta: la connessione si è chiusa prima della fine'); return; }
       const done = assistantHTML(acc, { courseId, fresh: true });
-      out.innerHTML = done.html; out._actions = done.actions; out._doc = done.doc;
+      out.innerHTML = think(false) + done.html; out._actions = done.actions; out._doc = done.doc; if (done.actions.some(a => a.type === 'event')) controllaAzioni(out);
       hydrate(out, { courseId }); tools(out, acc); etichetta(out, usato);
       history.push({ role: 'assistant', content: acc, model: usato });
       onHistory(history.length);
@@ -479,7 +674,7 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
   fittaSempre(ta);
   root.addEventListener('click', e => { const c = e.target.closest('[data-chip]'); if (c) { const ch = chips[+c.dataset.chip]; ch.fill ? (ta.value = ch.prompt, ricordaProxima(ch.task && { task: ch.task }), ta.focus()) : send(ch.prompt, { task: ch.task }); } });
   root.addEventListener('change', e => { const t = e.target.closest('[data-task-sel]'); if (t) pick[t.dataset.taskSel] = t.value; });
-  // i menu accanto ai pulsanti (Dispensa PDF): compaiono quando i modelli sono caricati, e non con Ollama (un solo modello)
+  // i menu accanto ai pulsanti (Dispensa PDF): compaiono quando i modelli sono caricati
   function aggiornaMenu() {
     root.querySelectorAll('[data-task-sel]').forEach(sel => {
       const o = taskOptionsHTML(sel.dataset.taskSel, pick[sel.dataset.taskSel] || '');
@@ -526,7 +721,7 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
     setModello(v) {
       modello = v || '';
       syncModelUI();
-      toast(modello ? `Solo per questa chat: ${modelsCache?.choices?.find(c => c.id === modello)?.label.split(' · ')[0] || modello}` : 'Modello: quello delle impostazioni');
+      toast(modello ? `Solo per questa chat: ${nomeScelta(modello)}` : 'Modello: quello delle impostazioni');
     },
     conv: () => conv,
     // dopo una rinomina dalla cronologia (o un elemento rimesso dal cestino) la barra si aggiorna
@@ -697,7 +892,7 @@ export function askAssistant(prompt) {
 let chat = null;
 export function usageHTML() {
   const u = S.ai?.plan_usage;
-  if (S.ai?.provider !== 'claude_code') return '';
+  if (!S.ai?.usa_claude_code) return '';     // nessuna attività usa Claude Code
   if (!u || !u.windows || !Object.keys(u.windows).length) return `<div class="usage"><span class="muted">L'uso del piano Pro compare dopo il primo messaggio.</span></div>`;
   const names = { five_hour: 'Limite 5 ore', seven_day: 'Limite settimanale', seven_day_opus: 'Settimanale Opus', seven_day_sonnet: 'Settimanale Sonnet' };
   return `<div class="usage">${Object.entries(u.windows).map(([k, w]) => {
@@ -709,7 +904,7 @@ export function usageHTML() {
 
 export function renderDrawerMeta() {
   const d = $('#drawer'); if (!d) return;
-  $('.dr-h .meta', d).innerHTML = `<span class="dot" style="background:var(--good)"></span>${modelSelectHTML('global')}`;
+  $('.dr-h .meta', d).innerHTML = modelSelectHTML('global');
   $('#usage-slot').innerHTML = usageHTML();
 }
 

@@ -227,7 +227,22 @@ export function createStage(host, o = {}) {
       loop();
     },
     clearContent() {
-      if (content) scene.remove(content.root);
+      if (content) {
+        scene.remove(content.root);
+        // chi lo chiede (o.libera) fa liberare geometrie, materiali e texture della scena tolta: senza, ogni cursore mosso
+        // lascia la sua scena nella memoria della scheda grafica. o.libera(risorsa) dice quali si possono liberare
+        // (quelle condivise e riusate restano)
+        if (o.libera) {
+          const fatte = new Set(), libera = r => { if (r && !fatte.has(r) && o.libera(r)) { fatte.add(r); r.dispose(); } };
+          content.root.traverse(ob => {
+            libera(ob.geometry);
+            for (const m of [].concat(ob.material || [])) {
+              if (m && o.libera(m)) for (const k in m) if (m[k] && m[k].isTexture) libera(m[k]);
+              libera(m);
+            }
+          });
+        }
+      }
       content = null; corners = [];
     },
     // PNG su fondo chiaro, a risoluzione doppia

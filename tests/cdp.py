@@ -6,7 +6,7 @@ Chrome parte con un profilo nuovo in una cartella temporanea, quindi non tocca i
 import base64, json, os, socket, subprocess, time, urllib.parse, urllib.request
 
 import aiuti
-import pdf   # chrome_bin(): lo stesso Chrome che usa la Life Suite per i PDF
+import pdf   # chrome_bin(): lo stesso Chrome che usa la Life SuiteU per i PDF
 
 
 class ErroreJS(Exception):

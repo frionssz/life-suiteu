@@ -8,7 +8,8 @@ qui sotto, con un tempo massimo, un tetto alla dimensione della risposta e un li
 Ogni risposta va in cache (in memoria e nella tabella borsa_cache): senza internet si mostrano gli ultimi dati salvati
 con l'avviso. La chiave di Twelve Data sta nelle impostazioni (borsa.twelvedata_key) e non arriva mai alla pagina.
 """
-import http.client, json, os, re, threading, time, urllib.error, urllib.parse, urllib.request
+import datetime, http.client, json, os, re, threading, time, urllib.error, urllib.parse, urllib.request
+import zoneinfo
 from concurrent.futures import ThreadPoolExecutor, wait
 
 import db
@@ -341,7 +342,8 @@ def _td_prezzo(sym):
     q = _td("quote", {"symbol": s})
     ts = _td("time_series", {"symbol": s, "interval": "5min", "outputsize": 80})
     vals = list(reversed((ts or {}).get("values") or []))
-    linea = _punti([_ts(v.get("datetime")) for v in vals], [v.get("close") for v in vals], 60)
+    fuso = ((ts or {}).get("meta") or {}).get("exchange_timezone") or q.get("exchange_timezone")
+    linea = _punti([_ts(v.get("datetime"), fuso) for v in vals], [v.get("close") for v in vals], 60)
     prezzo = _num(q.get("close"))
     if prezzo is None:
         raise Errore("Prezzo non disponibile")
@@ -358,21 +360,31 @@ def _td_storico(sym, p):
     _, _, intervallo, n, _ = PERIODI[p]
     d = _td("time_series", {"symbol": s, "interval": intervallo, "outputsize": n})
     vals = list(reversed((d or {}).get("values") or []))
-    pts = _punti([_ts(v.get("datetime")) for v in vals], [v.get("close") for v in vals])
+    meta = (d or {}).get("meta") or {}
+    pts = _punti([_ts(v.get("datetime"), meta.get("exchange_timezone")) for v in vals], [v.get("close") for v in vals])
     if not pts:
         raise Errore("Nessun dato per questo periodo")
-    meta = (d or {}).get("meta") or {}
     return {"simbolo": sym, "periodo": p, "nome": sym, "valuta": meta.get("currency") or "", "prezzo": pts[-1][1],
             "riferimento": pts[0][1], "chiusura_prec": None, "punti": pts, "aperto": None, "borsa": meta.get("exchange") or "",
             "ritardo": 0, "fuso": meta.get("exchange_timezone") or "", "fonte": "twelvedata"}
 
 
-def _ts(s):
+def _ts(s, fuso=None):
+    """L'istante (secondi Unix) di un orario di Twelve Data. W9: quegli orari sono nel fuso della borsa
+    (exchange_timezone, es. America/New_York), non in quello del Mac; senza fuso (o con un nome sconosciuto) si usa
+    quello del Mac come prima."""
+    tz = None
+    if fuso:
+        try:
+            tz = zoneinfo.ZoneInfo(str(fuso))
+        except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError):
+            tz = None
     for f in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
         try:
-            return int(time.mktime(time.strptime(s, f)))
+            t = datetime.datetime.strptime(s, f)
         except (TypeError, ValueError):
-            pass
+            continue
+        return int(t.replace(tzinfo=tz).timestamp()) if tz else int(time.mktime(t.timetuple()))
     return None
 
 
@@ -385,12 +397,38 @@ def _quota(sym, *, nome, valuta, prezzo, prec, ora, aperto, borsa, ritardo, tipo
 
 
 # ---------------------------------------------------------------- con cache e riserva
+_ERRORI, ERRORE_MEMORIA = {}, 90       # chiave → (quando, messaggio): un titolo che non risponde non si richiede ogni minuto
+_ERRORI_LOCK = threading.Lock()
+
+
+def _errore_ricordato(chiave):
+    with _ERRORI_LOCK:
+        e = _ERRORI.get(chiave)
+    return e[1] if e and time.time() - e[0] < ERRORE_MEMORIA else None
+
+
+def _ricorda_errore(chiave, msg):
+    with _ERRORI_LOCK:
+        ora = time.time()
+        if len(_ERRORI) > 200:
+            for k in [k for k, e in _ERRORI.items() if ora - e[0] >= ERRORE_MEMORIA]:
+                del _ERRORI[k]
+        _ERRORI[chiave] = (ora, msg)
+
+
 def _con_cache(chiave, durata, yahoo, twelve, forza=False):
     """I dati dalla cache se sono freschi; altrimenti dalla fonte (Yahoo, poi Twelve Data se c'è la chiave); se le
-    fonti non rispondono, gli ultimi dati salvati con l'avviso; se non ce ne sono, l'errore."""
+    fonti non rispondono, gli ultimi dati salvati con l'avviso; se non ce ne sono, l'errore. W8: dopo un errore le fonti
+    si lasciano in pace per 90 secondi (un titolo che non esiste più non consuma ogni minuto la quota di Twelve Data);
+    un «Aggiorna adesso» esplicito riprova subito."""
     c = _cache_leggi(chiave)
     if c and not forza and time.time() - c[0] < durata(c[1]):
         return {**c[1], "aggiornato": int(c[0]), "vecchio": False}
+    ricordato = None if forza else _errore_ricordato(chiave)
+    if ricordato:
+        if c:
+            return {**c[1], "aggiornato": int(c[0]), "vecchio": True, "avviso": ricordato}
+        raise Errore(ricordato)
     errore = None
     for f in (yahoo, twelve):
         if f is twelve and not chiave_twelve():
@@ -398,9 +436,12 @@ def _con_cache(chiave, durata, yahoo, twelve, forza=False):
         try:
             dati = f()
             _cache_scrivi(chiave, dati)
+            with _ERRORI_LOCK:
+                _ERRORI.pop(chiave, None)
             return {**dati, "aggiornato": int(time.time()), "vecchio": False}
         except Errore as e:
             errore = errore or str(e)
+    _ricorda_errore(chiave, errore or "Dati non disponibili")
     if c:
         return {**c[1], "aggiornato": int(c[0]), "vecchio": True, "avviso": errore}
     raise Errore(errore or "Dati non disponibili")

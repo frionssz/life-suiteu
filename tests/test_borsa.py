@@ -83,6 +83,10 @@ class Finto:
         if path == "/quote":
             return 200, {"symbol": q["symbol"], "name": "Apple Inc. (TD)", "currency": "USD", "exchange": "NASDAQ", "close": "200.5",
                          "previous_close": "200", "is_market_open": False, "timestamp": int(time.time())}
+        if path == "/time_series" and q.get("interval") == "5min":
+            # orari nel fuso della borsa (New York), dal più recente: 10:10, 10:05, 10:00 di giovedì 3 dicembre 2026
+            return 200, {"meta": {"currency": "USD", "exchange_timezone": "America/New_York"},
+                         "values": [{"datetime": f"2026-12-03 10:{m:02d}:00", "close": str(200 + m / 100)} for m in (10, 5, 0)]}
         if path == "/time_series":
             return 200, {"meta": {"currency": "USD"}, "values": [{"datetime": f"2026-11-{d:02d}", "close": str(190 + d)} for d in range(30, 0, -1)]}
         return 200, {"data": []}
@@ -109,6 +113,23 @@ class Simboli(unittest.TestCase):
     def test_twelve_data_formati(self):
         self.assertEqual((borsa._td_simbolo("EURUSD=X"), borsa._td_simbolo("BTC-EUR"), borsa._td_simbolo("AAPL"), borsa._td_simbolo("ENI.MI")),
                          ("EUR/USD", "BTC/EUR", "AAPL", None))
+
+
+class OrariTwelveData(unittest.TestCase):
+    def test_ts_con_il_fuso_della_borsa(self):
+        """W9: l'orario scritto da Twelve Data vale nel fuso della borsa, qualunque sia quello del Mac."""
+        import calendar
+        self.assertEqual(borsa._ts("2026-12-03 10:00:00", "America/New_York"), calendar.timegm((2026, 12, 3, 15, 0, 0)))
+        self.assertEqual(borsa._ts("2026-07-03 10:00:00", "America/New_York"), calendar.timegm((2026, 7, 3, 14, 0, 0)))   # ora legale
+        self.assertEqual(borsa._ts("2026-12-03 10:00:00", "Asia/Tokyo"), calendar.timegm((2026, 12, 3, 1, 0, 0)))
+        self.assertEqual(borsa._ts("2026-12-03", "Europe/Rome"), calendar.timegm((2026, 12, 2, 23, 0, 0)))
+        # senza fuso, o con un nome che non esiste: quello del Mac, come prima; un testo che non è un orario resta None
+        locale = int(time.mktime((2026, 12, 3, 10, 0, 0, 0, 0, -1)))
+        self.assertEqual(borsa._ts("2026-12-03 10:00:00"), locale)
+        self.assertEqual(borsa._ts("2026-12-03 10:00:00", "Marte/Olimpo"), locale)
+        self.assertEqual(borsa._ts("2026-12-03 10:00:00", "../../etc"), locale)
+        self.assertIsNone(borsa._ts("ieri", "America/New_York"))
+        self.assertIsNone(borsa._ts(None, "America/New_York"))
 
 
 class Rotte(unittest.TestCase):
@@ -205,6 +226,22 @@ class Rotte(unittest.TestCase):
         self.s.put("/api/settings", {"borsa": {"togli_chiave": True}})
         self.assertEqual(self.s.get("/api/bootstrap").json["settings"]["borsa"], {"ha_chiave_twelvedata": False})
 
+    def test_5b_orari_di_twelve_data_nel_fuso_della_borsa(self):
+        """W9: gli orari di Twelve Data sono nel fuso della borsa (New York), ma si leggevano con quello del Mac: tutti i
+        punti della giornata e l'ora dell'ultimo prezzo erano sfasati di ore."""
+        import calendar
+        self.s.put("/api/settings", {"borsa": {"twelvedata_key": CHIAVE}})
+        try:
+            self.f.modo = "429"                                       # Yahoo non risponde: i titoli USA da Twelve Data
+            r = self.s.get("/api/borsa/prezzi?s=AAPL&aggiorna=1").json["titoli"][0]
+            self.assertEqual(r["fonte"], "twelvedata")
+            # 10:00 a New York (UTC−5 a dicembre) = 15:00 UTC
+            self.assertEqual(r["linea"][0][0], calendar.timegm((2026, 12, 3, 15, 0, 0)))
+            self.assertEqual(r["linea"][-1][0], calendar.timegm((2026, 12, 3, 15, 10, 0)))
+        finally:
+            self.f.modo = "ok"
+            self.s.put("/api/settings", {"borsa": {"togli_chiave": True}})
+
     def test_6_sicurezza_niente_passacarte(self):
         prima = len(self.f.richieste)
         for s in ("../ETC", "http%3A%2F%2Fevil.example", "A%2FB", "A%20B", "%2E%2E", "X" * 25, "", "a,b,c,d,e,f,g,h,i"):
@@ -222,6 +259,25 @@ class Rotte(unittest.TestCase):
         # da un altro sito non si legge
         r = self.s.get("/api/borsa/prezzi?s=AAPL", intestazioni={"Origin": "https://sito-cattivo.example", "Sec-Fetch-Site": "cross-site"})
         self.assertIn(r.stato, (401, 403))
+
+    def test_7_titolo_che_non_risponde_non_si_richiede_di_continuo(self):
+        """W8: dopo un errore la fonte (e Twelve Data, con la chiave) non si richiede per un po': prima ogni giro del widget
+        (ogni minuto) rifaceva la richiesta e consumava la quota. «Aggiorna adesso» riprova subito."""
+        self.s.put("/api/settings", {"borsa": {"twelvedata_key": CHIAVE}})
+        self.f.modo = "giu"
+        url = "/api/borsa/prezzi?s=MUTO.MI"
+        self.assertIn("errore", self.s.get(url).json["titoli"][0])
+        yahoo, twelve = self.f.conta("/chart/"), self.f.conta("/quote")
+        self.assertGreaterEqual(yahoo, 1)
+        for _ in range(3):
+            self.assertIn("errore", self.s.get(url).json["titoli"][0])
+        self.assertEqual((self.f.conta("/chart/"), self.f.conta("/quote")), (yahoo, twelve), "richiesto di nuovo subito")
+        self.s.get(url + "&aggiorna=1")
+        self.assertGreater(self.f.conta("/chart/"), yahoo, "«Aggiorna adesso» deve riprovare")
+        # la fonte torna: dopo «Aggiorna» il titolo arriva e l'errore si dimentica
+        self.f.modo = "ok"
+        r = self.s.get("/api/borsa/prezzi?s=ENI.MI&aggiorna=1").json["titoli"][0]
+        self.assertIn("prezzo", r)
 
     def test_z_limite_delle_richieste(self):          # per ultima: usa tutto il limite del minuto
         stati = [self.s.get("/api/borsa/cerca?q=ENI").stato for _ in range(125)]

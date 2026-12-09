@@ -1,13 +1,19 @@
-"""Intelligenza artificiale della Life Suite.
+"""Intelligenza artificiale della Life SuiteU.
 
-Tre fornitori:
+Quattro fornitori:
 - claude_code: usa Claude Code installato sul Mac, quindi il tuo piano Pro/Max (nessuna API key)
 - anthropic:   API Anthropic tramite SDK ufficiale (serve una API key, si paga a consumo)
 - ollama:      modello locale tramite Ollama (gratis, offline, meno capace)
+- gemini:      Google Gemini con la chiave API dell'utente (gemini.py; piano gratuito con limiti, o a consumo)
+Ogni attività (chat del tutor, dispensa, quiz…) sceglie il suo fornitore e il suo modello: resolve().
 """
 import base64, datetime, html, json, os, re, shutil, subprocess, time, urllib.request, uuid
 
+import agenda_ai
 import db
+import gemini
+import modelli_locali
+import pdftesto
 
 WORKDIR = os.path.join(db.DATA_DIR, "ai-workdir")
 PLAN_USAGE = {}  # ultimo rate_limit_event di Claude Code
@@ -19,6 +25,54 @@ IMG_MIME = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 
 class AIError(Exception):
     pass
+
+
+class NonDisponibile(AIError):
+    """Il fornitore non risponde per un motivo che non dipende dalla richiesta: rete, limite del piano, Claude Code
+    mancante, login scaduto o chiave che non va, servizio in difficoltà. Solo questi fanno passare al modello di
+    riserva (vedi stream)."""
+
+    def __init__(self, msg, tipo, reset=None):
+        super().__init__(msg)
+        self.tipo, self.reset = tipo, reset
+
+
+ClaudeNonDisponibile = NonDisponibile       # il nome di prima (Claude era l'unico fornitore con la riserva)
+
+
+# il motivo, riconosciuto dal testo dell'errore di Claude Code o dell'API; l'ordine conta (il limite prima della rete)
+MOTIVI_CLAUDE = (
+    ("limite", re.compile(r"usage limit|limit reached|hit your limit|limite (?:di utilizzo |del piano |delle 5 ore )?raggiunto|"
+                          r"rate.?limit|5-hour limit|weekly limit|out of (?:extra )?usage", re.I)),
+    ("login", re.compile(r"not logged in|please run /login|/login|oauth token (?:has )?expired|invalid (?:bearer|oauth)|"
+                         r"authentication_error|credit balance is too low", re.I)),
+    ("rete", re.compile(r"connection error|connection refused|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|getaddrinfo|"
+                        r"fetch failed|network|unable to connect|socket hang up|offline|request timed out|timed? ?out", re.I)),
+    ("servizio", re.compile(r"overloaded|\b529\b|API Error: 5\d\d|internal server error|service unavailable|bad gateway|"
+                            r"\b50[234]\b", re.I)),
+)
+FRASE_MOTIVO = {"rete": "manca la connessione a internet", "limite": "limite del piano raggiunto",
+                "assente": "Claude Code non è installato su questo Mac", "login": "serve di nuovo il login a Claude Code",
+                "servizio": "il servizio di Claude ha un problema"}
+
+
+def errore_claude(testo, limite=False):
+    """L'errore giusto per un messaggio d'errore di Claude: ClaudeNonDisponibile se il motivo è uno di MOTIVI_CLAUDE (o
+    se Claude Code ha appena detto che il limite è raggiunto), altrimenti AIError (un problema della richiesta)."""
+    testo = str(testo or "")
+    if limite:
+        return ClaudeNonDisponibile(testo or "Limite del piano raggiunto", "limite", _reset_limite())
+    for tipo, r in MOTIVI_CLAUDE:
+        if r.search(testo):
+            return ClaudeNonDisponibile(testo, tipo, _reset_limite() if tipo == "limite" else None)
+    return AIError(testo)
+
+
+def _reset_limite():
+    """Quando torna disponibile il piano (dall'ultimo rate_limit_event di Claude Code), se lo sappiamo."""
+    tempi = [w.get("resets_at") for w in (PLAN_USAGE.get("windows") or {}).values()
+             if isinstance(w, dict) and isinstance(w.get("resets_at"), (int, float)) and (w.get("pct") is None or w["pct"] >= 100)]
+    return max(tempi) if tempi else None
 
 
 # ---------------------------------------------------------------- utilità
@@ -83,6 +137,8 @@ Formati ammessi (date AAAA-MM-GG, orari HH:MM, priorità "alta" | "media" | "bas
 ]
 ```
 Usa solo le categorie esistenti. Non inserire il blocco se l'utente non vuole creare nulla.
+Prima di proporre un evento guarda l'agenda: non metterlo sopra altri eventi né sopra le altre proposte dello stesso
+blocco. L'app controlla comunque le sovrapposizioni e le segnala all'utente.
 """
 
 # L'app trasforma questi blocchi in formule impaginate, grafici veri (calcolati dalle funzioni) e schemi disegnati.
@@ -313,13 +369,13 @@ def code_protocol(c):
     if f.get("cpp", True):
         lingue += ["C", "C++"]
         blocchi += ["c", "cpp"]
-        dettagli.append("- C e C++ vengono compilati ed eseguiti sul computer dove gira la Life Suite (di base C17 e C++20, con "
+        dettagli.append("- C e C++ vengono compilati ed eseguiti sul computer dove gira la Life SuiteU (di base C17 e C++20, con "
                         "-Wall -Wextra; con la «Modalità studio» anche AddressSanitizer e UndefinedBehaviorSanitizer). Solo "
                         "la libreria standard; niente finestre grafiche.")
     if f.get("octave"):
         lingue.append("Octave (compatibile con MATLAB)")
         blocchi.append("octave")
-        dettagli.append("- Octave gira sul computer dove gira la Life Suite; le figure compaiono nella console come immagini.")
+        dettagli.append("- Octave gira sul computer dove gira la Life SuiteU; le figure compaiono nella console come immagini.")
     nomi = (", ".join(lingue[:-1]) + " e " + lingue[-1]) if len(lingue) > 1 else (lingue[0] if lingue else "Python")
     return (CODE_PROTOCOL.replace("{lingue}", nomi).replace("{dettagli}", "\n".join(dettagli))
             .replace("{blocchi}", ", ".join(f"```{b}" for b in blocchi)))
@@ -355,9 +411,11 @@ Regole:
   spiega a parole.
 - Una scena per blocco; puoi usarne più di uno (es. per confrontare due casi), anche dentro una dispensa in PDF.
 - Un messaggio può contenere <laboratorio-fisica>…</laboratorio-fisica>: è la scena aperta nel laboratorio, con i valori
-  scelti dall'utente e i numeri calcolati dall'app (fanno fede). Lo stesso vale per le scene salvate tra i materiali
-  ("fisica salvato dal laboratorio"). Rispondi su quella scena, senza ridisegnarla con un svg (l'utente la vede già nel
-  laboratorio); per proporre altri valori scrivi un nuovo blocco ```fisica.
+  scelti dall'utente e i numeri calcolati dall'app adesso (fanno fede). Le scene salvate tra i materiali ("fisica salvato
+  dal laboratorio") portano i numeri scritti nel file quando è stato salvato: il file può essere stato modificato o
+  importato, quindi NON sono verificati; se servono numeri certi chiedi di riaprire la scena nel laboratorio (li
+  ricalcola) e di usare «Chiedi al tutor». Rispondi su quella scena, senza ridisegnarla con un svg (l'utente la vede già
+  nel laboratorio); per proporre altri valori scrivi un nuovo blocco ```fisica.
 Scene disponibili. Per ognuna: i parametri (nome [unità] significato; per le scelte i valori ammessi) e le varianti, con
 i parametri che usano e, dopo ⇒, le grandezze che l'app calcola: sono gli unici nomi da usare in "risultati" e "domande".
 Il nome dice che cosa è la grandezza; rispetta le convenzioni della scena sui segni e sui significati.
@@ -509,34 +567,69 @@ def lab_text(m):
     if not found:
         return None
     code = html.unescape(found.group(1)).strip()
-    return (f"<materiale titolo=\"{m.get('title') or m.get('filename')}\" tipo=\"{k} salvato dal laboratorio\">\n"
+    return (f"<materiale titolo=\"{_titolo_attr(m)}\" tipo=\"{k} salvato dal laboratorio\">\n"
             f"```{k}\n{code}\n```\n</materiale>")
 
 
+def _titolo_attr(m):
+    """Il titolo di un materiale dentro <materiale titolo="…">: senza virgolette, < > e a capo (un titolo scelto o importato
+    non deve poter chiudere il tag e scrivere istruzioni fuori dal materiale)."""
+    t = str(m.get("title") or m.get("filename") or "materiale")
+    return re.sub(r"\s+", " ", t.replace('"', "'").replace("<", "‹").replace(">", "›")).strip()[:200]
+
+
+def _json_nel_prompt(x):
+    """JSON che non può chiudere il blocco ``` né un tag del prompt: ` < > diventano \\u0060 \\u003c \\u003e (resta lo stesso JSON)."""
+    return (json.dumps(x, ensure_ascii=False).replace("`", "\\u0060").replace("<", "\\u003c").replace(">", "\\u003e"))
+
+
+def _scena_valida(sc):
+    """F11: la scena del file deve esserci nel catalogo, con una sua variante (il file può essere stato scritto a mano)."""
+    cat = catalogo_fisica() or {}
+    scena = next((x for x in cat.get("scene", []) if x.get("id") == sc.get("scena")), None)
+    if not scena:
+        return False
+    v = sc.get("variante")
+    return v is None or any(x.get("id") == v for x in scena.get("varianti", []))
+
+
 def _fisica_text(m, raw):
-    """Un file .fisica.json del Laboratorio fisica: il blocco ```fisica e, come testo, i valori calcolati dall'app."""
+    """Un file .fisica.json del Laboratorio fisica: il blocco ```fisica e, come testo, i numeri scritti nel file quando è
+    stato salvato. F11: il server non li può ricalcolare (la fisica è nella pagina) e il file può essere stato modificato o
+    importato: al tutor arrivano come «non verificati», non come «calcolati dall'app (fanno fede)». Scena e variante devono
+    esserci nel catalogo; titolo, blocco e righe non possono chiudere il blocco ``` né il tag <materiale>."""
     try:
         f = json.loads(raw)
     except ValueError:
         return None
     if not isinstance(f, dict) or f.get("formato") != "life-suite/fisica" or not isinstance(f.get("scena"), dict):
         return None
-    blocco = json.dumps(f["scena"], ensure_ascii=False)
+    titolo = _titolo_attr(m)
+    if not _scena_valida(f["scena"]):
+        return (f"<materiale titolo=\"{titolo}\" tipo=\"fisica salvato dal laboratorio\">\n"
+                "Il file non contiene una scena valida del Laboratorio fisica (scena o variante che l'app non conosce): "
+                "non usarne i numeri; se serve, chiedi all'utente di rifare la scena nel laboratorio.\n</materiale>")
+    blocco = _json_nel_prompt(f["scena"])
     if len(blocco) > 20000:
         return None
     calc = f.get("calcolati") if isinstance(f.get("calcolati"), dict) else {}
 
+    def pulita(x):
+        return re.sub(r"\s+", " ", x[:200]).replace("`", "'").replace("<", "‹").replace(">", "›")
+
     def righe(nome, titolo):
         xs = calc.get(nome)
-        xs = [x[:200] for x in xs if isinstance(x, str)][:40] if isinstance(xs, list) else []
+        xs = [pulita(x) for x in xs if isinstance(x, str)][:40] if isinstance(xs, list) else []
         return f"{titolo}\n" + "\n".join(f"- {x}" for x in xs) + "\n" if xs else ""
     t = f.get("istante")
     quando = (f"Valori all'istante salvato (t = {t:.4g} s):".replace(".", ",", 1) if isinstance(t, (int, float)) and not isinstance(t, bool)
               else "Valori:")
-    return (f"<materiale titolo=\"{m.get('title') or m.get('filename')}\" tipo=\"fisica salvato dal laboratorio\">\n"
+    numeri = righe("risultati", "Risultati:") + righe("eventi", "Eventi:") + righe("avvisi", "Avvisi:") + righe("valori", quando)
+    return (f"<materiale titolo=\"{titolo}\" tipo=\"fisica salvato dal laboratorio\">\n"
             f"```fisica\n{blocco}\n```\n"
-            "Calcolati dall'app quando l'utente l'ha salvata:\n"
-            + righe("risultati", "Risultati:") + righe("eventi", "Eventi:") + righe("avvisi", "Avvisi:") + righe("valori", quando)
+            + ("Numeri scritti nel file quando è stato salvato (NON verificati: li aveva calcolati l'app, ma il file può "
+               "essere stato modificato o importato; per numeri certi va riaperto nel laboratorio, che li ricalcola):\n"
+               + numeri if numeri else "")
             + "</materiale>")
 
 
@@ -624,13 +717,30 @@ def today_snapshot():
     return "\n".join(lines)
 
 
-def global_context():
+def agenda_per_ai(message="", corso_tutor=None, s=None):
+    """L'agenda per il prompt (agenda_ai.agenda_testo): completa nei prossimi 14 giorni, compatta fino all'orizzonte
+    delle impostazioni, e gli eventi degli esami e delle categorie nominati nella domanda a qualsiasi data."""
+    s = s or db.get_settings()
+    corsi = db.list_rows("courses")
+    eventi = db.list_rows("events")
+    adesso = datetime.datetime.now()
+    giorni = agenda_ai.orizzonte(s.get("ai"))
+    ids, cats = agenda_ai.riconosci(message, corsi, [c["name"] for c in s["categories"]])
+    testo, _ = agenda_ai.agenda_testo(eventi, corsi, adesso.date(), giorni, ids, cats, corso_tutor=corso_tutor)
+    # gli esami e lo studio già in agenda: per bilanciare il carico tra più esami
+    carico = agenda_ai.carico_esami(eventi, corsi, adesso.date())
+    if carico:
+        testo += "\n\n## Esami e sessioni di studio già pianificate\n" + "\n".join(carico)
+    # una domanda di pianificazione: gli spazi liberi calcolati dall'app, da oggi alla data dell'esame
+    if agenda_ai.chiede_pianificazione(message):
+        testo += "\n" + agenda_ai.contesto_piano(eventi, corsi, s.get("studio"), adesso.date(), adesso, ids, corso_tutor, giorni)
+    return testo
+
+
+def global_context(message=""):
     s = db.get_settings()
     now = datetime.datetime.now()
     today = now.date().isoformat()
-    horizon = (now.date() + datetime.timedelta(days=14)).isoformat()
-    past = (now.date() - datetime.timedelta(days=2)).isoformat()
-    events = db.list_rows("events", "date BETWEEN ? AND ?", (past, horizon), order="date, start")
     tasks = db.list_rows("tasks", "done=0", order="due IS NULL, due")
     done_today = db.list_rows("tasks", "done=1 AND done_at LIKE ?", (today + "%",))
     goals = db.list_rows("goals", "status!='completato'", order="deadline IS NULL, deadline")
@@ -646,18 +756,7 @@ def global_context():
     if day.get("mood"):
         lines.append(f"Umore dichiarato oggi: {day['mood']}/5. Energia: {day.get('energy') or '?'}/5.")
     lines.append(f"Categorie disponibili: {cats}.")
-    course_names = {c["id"]: c["name"] for c in courses}
-    lines.append("\n## Agenda (da 2 giorni fa ai prossimi 14)")
-    if events:
-        for e in events:
-            t = "tutto il giorno" if e.get("all_day") else f"{e.get('start') or ''}-{e.get('end') or ''}"
-            extra = f" @ {e['location']}" if e.get("location") else ""
-            if e.get("course_id") in course_names:
-                extra += f", esame: {course_names[e['course_id']]}"
-            state = " ✓ fatto" if e.get("done") else ""
-            lines.append(f"- {fmt_date(e['date'])} {t}: {e['title']} [{e.get('category') or ''}, priorità {e.get('priority')}]{extra}{state}")
-    else:
-        lines.append("- nessun evento")
+    lines.append(agenda_per_ai(message, s=s))
     gone = recently_deleted({"events", "tasks", "goals", "courses"})
     if gone:
         lines.append("\n## Eliminati di recente dall'utente (NON esistono più: non citarli come impegni)")
@@ -684,7 +783,7 @@ def global_context():
 
     who = f"di {s['name']}" if s.get("name") else "dell'utente"
     return (
-        f"Sei l'assistente personale {who} dentro la sua Life Suite, un'app locale per organizzare giornata, agenda e studio. "
+        f"Sei l'assistente personale {who} dentro la sua Life SuiteU, un'app locale per organizzare giornata, agenda e studio. "
         "Rispondi sempre in italiano, in modo caldo ma concreto e sintetico. Usa il markdown (titoletti brevi, elenchi) quando aiuta. "
         "Aiuti a pianificare la giornata, dare priorità, preparare esami, bilanciare studio e riposo.\n"
         + FRESH_DATA_RULES +
@@ -692,9 +791,10 @@ def global_context():
     )
 
 
-def course_context(course_id, material_ids=(), tools=True):
+def course_context(course_id, material_ids=(), tools=True, message=""):
     """Il prompt del tutor di un esame. tools=False: solo il contesto, senza le istruzioni per azioni, disegni, dispense e
-    circuiti (serve a mappe, quiz e flashcard, che rispondono solo con un JSON)."""
+    circuiti (serve a mappe, quiz e flashcard, che rispondono solo con un JSON). Con tools il tutor vede tutta l'agenda
+    (anche gli altri esami e gli impegni personali, per non sovrapporre i piani di studio); message è la domanda."""
     c = db.get_row("courses", course_id)
     if not c:
         raise AIError("Corso non trovato")
@@ -718,7 +818,10 @@ def course_context(course_id, material_ids=(), tools=True):
         lines.append(f"Esame già superato{' con ' + c['grade'] if c.get('grade') else ''}.")
     if c.get("notes"):
         lines.append(f"Note sul corso: {c['notes'][:2000]}")
-    lessons = db.list_rows("events", "course_id=?", (course_id,), order="date, start")
+    lessons = [] if tools else db.list_rows("events", "course_id=?", (course_id,), order="date, start")
+    if tools:
+        lines.append("\n# Agenda dell'utente (tutti gli esami e gli impegni personali: tienine conto quando pianifichi)")
+        lines.append(agenda_per_ai(message, corso_tutor=course_id, s=s).lstrip("\n"))
     if lessons:
         lines.append("\n## Lezioni ed eventi collegati")
         for e in lessons[-40:]:
@@ -820,19 +923,73 @@ def anthropic_attachments(materials):
 
 
 def text_attachments(materials):
-    """Per Ollama: solo i file di testo."""
-    parts, skipped = [], []
+    """Per i modelli locali: il testo dei materiali (file di testo, descrizioni dei laboratori, PDF estratti con il numero di
+    pagina). (pezzi, note): pezzi = [{"titolo", "testo", "quando", "allegato"}], note = le frasi per l'utente sui
+    materiali che non si possono leggere (es. «Non ho potuto leggere «x.pdf»: è una scansione senza testo»)."""
+    pezzi, note = [], []
     for m in materials:
         p = material_path(m)
         ext = os.path.splitext(m.get("filename") or "")[1].lower()
+        titolo = m.get("title") or m.get("filename") or "materiale"
         lab = lab_text(m)
+        quando = m.get("created_at") or ("9999" if m.get("_allegato") else "")    # gli allegati sono i più recenti
+        testo = None
         if lab:
-            parts.append(lab)
-        elif p and os.path.exists(p) and (ext in TEXT_EXT or (m.get("mime") or "").startswith("text/")):
-            parts.append(f"<materiale titolo=\"{m.get('title')}\">\n{_read_text(p, 40000)}\n</materiale>")
+            testo = lab
+        elif not p or not os.path.exists(p):
+            note.append(f"«{titolo}»: il file non c'è più")
+        elif m.get("mime") == "application/pdf" or ext == ".pdf":
+            t, problema = pdftesto.testo(p)
+            if problema:
+                note.append(f"«{titolo}»: {problema}")
+            else:
+                testo = f"<materiale titolo=\"{titolo}\" tipo=\"PDF\">\n{t}\n</materiale>"
+        elif ext in TEXT_EXT or (m.get("mime") or "").startswith("text/"):
+            testo = f"<materiale titolo=\"{titolo}\">\n{_read_text(p, pdftesto.MAX_CARATTERI)}\n</materiale>"
         else:
-            skipped.append(m.get("title") or m.get("filename"))
-    return "\n\n".join(parts), skipped
+            note.append(f"«{titolo}»: non è un file di testo né un PDF")
+        if testo:
+            pezzi.append({"titolo": titolo, "testo": testo, "quando": quando, "allegato": bool(m.get("_allegato"))})
+    return pezzi, note
+
+
+def adatta(fissi, pezzi, history, massimo):
+    """Taglia materiali e conversazione perché tutto stia in «massimo» caratteri: prima i materiali meno recenti, poi i
+    messaggi più vecchi, infine accorcia il materiale più recente rimasto. Il prompt di sistema e la domanda (fissi)
+    restano interi. (pezzi tenuti, conversazione tenuta, titoli tolti, accorciati, messaggi tolti)."""
+    pezzi, history = list(pezzi), list(history)
+    tolti, accorciati, msg_tolti = [], [], 0
+    # un pezzo può avere un «peso» (es. un PDF mandato intero a Gemini: i suoi token in caratteri); senza, conta il testo
+    peso = lambda x: x["peso"] if "peso" in x else len(x["testo"])
+    tot = lambda: fissi + sum(peso(x) for x in pezzi) + sum(len(h["content"]) for h in history)
+    for x in sorted(pezzi, key=lambda x: (x["quando"] or "")):
+        if tot() <= massimo:
+            break
+        if len(pezzi) == 1:
+            break                                  # l'ultimo si accorcia invece di toglierlo (sotto)
+        pezzi.remove(x)
+        tolti.append(x["titolo"])
+    while tot() > massimo and history:
+        history.pop(0)
+        msg_tolti += 1
+    while msg_tolti and history and history[0]["role"] != "user":   # dopo un taglio si riparte da una domanda
+        history.pop(0)
+        msg_tolti += 1
+    if tot() > massimo and pezzi:
+        x = pezzi[-1]
+        resta = len(x["testo"]) - (tot() - massimo) if "testo" in x and "peso" not in x else 0   # un file intero non si accorcia
+        if resta >= 2000:
+            pezzi[-1] = {**x, "testo": x["testo"][:resta] + "\n[…il resto è stato tagliato per stare nel contesto…]"}
+            accorciati.append(x["titolo"])
+        else:
+            pezzi.remove(x)
+            tolti.append(x["titolo"])
+    return pezzi, history, tolti, accorciati, msg_tolti
+
+
+def _elenco(titoli):
+    t = [f"«{x}»" for x in titoli]
+    return t[0] if len(t) == 1 else ", ".join(t[:-1]) + " e " + t[-1]
 
 
 # ---------------------------------------------------------------- la conversazione mandata all'AI
@@ -874,7 +1031,7 @@ def trim_history(history, limit=HISTORY_CHARS):
 def stream_claude_code(system, history, message, materials=(), cfg=None, snapshot=""):
     exe = claude_bin()
     if not exe:
-        raise AIError("Claude Code non trovato su questo Mac. Installalo o scegli un altro fornitore nelle impostazioni.")
+        raise ClaudeNonDisponibile("Claude Code non trovato su questo Mac. Installalo o scegli un altro fornitore nelle impostazioni.", "assente")
     os.makedirs(WORKDIR, exist_ok=True)
     transcript = []
     for h in history:
@@ -938,7 +1095,7 @@ def stream_claude_code(system, history, message, materials=(), cfg=None, snapsho
 def _leggi_claude(proc, prompt):
     proc.stdin.write(prompt)
     proc.stdin.close()
-    got_text, err, finito = False, None, False
+    got_text, err, finito, rifiutato = False, None, False, False
     try:
         for line in proc.stdout:
             try:
@@ -955,6 +1112,7 @@ def _leggi_claude(proc, prompt):
                     yield "\n\n"
             elif t == "rate_limit_event":
                 info = ev.get("rate_limit_info", {})
+                rifiutato = rifiutato or info.get("status") == "rejected"     # il limite del piano è raggiunto
                 win = info.get("unifiedWindows") or {}
                 PLAN_USAGE.clear()
                 PLAN_USAGE.update({"status": info.get("status"), "updated": time.time(),
@@ -978,9 +1136,10 @@ def _leggi_claude(proc, prompt):
             proc.wait(timeout=5)
     if not got_text:
         stderr = (proc.stderr.read() or "").strip()
-        raise AIError(err or stderr[-500:] or "Claude Code non ha restituito risposta. Hai fatto il login con `claude`?")
+        raise errore_claude(err or stderr[-500:] or "Claude Code non ha restituito risposta. Hai fatto il login con `claude`?",
+                            limite=rifiutato)
     if err:   # errore dopo una parte della risposta (es. limite delle 5 ore): la risposta non è completa
-        raise AIError(err)
+        raise errore_claude(err, limite=rifiutato)
 
 
 def _anthropic_client(cfg):
@@ -1034,32 +1193,26 @@ def stream_anthropic(system, history, message, materials=(), cfg=None, snapshot=
     except anthropic.NotFoundError:
         raise AIError("Modello non trovato. Controlla il modello nelle impostazioni.")
     except anthropic.RateLimitError:
-        raise AIError("Limite di richieste raggiunto. Riprova tra poco.")
+        raise ClaudeNonDisponibile("Limite di richieste raggiunto. Riprova tra poco.", "limite", time.time() + 60)
     except anthropic.APIStatusError as e:
-        raise AIError(f"Errore API ({e.status_code}): {getattr(e, 'message', e)}")
+        msg = f"Errore API ({e.status_code}): {getattr(e, 'message', e)}"
+        if (e.status_code or 0) >= 500:                    # 500, 529 (sovraccarico)…: il servizio, non la richiesta
+            raise ClaudeNonDisponibile(msg, "servizio")
+        raise AIError(msg)
     except anthropic.APIConnectionError:
-        raise AIError("Impossibile contattare l'API Anthropic. Controlla la connessione.")
+        raise ClaudeNonDisponibile("Impossibile contattare l'API Anthropic. Controlla la connessione.", "rete")
 
 
-_VISIONE = {}   # modello di Ollama → (quando, legge le immagini?)
+_VISIONE = modelli_locali._CAP   # le capacità ricordate dei modelli di Ollama (le prove la svuotano)
 
 
 def ollama_vision(cfg):
-    """Vero se il modello scelto per Ollama legge le immagini (/api/show: capabilities contiene «vision»). Risposta
-    ricordata un minuto; se Ollama non risponde, falso."""
-    model = cfg.get("ollama_model") or "llama3.1"
-    hit = _VISIONE.get(model)
-    if hit and time.time() - hit[0] < 60:
-        return hit[1]
-    try:
-        url = (cfg.get("ollama_url") or "http://localhost:11434").rstrip("/") + "/api/show"
-        req = urllib.request.Request(url, data=json.dumps({"model": model}).encode(), headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=2) as r:
-            ok = "vision" in (json.loads(r.read()).get("capabilities") or [])
-    except Exception:
-        ok = False
-    _VISIONE[model] = (time.time(), ok)
-    return ok
+    """Vero se il modello di Ollama in cfg legge le immagini (capabilities contiene «vision»). Risposta ricordata un
+    minuto (modelli_locali); se Ollama non risponde, falso."""
+    return "vision" in modelli_locali.capacita(cfg, cfg.get("ollama_model") or modelli_locali.PREDEFINITO)
+
+
+KEEP_ALIVE = {"5m": "5m", "30m": "30m", "0": 0}
 
 
 def problema_ollama(allegati, cfg):
@@ -1067,11 +1220,112 @@ def problema_ollama(allegati, cfg):
     un modello che le legge. Meglio dirlo prima che ignorarle in silenzio."""
     if not allegati:
         return None
-    if any(a.get("mime") == "application/pdf" for a in allegati):
-        return "Ollama non legge i PDF: toglilo dagli allegati, oppure caricalo nei Materiali (se è testo) o usa un altro fornitore."
+    # i PDF: il modello locale ne riceve il testo estratto; una scansione o un PDF protetto no
+    problema = _problema_pdf(allegati, "il modello locale non lo può leggere. Toglilo dagli allegati o usa Claude.")
+    if problema:
+        return problema
+    if not any(a.get("mime") in IMG_MIME for a in allegati):
+        return None
     if not ollama_vision(cfg):
-        return (f"Il modello di Ollama «{cfg.get('ollama_model') or 'llama3.1'}» non legge le immagini: toglile dagli allegati, "
+        return (f"Il modello di Ollama «{cfg.get('ollama_model') or modelli_locali.PREDEFINITO}» non legge le immagini: toglile dagli allegati, "
                 "scegli un modello con la visione (es. llava, qwen2.5vl) o usa un altro fornitore.")
+    return None
+
+
+def _problema_pdf(allegati, poi):
+    """Il primo PDF allegato di cui non si può estrarre il testo (scansione, protetto), detto per l'utente; o None."""
+    for a in allegati:
+        if a.get("mime") == "application/pdf":
+            try:
+                p = db.allegato_path(a.get("stored") or a.get("_allegato") or "")
+            except ValueError:
+                p = None
+            _, problema = pdftesto.testo(p) if p and os.path.exists(p) else ("", "non si riesce ad aprire")
+            if problema:
+                return f"Il PDF «{a.get('filename') or a.get('title') or 'allegato'}» {problema}: {poi}"
+    return None
+
+
+# Gemini riceve PDF e immagini dentro la richiesta (inlineData): li legge come sono, figure e scansioni comprese.
+# Limiti di Google (verificati il 7/12/2026): la richiesta intera al massimo 20 MB (il valore più prudente della
+# documentazione), i file in base64 (un terzo in più); un PDF al massimo 1000 pagine; immagini PNG, JPEG, WebP, HEIC e
+# HEIF (le GIF no). Il conto del contesto: circa 560 token a pagina di PDF e 1120 a immagine (Gemini 3)
+GEMINI_RICHIESTA_MAX = 20 * 1024 * 1024
+GEMINI_FILE_MAX = 18 * 1024 * 1024      # i file (in base64): 2 MB restano per il testo della richiesta
+GEMINI_PDF_PAGINE = 1000
+GEMINI_IMG = {"image/png", "image/jpeg", "image/webp", "image/heic", "image/heif"}
+TOKEN_PAGINA_PDF, TOKEN_IMMAGINE = 560, 1120
+
+
+def _base64(n):
+    return (n + 2) // 3 * 4
+
+
+def _mb(n):
+    return f"{n / 1024 / 1024:.1f}".replace(".", ",")
+
+
+def pagine_pdf(percorso, estratto=None):
+    """Le pagine di un PDF: dal testo estratto (pdftesto, ricordato) o, se non si può, contando gli oggetti /Page."""
+    r = estratto or pdftesto.estrai(percorso)
+    if r.get("pagine"):
+        return len(r["pagine"])
+    try:
+        with open(percorso, "rb") as f:
+            return len(re.findall(rb"/Type\s*/Page(?![a-zA-Z])", f.read()))
+    except OSError:
+        return 0
+
+
+def file_gemini(m):
+    """Un PDF o un'immagine (materiale o allegato) da mandare intero a Gemini: (info, problema). info = {"percorso",
+    "mime", "byte" (in base64), "token"}; problema = cosa non va, detto per l'utente («è una GIF, che Gemini non legge»).
+    (None, None) se il file non è né un PDF né un'immagine."""
+    mime = m.get("mime") or ""
+    ext = os.path.splitext(m.get("filename") or "")[1].lower()
+    pdf = mime == "application/pdf" or ext == ".pdf"
+    if not pdf and not mime.startswith("image/"):
+        return None, None
+    p = material_path(m)
+    if not p or not os.path.isfile(p):
+        return None, "non c'è più"
+    byte = _base64(os.path.getsize(p))
+    if not pdf:
+        if mime not in GEMINI_IMG:
+            return None, "è una GIF, che Gemini non legge" if mime == "image/gif" else "è un tipo di immagine che Gemini non legge"
+        return {"percorso": p, "mime": mime, "byte": byte, "token": TOKEN_IMMAGINE}, None
+    r = pdftesto.estrai(p)
+    if r.get("errore") == "protetto":
+        return None, "è protetto da password"
+    n = pagine_pdf(p, r)
+    if n > GEMINI_PDF_PAGINE:
+        return None, f"ha {n} pagine e Gemini ne legge al massimo {GEMINI_PDF_PAGINE}"
+    return {"percorso": p, "mime": "application/pdf", "byte": byte, "token": max(1, n) * TOKEN_PAGINA_PDF}, None
+
+
+def problema_gemini(allegati, cfg=None):
+    """Gli allegati che non possono andare a Gemini (None se vanno bene): GIF, PDF protetti o oltre le 1000 pagine, e
+    tutti insieme oltre il limite della richiesta. Detto prima dell'invio, invece di un errore di Google."""
+    if not allegati:
+        return None
+    tot = 0
+    for a in allegati:
+        info, problema = file_gemini(allegato_come_materiale(a) if a.get("stored") else a)
+        if problema:
+            return f"«{a.get('filename') or a.get('title') or 'allegato'}» {problema}: toglilo dagli allegati o usa un altro fornitore."
+        tot += info["byte"] if info else 0
+    if tot > GEMINI_FILE_MAX:
+        return (f"Gli allegati sono troppo grandi per Gemini: {_mb(tot * 3 // 4)} MB in tutto, in un messaggio ne stanno "
+                f"circa {_mb(GEMINI_FILE_MAX * 3 // 4)}. Togline qualcuno o usa Claude.")
+    return None
+
+
+def problema_allegati(provider, allegati, cfg):
+    """Il motivo per cui gli allegati non possono andare a questo fornitore (None se vanno bene)."""
+    if provider == "ollama":
+        return problema_ollama(allegati, cfg)
+    if provider == "gemini":
+        return problema_gemini(allegati, cfg)
     return None
 
 
@@ -1080,12 +1334,27 @@ def stream_ollama(system, history, message, materials=(), cfg=None, snapshot="")
     # le immagini allegate vanno nel campo images (solo con un modello che le legge: server.py lo controlla prima)
     immagini = [m for m in materials if m.get("_allegato") and m.get("mime") in IMG_MIME]
     materials = [m for m in materials if m not in immagini]
-    att, skipped = text_attachments(materials)
+    model = cfg.get("ollama_model") or modelli_locali.PREDEFINITO
+    pezzi, note = text_attachments(materials)
+    # il contesto (B12): il tetto del modello su questo Mac, meno lo spazio per la risposta (e per il ragionamento);
+    # se non basta si tolgono i materiali meno recenti e i messaggi più vecchi, e la risposta lo dice
+    tetto = modelli_locali.tetto(cfg, model)
+    risposta = 8192 if cfg.get("ollama_think") else 4096
+    cpt = modelli_locali.CARATTERI_PER_TOKEN
+    fissi = len(system) + len(snapshot) + len(message) + 2000 * len(immagini)
+    pezzi, history, tolti, accorciati, msg_tolti = adatta(fissi, pezzi, history, max(4000, (tetto - risposta) * cpt))
+    att = "\n\n".join(x["testo"] for x in pezzi)
     content = (snapshot + "\n\n" if snapshot else "") + (att + "\n\n" if att else "") + message
-    if skipped:
-        content += f"\n\n(Materiali non leggibili da Ollama: {', '.join(skipped)})"
+    if note:   # anche il modello sa che c'erano: non inventa il contenuto
+        content += "\n\n(Materiali che non hai potuto leggere: " + "; ".join(note) + ")"
     msgs = [{"role": "system", "content": system}] + [{"role": h["role"], "content": h["content"]} for h in history]
     msgs.append({"role": "user", "content": content})
+    usati = (sum(len(m["content"]) for m in msgs)) // cpt + risposta
+    avvisi = [f"Non ho potuto leggere {x}." for x in note]
+    if tolti or accorciati or msg_tolti:
+        cosa = ([f"ho tolto {_elenco(tolti)}"] if tolti else []) + ([f"ho accorciato {_elenco(accorciati)}"] if accorciati else []) \
+            + ([f"ho lasciato fuori {msg_tolti} messaggi vecchi della conversazione"] if msg_tolti else [])
+        avvisi.append(f"Per stare nel contesto del modello locale ({tetto:,} token) ".replace(",", ".") + ", ".join(cosa) + ".")
     imgs = []
     for m in immagini:
         p = material_path(m)
@@ -1094,8 +1363,19 @@ def stream_ollama(system, history, message, materials=(), cfg=None, snapshot="")
                 imgs.append(base64.standard_b64encode(f.read()).decode())
     if imgs:
         msgs[-1]["images"] = imgs
-    body = json.dumps({"model": cfg.get("ollama_model") or "llama3.1", "messages": msgs, "stream": True}).encode()
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+    corpo = {"model": model, "messages": msgs, "stream": True,
+             "options": {"num_ctx": modelli_locali.gradino(usati, tetto)},
+             # «Tieni il modello in memoria»: 5 minuti, 30 minuti o toglilo subito (per la RAM del MacBook)
+             "keep_alive": KEEP_ALIVE.get(cfg.get("ollama_keep_alive"), "5m")}
+    # il ragionamento (fase 3): acceso o spento per attività, e solo ai modelli che lo sanno fare (a un modello senza
+    # «thinking» Ollama risponderebbe con un errore)
+    if cfg.get("ollama_think") is not None and "thinking" in modelli_locali.capacita(cfg, model):
+        corpo["think"] = bool(cfg["ollama_think"])
+    req = urllib.request.Request(url, data=json.dumps(corpo).encode(), headers={"Content-Type": "application/json"})
+    pensa = cfg.get("_pensiero") or (lambda t: None)
+    # il ragionamento arriva in message.thinking; certi modelli lo scrivono invece nel testo, tra <think> e </think>:
+    # anche quello va nel riquadro e non nella risposta
+    inizio, testa, dentro, coda = True, "", False, ""
     try:
         with urllib.request.urlopen(req, timeout=300) as r:
             for line in r:
@@ -1104,13 +1384,168 @@ def stream_ollama(system, history, message, materials=(), cfg=None, snapshot="")
                 ev = json.loads(line)
                 if ev.get("error"):
                     raise AIError("Ollama: " + ev["error"])
-                piece = (ev.get("message") or {}).get("content")
+                msg = ev.get("message") or {}
+                if msg.get("thinking"):
+                    pensa(msg["thinking"])
+                piece = msg.get("content") or ""
+                if piece and inizio:
+                    testa += piece
+                    t = testa.lstrip()
+                    if len(t) < 7 and "<think>".startswith(t):
+                        piece = ""                       # forse è l'inizio di <think>: si aspetta il pezzo dopo
+                    else:
+                        inizio, dentro = False, t.startswith("<think>")
+                        piece, testa = (t[7:] if dentro else testa), ""
+                if piece and dentro:
+                    coda += piece
+                    k = coda.find("</think>")
+                    if k < 0:
+                        sicuro = coda[:-8] if len(coda) > 8 else ""
+                        if sicuro:
+                            pensa(sicuro)
+                            coda = coda[len(sicuro):]
+                        piece = ""
+                    else:
+                        pensa(coda[:k])
+                        piece, coda, dentro = coda[k + 8:].lstrip("\n"), "", False
                 if piece:
                     yield piece
                 if ev.get("done"):
                     break
+        if inizio and testa:
+            yield testa                                 # una risposta brevissima, più corta di «<think>»
+        if dentro and coda:
+            pensa(coda)
+        if avvisi:
+            yield "\n\n_(" + " ".join(avvisi) + ")_"
     except urllib.error.URLError as e:
         raise AIError(f"Ollama non raggiungibile su {url}. È avviato? ({e.reason})")
+
+
+def _errore_gemini(e):
+    """Da gemini.Errore all'errore dell'app: NonDisponibile (si può passare alla riserva) o AIError (la richiesta)."""
+    return NonDisponibile(str(e), e.tipo, e.reset) if e.tipo else AIError(str(e))
+
+
+def pezzi_gemini(materials, spazio):
+    """I materiali e gli allegati per Gemini, con le regole di Claude: PDF e immagini interi (inlineData) finché stanno
+    in «spazio» byte (in base64; prima gli allegati, poi i materiali dal più recente). I PDF che non ci stanno, o che
+    Gemini non può ricevere interi, vanno come testo estratto; descrizioni dei laboratori e file di testo come testo.
+    (pezzi, note): pezzi come text_attachments, quelli interi con «file» (l'info di file_gemini) e «peso» al posto del
+    testo; note = le frasi per l'utente."""
+    note, testo, allegati, altri = [], [], [], []
+    for m in materials:
+        titolo = m.get("title") or m.get("filename") or "materiale"
+        info, problema = (None, None) if lab_text(m) else file_gemini(m)
+        pdf = (m.get("mime") or "") == "application/pdf" or (m.get("filename") or "").lower().endswith(".pdf")
+        if info:
+            (allegati if m.get("_allegato") else altri).append((m, titolo, info))
+        elif problema and not pdf:
+            note.append(f"«{titolo}»: {problema}")
+        else:
+            if problema and problema.startswith("ha "):
+                note.append(f"«{titolo}» {problema}: è andato come testo estratto")
+            testo.append(m)
+    altri.sort(key=lambda x: x[0].get("created_at") or "", reverse=True)
+    pezzi = []
+    for m, titolo, info in allegati + altri:
+        if info["byte"] <= spazio:
+            spazio -= info["byte"]
+            pezzi.append({"titolo": titolo, "quando": m.get("created_at") or ("9999" if m.get("_allegato") else ""),
+                          "allegato": bool(m.get("_allegato")), "file": info,
+                          "peso": info["token"] * modelli_locali.CARATTERI_PER_TOKEN})
+        elif info["mime"] == "application/pdf":
+            note.append(f"«{titolo}» è andato come testo estratto: intero non stava nella richiesta a Gemini")
+            testo.append(m)
+        else:
+            note.append(f"«{titolo}»: non stava nella richiesta a Gemini insieme agli altri file")
+    p2, n2 = text_attachments(testo)
+    return pezzi + p2, note + n2
+
+
+def _parti_gemini(x):
+    """Le parti della richiesta per un pezzo: il file intero tra i segni del materiale, oppure il suo testo."""
+    if "file" not in x:
+        return [{"text": x["testo"]}]
+    with open(x["file"]["percorso"], "rb") as f:
+        dati = base64.standard_b64encode(f.read()).decode()
+    tipo = "PDF" if x["file"]["mime"] == "application/pdf" else "immagine"
+    return [{"text": f"<materiale titolo=\"{x['titolo']}\" tipo=\"{tipo}\">"},
+            {"inlineData": {"mimeType": x["file"]["mime"], "data": dati}}, {"text": "</materiale>"}]
+
+
+def stream_gemini(system, history, message, materials=(), cfg=None, snapshot=""):
+    """Google Gemini con la chiave dell'utente: la risposta a pezzi (streamGenerateContent), il ragionamento nel
+    riquadro a parte (cfg["_pensiero"]), il contesto entro il limite del modello (se non basta si tolgono i materiali
+    meno recenti e la risposta lo dice). PDF e immagini (materiali scelti e allegati) arrivano interi, gli altri
+    materiali come testo (pezzi_gemini)."""
+    chiave = cfg.get("gemini_key")
+    if not chiave:
+        raise NonDisponibile("Manca la chiave di Gemini: aggiungila in Impostazioni → Intelligenza artificiale → Gemini.",
+                             "chiave")
+    pagamento = bool(cfg.get("gemini_pagamento"))
+    try:
+        modello = cfg.get("gemini_model") or gemini.flash_predefinito(gemini.elenco(chiave))
+        dati = gemini.info(chiave, modello)
+    except gemini.Errore as e:
+        raise _errore_gemini(e) from None
+    if not modello:
+        raise AIError("Con questa chiave non si vede nessun modello Gemini per la chat.")
+    dati = dati or {}
+    risposta = min(dati.get("output") or 32768, 32768)
+    tetto = dati.get("input") or 1_000_000
+    cpt = modelli_locali.CARATTERI_PER_TOKEN
+    # PDF e immagini interi nella richiesta, finché stanno nel limite (il testo della domanda e della conversazione
+    # conta anche lui); gli altri come testo
+    testo = len((system + snapshot + message).encode()) + sum(len(h["content"].encode()) for h in history)
+    pezzi, note = pezzi_gemini(materials, max(0, GEMINI_FILE_MAX - max(0, testo - (GEMINI_RICHIESTA_MAX - GEMINI_FILE_MAX))))
+    fissi = len(system) + len(snapshot) + len(message)
+    pezzi, history, tolti, accorciati, msg_tolti = adatta(fissi, pezzi, history, max(4000, (tetto - risposta) * cpt))
+    parti = [{"text": snapshot}] if snapshot else []
+    for x in pezzi:
+        parti += _parti_gemini(x)
+    domanda = message
+    if note:   # anche il modello sa che c'erano: non inventa il contenuto
+        domanda += "\n\n(Note sui materiali: " + "; ".join(note) + ")"
+    parti.append({"text": domanda})
+    contents = [{"role": "model" if h["role"] == "assistant" else "user", "parts": [{"text": h["content"]}]} for h in history]
+    contents.append({"role": "user", "parts": parti})
+    avvisi = [f"{x}." if "testo estratto" in x else f"Non ho potuto leggere {x}." for x in note]
+    if tolti or accorciati or msg_tolti:
+        cosa = ([f"ho tolto {_elenco(tolti)}"] if tolti else []) + ([f"ho accorciato {_elenco(accorciati)}"] if accorciati else []) \
+            + ([f"ho lasciato fuori {msg_tolti} messaggi vecchi della conversazione"] if msg_tolti else [])
+        avvisi.append(f"Per stare nel contesto di Gemini ({tetto:,} token) ".replace(",", ".") + ", ".join(cosa) + ".")
+    gen = {"maxOutputTokens": risposta}
+    pensiero = gemini.config_pensiero(modello, cfg.get("effort"), dati)
+    if pensiero:
+        gen["thinkingConfig"] = pensiero
+    corpo = {"systemInstruction": {"parts": [{"text": system}]}, "contents": contents, "generationConfig": gen}
+    pensa = cfg.get("_pensiero") or (lambda t: None)
+    partito, fine = False, None
+    try:
+        for tentativo in range(2):
+            try:
+                for ev in gemini.eventi(chiave, modello, corpo, pagamento=pagamento):
+                    testo, ragiona, f = gemini.pezzi(ev)
+                    fine = f or fine
+                    if ragiona:
+                        pensa(ragiona)
+                    if testo:
+                        partito = True
+                        yield testo
+                break
+            except gemini.Errore as e:
+                # un modello che non accetta il livello di ragionamento: si manda senza (come lo sforzo con l'API Anthropic)
+                if e.pensiero and not partito and tentativo == 0 and "thinkingConfig" in gen:
+                    gen.pop("thinkingConfig")
+                    continue
+                raise
+    except gemini.Errore as e:
+        raise _errore_gemini(e) from None
+    if fine == "MAX_TOKENS":
+        yield "\n\n_(Risposta troncata per lunghezza.)_"
+    if avvisi:
+        yield "\n\n_(" + " ".join(avvisi) + ")_"
 
 
 def pulisci_richieste():
@@ -1118,7 +1553,8 @@ def pulisci_richieste():
     shutil.rmtree(os.path.join(WORKDIR, "richieste"), ignore_errors=True)
 
 
-PROVIDERS = {"claude_code": stream_claude_code, "anthropic": stream_anthropic, "ollama": stream_ollama}
+PROVIDERS = {"claude_code": stream_claude_code, "anthropic": stream_anthropic, "ollama": stream_ollama,
+             "gemini": stream_gemini}
 
 
 # ---------------------------------------------------------------- modello per attività
@@ -1130,34 +1566,264 @@ NOME_MODELLO = {"opus": "Opus", "sonnet": "Sonnet", "haiku": "Haiku", "fable": "
 NOME_SFORZO = {"low": "basso", "medium": "medio", "high": "alto"}
 
 
+FORNITORI_CLAUDE = ("claude_code", "anthropic")
+
+
+def predefinito(task, cfg):
+    """Il fornitore e il modello di un'attività mai scelta: con il fornitore predefinito Ollama il suo modello, con Claude
+    (Claude Code o API) modello e sforzo di AI_PREDEFINITI."""
+    if cfg.get("provider") == "ollama":
+        return {"provider": "ollama", "model": cfg.get("ollama_model") or modelli_locali.PREDEFINITO, "effort": None,
+                "think": db.AI_RAGIONA[task]}
+    m, e = db.AI_PREDEFINITI[task]
+    if cfg.get("provider") == "gemini":
+        # il modello di Gemini predefinito ("" = il Flash proposto dall'elenco) con lo sforzo dell'attività
+        return {"provider": "gemini", "model": cfg.get("gemini_model") or "", "effort": e}
+    return {"provider": cfg.get("provider") if cfg.get("provider") in FORNITORI_CLAUDE else "claude_code", "model": m, "effort": e}
+
+
+def etichetta(r):
+    """«Sonnet · medio» per Claude, «Qwen 3.5 9B (locale)» per Ollama, «Gemini 3.8 Flash · medio» per Gemini."""
+    if r["provider"] == "ollama":
+        return modelli_locali.nome_bello(r["model"]) + " (locale)"
+    if r["provider"] == "gemini":
+        return f"{gemini.nome(r['model']) if r['model'] else 'Gemini Flash'} · {NOME_SFORZO[r['effort']]}"
+    return f"{NOME_MODELLO[r['model']]} · {NOME_SFORZO[r['effort']]}"
+
+
 def resolve(task="tutor", override=None, cfg=None):
-    """{task, provider, model (nome corto), effort, label «Sonnet · medio»} per una richiesta. Con Ollama c'è un solo
-    modello (quello scelto per Ollama) e lo sforzo non esiste. override: {"model": …, "effort": …}, valori non validi scartati."""
+    """{task, provider, model, effort, label} per una richiesta: il predefinito, sopra la scelta salvata dell'attività
+    («Modello per attività») e sopra ancora la scelta al volo di quella richiesta o chat (override). Una scelta dice
+    fornitore e modello ({"provider": "ollama", "model": "qwen3.5:9b"} o {"provider": "claude_code", "model": "opus",
+    "effort": "high"}); senza fornitore (le scelte di prima) vale per Claude, e con Ollama in uso non conta, come allora.
+    Valori non validi scartati; con Ollama lo sforzo non esiste."""
     cfg = cfg if cfg is not None else db.get_settings()["ai"]
     if task not in db.AI_ATTIVITA:
         task = "tutor"
-    provider = cfg.get("provider")
-    if provider == "ollama":
-        m = cfg.get("ollama_model") or "llama3.1"
-        return {"task": task, "provider": provider, "model": m, "effort": None, "label": m}
-    model, effort = db.AI_PREDEFINITI[task]
-    scelta = db.clean_ai_tasks({task: (cfg.get("tasks") or {}).get(task)}).get(task, {})
-    model, effort = scelta.get("model", model), scelta.get("effort", effort)
-    ov = db.clean_ai_tasks({task: override}).get(task, {}) if isinstance(override, dict) else {}
-    model, effort = ov.get("model", model), ov.get("effort", effort)
-    if provider != "anthropic" and model == "fable":
-        model = "opus"              # Fable c'è solo con l'API
-    return {"task": task, "provider": provider, "model": model, "effort": effort,
-            "label": f"{NOME_MODELLO[model]} · {NOME_SFORZO[effort]}"}
+    dm, de = db.AI_PREDEFINITI[task]
+    r = predefinito(task, cfg)
+    scelte = [db.clean_ai_tasks({task: (cfg.get("tasks") or {}).get(task)}).get(task),
+              db.clean_ai_tasks({task: override}).get(task) if isinstance(override, dict) else None]
+    for x in scelte:
+        if not x:
+            continue
+        p = x.get("provider")
+        if p == "ollama":
+            # il ragionamento: quello detto, altrimenti quello della riga (se è locale), altrimenti quello dell'attività
+            r = {"provider": "ollama", "model": x["model"], "effort": None,
+                 "think": x.get("think", r.get("think") if r["provider"] == "ollama" else db.AI_RAGIONA[task])}
+        elif p == "gemini":
+            # lo sforzo: quello detto, altrimenti quello della riga (se non è locale), altrimenti quello dell'attività
+            r = {"provider": "gemini", "model": x["model"], "effort": x.get("effort", r["effort"] if r["provider"] != "ollama" else de)}
+        elif p or r["provider"] in FORNITORI_CLAUDE:
+            # le scelte senza fornitore (quelle di prima) valgono solo per Claude
+            base = (r["model"], r["effort"]) if r["provider"] in FORNITORI_CLAUDE else (dm, de)
+            r = {"provider": p or r["provider"], "model": x.get("model", base[0]), "effort": x.get("effort", base[1])}
+    if r["provider"] == "claude_code" and r["model"] == "fable":
+        r["model"] = "opus"              # Fable c'è solo con l'API
+    if r["provider"] != "ollama":
+        r.pop("think", None)
+    return {"task": task, "think": None, **r, "label": etichetta(r)}
 
 
-def stream(system, history, message, materials=(), snapshot="", task="tutor", override=None, res=None):
-    cfg = db.get_settings()["ai"]
-    res = res or resolve(task, override, cfg)
-    fn = PROVIDERS.get(cfg.get("provider"), stream_claude_code)
-    if res["effort"]:           # i fornitori leggono modello e sforzo da cfg: qui ci vanno quelli dell'attività
+def _chiama(res, cfg, system, history, message, materials, snapshot, pensiero=None):
+    fn = PROVIDERS.get(res["provider"], stream_claude_code)
+    # i fornitori leggono modello e sforzo da cfg: qui ci vanno quelli dell'attività
+    if res["provider"] == "ollama":
+        cfg = {**cfg, "ollama_model": res["model"], "ollama_think": res.get("think"), "_pensiero": pensiero}
+    elif res["provider"] == "gemini":
+        cfg = {**cfg, "gemini_model": res["model"], "effort": res["effort"], "_pensiero": pensiero}
+    else:
         cfg = {**cfg, "claude_code_model": res["model"], "api_model": API_FULL[res["model"]], "effort": res["effort"]}
     yield from fn(system, history, message, materials, cfg, snapshot)
+
+
+# ---------------------------------------------------------------- passaggio automatico al modello di riserva
+# «Se il fornitore non è disponibile, usa…» (ai.riserve: fino a due modelli in ordine, di Gemini o di Ollama, es. prima
+# Gemini Flash e poi Qwen 3.5 9B; vuoto = non passare). Scatta solo per NonDisponibile (rete, limite, Claude Code
+# mancante, login o chiave che non va, servizio) e solo se il fornitore non ha ancora scritto niente. Vale con Claude o
+# Gemini come fornitore principale; un modello locale scelto come principale resta senza riserva.
+# Dopo un fallimento, per un po' le richieste saltano quel fornitore (PAUSA), poi lo si riprova: così offline non si
+# aspetta Claude a ogni domanda. La pausa vive solo in memoria (si azzera al riavvio) e finisce prima se il fornitore
+# risponde o con «Riprova Claude adesso».
+PAUSA = {}                  # fornitore → {"tipo", "motivo", "fino"}
+PAUSA_S = {"rete": 300, "servizio": 120, "limite": 900, "login": 300, "assente": 60, "chiave": 300}
+LIMITE_MAX_S = 5 * 3600     # il limite del piano: fino al reset che dice Claude, ma mai più di 5 ore
+LIMITE_GEMINI_MAX_S = 25 * 3600   # Gemini: il limite del giorno riparte a mezzanotte del Pacifico
+FORNITORI_REMOTI = FORNITORI_CLAUDE + ("gemini",)
+FRASE_GEMINI = {"rete": "manca la connessione a internet", "limite": "limite di Gemini raggiunto",
+                "chiave": "la chiave di Gemini non funziona", "servizio": "il servizio di Gemini ha un problema"}
+RISERVE_MAX = 2
+
+
+def nome_fornitore(provider):
+    return "Gemini" if provider == "gemini" else "il modello locale" if provider == "ollama" else "Claude"
+
+
+def frase_motivo(provider, tipo):
+    return (FRASE_GEMINI if provider == "gemini" else FRASE_MOTIVO).get(tipo, "non rispondeva")
+
+
+def pulisci_riserve(v):
+    """L'elenco «Se il fornitore non è disponibile, usa…» ripulito: al massimo due voci {provider, model}, di Gemini o
+    di Ollama, nomi validi, senza doppioni."""
+    out = []
+    for x in (v if isinstance(v, list) else []):
+        if not isinstance(x, dict):
+            continue
+        p, m = x.get("provider"), x.get("model")
+        nome = db.GEMINI_NOME if p == "gemini" else db.OLLAMA_NOME if p == "ollama" else None
+        if nome and isinstance(m, str) and nome.fullmatch(m) and {"provider": p, "model": m} not in out:
+            out.append({"provider": p, "model": m})
+    return out[:RISERVE_MAX]
+
+
+def riserve(cfg):
+    """I modelli di riserva, in ordine. Senza «riserve» (le impostazioni di prima) vale il modello di Ollama di «riserva»."""
+    cfg = cfg or {}
+    if isinstance(cfg.get("riserve"), list):
+        return pulisci_riserve(cfg["riserve"])
+    m = cfg.get("riserva")
+    return [{"provider": "ollama", "model": m}] if isinstance(m, str) and db.OLLAMA_NOME.fullmatch(m) else []
+
+
+def riserva(cfg):
+    """Il primo modello di riserva di Ollama (il nome di prima, usato ancora da chi chiede solo «c'è un locale?»)."""
+    return next((r["model"] for r in riserve(cfg) if r["provider"] == "ollama"), None)
+
+
+def voce_riserva(r, task, base, cfg):
+    """Una voce di riserva come scelta completa (quella di resolve), con l'etichetta."""
+    if r["provider"] == "ollama":
+        v = {"task": task, "provider": "ollama", "model": r["model"], "effort": None, "think": db.AI_RAGIONA[task]}
+    else:
+        eff = base.get("effort") if base.get("provider") in FORNITORI_REMOTI and base.get("effort") else db.AI_PREDEFINITI[task][1]
+        v = {"task": task, "provider": "gemini", "model": r["model"], "effort": eff, "think": None}
+    v["label"] = etichetta(v)
+    return v
+
+
+def usabile(r, cfg):
+    """Una riserva che si può provare adesso: Gemini solo con la sua chiave."""
+    return r["provider"] != "gemini" or bool(cfg.get("gemini_key"))
+
+
+def prima_riserva(cfg, escludi=None, task="tutor"):
+    """La prima riserva utilizzabile diversa dal fornitore che non ha risposto ({provider, model, label}), o None."""
+    for r in riserve(cfg):
+        if r["provider"] != escludi and usabile(r, cfg) and not (r["provider"] != "ollama" and in_pausa(r["provider"])):
+            v = voce_riserva(r, task, {}, cfg)
+            return {"provider": v["provider"], "model": v["model"], "label": v["label"]}
+    return None
+
+
+def segna_pausa(provider, e, ora=None):
+    ora = ora or time.time()
+    tetto = LIMITE_GEMINI_MAX_S if provider == "gemini" else LIMITE_MAX_S
+    fino = e.reset if e.tipo == "limite" and e.reset and ora < e.reset <= ora + tetto else ora + PAUSA_S.get(e.tipo, 60)
+    # senza rete non risponde nessuno dei due modi di arrivare a Claude
+    for p in (FORNITORI_CLAUDE if e.tipo == "rete" and provider in FORNITORI_CLAUDE else (provider,)):
+        PAUSA[p] = {"tipo": e.tipo, "motivo": frase_motivo(p, e.tipo), "fino": fino}
+
+
+def in_pausa(provider):
+    p = PAUSA.get(provider)
+    if p and p["fino"] > time.time():
+        return p
+    PAUSA.pop(provider, None)
+    return None
+
+
+def riprova_claude():
+    PAUSA.clear()
+
+
+def migra_riserva():
+    """Una volta sola: il modello di riserva parte da qwen3.5:9b se è installato in Ollama (altrimenti nessuno). Se
+    Ollama è spento non si decide niente: si riprova al prossimo avvio."""
+    raw = db.get_raw("ai")
+    if not isinstance(raw, dict) or "riserva" in raw or "riserve" in raw:
+        return
+    loc = modelli_locali.elenco(raw)
+    if loc["acceso"]:
+        db.set_setting("ai", {**raw, "riserva": "qwen3.5:9b" if any(m["id"] == "qwen3.5:9b" for m in loc["modelli"]) else ""})
+
+
+def stream(system, history, message, materials=(), snapshot="", task="tutor", override=None, res=None, avvisa=None,
+           pensiero=None):
+    """Il testo della risposta, a pezzi. Con il fornitore principale (Claude o Gemini) non disponibile risponde il primo
+    modello di riserva che può: avvisa(info) lo dice prima del primo pezzo, con info = {"model", "label", "motivo"}
+    (label: «Risposta di Qwen 3.5 9B (locale): Claude non era disponibile, limite del piano raggiunto»). pensiero(testo):
+    i pezzi del ragionamento, che non entrano nella risposta (senza, si scartano)."""
+    cfg = db.get_settings()["ai"]
+    res = res or resolve(task, override, cfg)
+    args = (system, history, message, materials, snapshot)
+    if res["provider"] == "ollama":
+        yield from _chiama(res, cfg, *args, pensiero)
+        return
+    altre = [voce_riserva(r, res["task"], res, cfg) for r in riserve(cfg) if r["provider"] != res["provider"] and usabile(r, cfg)]
+    catena = [res] + altre
+    allegati = [m for m in materials if m.get("_allegato")]
+    motivi = []             # (fornitore, motivo) di chi non ha risposto, per l'avviso sotto la risposta
+    for i, r in enumerate(catena):
+        ultimo = i == len(catena) - 1
+        if r["provider"] != "ollama" and not ultimo:
+            pausa = in_pausa(r["provider"])
+            if pausa:
+                motivi.append((r["provider"], pausa["motivo"]))
+                continue
+        if i:
+            # gli allegati che la riserva non legge: meglio dirlo che ignorarli (o provare la riserva dopo)
+            problema = problema_allegati(r["provider"], allegati, {**cfg, "ollama_model": r["model"]})
+            if problema:
+                if not ultimo:
+                    motivi.append((r["provider"], "non poteva leggere gli allegati"))
+                    continue
+                raise AIError(f"{_detti(motivi)} e il modello di riserva non può leggere gli allegati. {problema}")
+        # l'avviso «Risposta di …» parte solo quando la riserva comincia davvero a rispondere (testo o ragionamento): se
+        # anche lei non è disponibile si passa alla successiva senza annunci sbagliati
+        annuncio = [bool(i and avvisa)]
+
+        def annuncia(r=r):
+            if annuncio[0]:
+                annuncio[0] = False
+                avvisa({"model": r["model"], "label": f"Risposta di {r['label']}: " + "; ".join(
+                    f"{nome_fornitore(p)} non era disponibile, {m}" for p, m in motivi), "motivo": motivi[0][1]})
+        pensa = (lambda t, f=annuncia: (f(), pensiero(t))) if pensiero else None
+        partito = False
+        try:
+            for pezzo in _chiama(r, cfg, *args, pensa):
+                annuncia()
+                partito = True
+                yield pezzo
+            # ha risposto: la sua pausa finisce, e con Claude quella per la rete anche per l'altro modo di arrivarci
+            annuncia()
+            for p in list(PAUSA):
+                if p == r["provider"] or (r["provider"] in FORNITORI_CLAUDE and p in FORNITORI_CLAUDE and PAUSA[p]["tipo"] == "rete"):
+                    PAUSA.pop(p, None)
+            return
+        except NonDisponibile as e:
+            if r["provider"] != "ollama":
+                segna_pausa(r["provider"], e)
+            if partito:
+                raise                                 # a metà risposta non si cambia modello (la pagina offre «Rifai»)
+            if not i and ultimo and r["provider"] == "gemini":
+                raise                                 # gli errori di Gemini dicono già «usa un altro fornitore»
+            if not i and ultimo:
+                raise NonDisponibile(f"{e} (Per non restare senza risposta scegli un modello di riserva in "
+                                     "Impostazioni → Intelligenza artificiale.)", e.tipo, e.reset) from e
+            if ultimo:
+                raise AIError(f"{_detti(motivi)} e anche il modello di riserva non ha risposto. {e}") from e
+            motivi.append((r["provider"], frase_motivo(r["provider"], e.tipo)))
+        except AIError as e:
+            if not i:
+                raise
+            raise AIError(f"{_detti(motivi)} e anche il modello di riserva non ha risposto. {e}") from e
+
+
+def _detti(motivi):
+    """«Claude non è disponibile (limite del piano raggiunto)», più fornitori con «e»."""
+    return " e ".join(f"{nome_fornitore(p)} non è disponibile ({m})" for p, m in motivi) or "Il fornitore non è disponibile"
 
 
 def complete(system, message, materials=(), task="argomenti", override=None):
@@ -1332,12 +1998,7 @@ def generate(kind, course_id, topic_id=None, extra="", material_ids=(), n=8, ove
 
 
 def ollama_models(cfg):
-    try:
-        url = (cfg.get("ollama_url") or "http://localhost:11434").rstrip("/") + "/api/tags"
-        with urllib.request.urlopen(url, timeout=1.5) as r:
-            return [m["name"] for m in json.loads(r.read()).get("models", [])]
-    except Exception:
-        return []
+    return [m["id"] for m in modelli_locali.elenco(cfg)["modelli"]]
 
 
 SCELTE_MODELLO = [("haiku", "Haiku · veloce e leggero"), ("sonnet", "Sonnet · equilibrato"),
@@ -1345,32 +2006,81 @@ SCELTE_MODELLO = [("haiku", "Haiku · veloce e leggero"), ("sonnet", "Sonnet · 
 SCELTE_SFORZO = [("low", "Basso"), ("medium", "Medio"), ("high", "Alto")]
 
 
+def modelli_gemini(cfg):
+    """{has_key, ok, errore, modelli: [{id, label, thinking}], predefinito}: i modelli di Gemini che la chiave può usare
+    (dall'elenco di Google, ricordato qualche minuto). Mai la chiave."""
+    chiave = cfg.get("gemini_key")
+    out = {"has_key": bool(chiave), "ok": False, "errore": None, "modelli": [], "predefinito": "",
+           "model": cfg.get("gemini_model") or "", "pagamento": bool(cfg.get("gemini_pagamento")),
+           "avviso_visto": bool(cfg.get("gemini_avviso_visto")), "link": gemini.LINK,
+           # la guida «Collegare Gemini» (static/docs), se c'è: la procedura guidata la apre con «Guida completa»
+           "guida": os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "docs", "guida-gemini.pdf"))}
+    if not chiave:
+        return out
+    try:
+        el = gemini.elenco(chiave)
+        out.update(ok=True, modelli=[{"id": m["id"], "label": m["label"], "thinking": m["thinking"] is not False} for m in el],
+                   predefinito=gemini.flash_predefinito(el))
+    except gemini.Errore as e:
+        out["errore"] = str(e)
+    return out
+
+
 def models():
-    """Per i menu del modello: le scelte del fornitore in uso e, per ogni attività, modello e sforzo di adesso con il
-    predefinito (la pagina lo mostra e lo ripristina)."""
+    """Per i menu del modello: i gruppi di scelte (Claude Code, API Anthropic se c'è la chiave, i modelli installati in
+    Ollama con le loro capacità, i modelli di Gemini se c'è la sua chiave) e, per ogni attività, fornitore, modello e
+    sforzo di adesso con il predefinito (la pagina lo mostra e lo ripristina). Se Ollama è spento il suo gruppo è vuoto
+    e «available» lo dice; lo stesso per Gemini senza chiave o senza rete."""
     cfg = db.get_settings()["ai"]
     provider = cfg.get("provider")
-    scelte = [{"id": k, "label": l} for k, l in SCELTE_MODELLO]
-    if provider == "anthropic":
-        scelte.append({"id": "fable", "label": "Fable · il più capace"})
+    claude = [{"id": k, "label": l} for k, l in SCELTE_MODELLO]
+    chiave = bool(cfg.get("api_key") or os.environ.get("ANTHROPIC_API_KEY"))
+    loc = modelli_locali.elenco(cfg)
+    locali = [{"id": m["id"], "label": modelli_locali.nome_bello(m["id"]),
+               "vision": "vision" in (m["capacita"] if m["capacita"] is not None else modelli_locali.capacita(cfg, m["id"])),
+               "thinking": "thinking" in (m["capacita"] if m["capacita"] is not None else modelli_locali.capacita(cfg, m["id"]))}
+              for m in loc["modelli"][:30]]
+    gruppi = [{"provider": "claude_code", "label": "Claude Code", "available": bool(claude_bin()), "choices": claude},
+              {"provider": "anthropic", "label": "API Anthropic", "available": chiave,
+               "choices": claude + [{"id": "fable", "label": "Fable · il più capace"}]},
+              {"provider": "ollama", "label": "Ollama (locale)", "available": loc["acceso"], "choices": locali}]
+    gm = modelli_gemini(cfg)
+    gruppi.append({"provider": "gemini", "label": "Google Gemini", "available": gm["ok"],
+                   "choices": [{"id": m["id"], "label": m["label"]} for m in gm["modelli"]]})
+    if not cfg.get("gemini_model") and gm["predefinito"]:      # «il Flash proposto»: nei menu con il suo nome
+        cfg = {**cfg, "gemini_model": gm["predefinito"]}
     tasks = []
     for t, nome in db.AI_ATTIVITA.items():
-        r, d = resolve(t, None, cfg), db.AI_PREDEFINITI[t]
-        tasks.append({"id": t, "label": nome, "model": r["model"], "effort": r["effort"], "label_now": r["label"],
-                      "default": {"model": d[0], "effort": d[1]}})
-    return {"provider": provider, "choices": scelte, "efforts": [{"id": k, "label": l} for k, l in SCELTE_SFORZO],
-            "tasks": tasks, "ollama": {"model": cfg.get("ollama_model") or "llama3.1", "installed": ollama_models(cfg),
-                                       "vision": ollama_vision(cfg)} if provider == "ollama" else None,
-            "available": {"claude_code": bool(claude_bin()), "anthropic": bool(cfg.get("api_key") or os.environ.get("ANTHROPIC_API_KEY")),
-                          "ollama": provider == "ollama"}}
+        r, d = resolve(t, None, cfg), predefinito(t, cfg)
+        tasks.append({"id": t, "label": nome, "provider": r["provider"], "model": r["model"], "effort": r["effort"],
+                      "think": r["think"], "think_default": db.AI_RAGIONA[t],
+                      "label_now": r["label"], "default": d, "effort_claude": db.AI_PREDEFINITI[t][1]})
+    om = cfg.get("ollama_model") or modelli_locali.PREDEFINITO
+    return {"provider": provider, "groups": gruppi,
+            "choices": gruppi[1]["choices"] if provider == "anthropic" else claude,   # quelle di Claude predefinito
+            "efforts": [{"id": k, "label": l} for k, l in SCELTE_SFORZO], "tasks": tasks,
+            "ollama": {"url": modelli_locali.url(cfg), "running": loc["acceso"], "model": om,
+                       "installed": [m["id"] for m in loc["modelli"]],
+                       "vision": loc["acceso"] and ollama_vision(cfg)},
+            "gemini": {k: gm[k] for k in ("has_key", "ok", "errore", "predefinito", "model", "pagamento", "avviso_visto", "link", "guida")},
+            "available": {"claude_code": bool(claude_bin()), "anthropic": chiave, "ollama": loc["acceso"], "gemini": gm["ok"]}}
 
 
 def status():
     cfg = db.get_settings()["ai"]
     out = {"provider": cfg.get("provider"), "claude_code": bool(claude_bin()),
            "has_api_key": bool(cfg.get("api_key") or os.environ.get("ANTHROPIC_API_KEY")),
+           "has_gemini_key": bool(cfg.get("gemini_key")), "gemini_pagamento": bool(cfg.get("gemini_pagamento")),
            "plan_usage": PLAN_USAGE or None}
-    out["model"] = resolve("tutor", None, cfg)["label"]
+    tutor = resolve("tutor", None, cfg)
+    out["model"], out["tutor_provider"] = tutor["label"], tutor["provider"]
+    # la prima riserva che si può usare adesso (per l'indicatore della chat), e tutte quelle scelte
+    out["riserva"] = prima_riserva(cfg, escludi=tutor["provider"])
+    out["riserve"] = [{"provider": r["provider"], "model": r["model"], "label": voce_riserva(r, "tutor", {}, cfg)["label"],
+                       "usabile": usabile(r, cfg)} for r in riserve(cfg)]
+    out["pausa"] = {p: {"tipo": x["tipo"], "motivo": x["motivo"], "fino": int(x["fino"])}
+                    for p in FORNITORI_REMOTI if (x := in_pausa(p))}
+    out["usa_claude_code"] = any(resolve(t, None, cfg)["provider"] == "claude_code" for t in db.AI_ATTIVITA)
     return out
 
 

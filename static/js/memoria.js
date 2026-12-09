@@ -11,7 +11,7 @@
 // Pulsanti che funzionano in qualunque pagina (un solo ascoltatore in fondo al file): [data-rv-start="<esame>"],
 // [data-rv-all], [data-sk-new] (data-sk-course, data-sk-topic), [data-sk-open="<id>"], [data-rv-agenda], [data-mem-set]
 import { S, api, changed, onChange, courseColor, restoreTrash, saveSettings } from './store.js';
-import { $, $$, esc, I, md, mathText, katexReady, modal, toast, confirmBox, debounce, fmtShort, daysUntil, today, guardModal } from './util.js';
+import { $, $$, esc, I, md, mathText, katexReady, modal, toast, confirmBox, debounce, fmtShort, parse, today, guardModal, isolaSchermata } from './util.js';
 import { hydrate } from './visual.js';
 import { eventForm } from './forms.js';
 
@@ -46,7 +46,10 @@ export function fmtIvl(n) {
 const STATO = { nuova: ['Nuova', 'var(--blue)'], da_ripassare: ['Da ripassare', 'var(--orange)'], in_corso: ['In corso', 'var(--teal)'], padroneggiata: ['Padroneggiata', 'var(--green)'], sospesa: ['Sospesa', 'var(--gray)'] };
 const whenTxt = c => {
   if (!c.due || !['in_corso', 'padroneggiata'].includes(c.status)) return '';
-  const d = daysUntil(c.due); return d <= 0 ? 'oggi' : d === 1 ? 'domani' : `tra ${fmtIvl(d)}`;
+  // M14: le scadenze sono giorni di studio (cambiano alle 4, come dice il server): tra mezzanotte e le 4 «oggi» è ancora
+  // il giorno prima. Se il riassunto non è ancora arrivato si usa la data del Mac.
+  const base = S.memoria?.giorno || today(), d = Math.round((parse(c.due) - parse(base)) / 86400000);
+  return d <= 0 ? 'oggi' : d === 1 ? 'domani' : `tra ${fmtIvl(d)}`;
 };
 const RATE = { 1: 'Di nuovo', 2: 'Difficile', 3: 'Bene', 4: 'Facile' };
 const IMG_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'];
@@ -445,7 +448,12 @@ export function pickCard({ courseId = null, exclude = [], title = 'Collega a una
 // ---------------------------------------------------------------- proposte del tutor
 // card: la scheda (anche non ancora salvata: i campi dell'editor). Il tutor sceglie tra le schede dello stesso esame;
 // ogni proposta ha «Collega» (onAccept) e il motivo. Niente viene collegato senza il tuo clic
-export async function suggestLinks(box, card, { exclude = [], onAccept } = {}) {
+export async function suggestLinks(box, card, opzioni = {}) {
+  if (box.dataset.busy) return;        // I15: un doppio clic non fa due chiamate all'AI
+  box.dataset.busy = '1';
+  try { await suggestLinksInner(box, card, opzioni); } finally { delete box.dataset.busy; }
+}
+async function suggestLinksInner(box, card, { exclude = [], onAccept } = {}) {
   box.innerHTML = '<div class="sk-sg-wait"><span class="sk-dots"><i></i><i></i><i></i></span>Il tutor cerca le schede da collegare…</div>';
   let r;
   try {
@@ -691,7 +699,9 @@ export function mountCardStats(root, courseId = null) {
   else root.innerHTML = '<div class="sk-stats sk-stats-wait"></div>';
   if (!hit || hit.ver !== ver) {
     const myVer = ver;
-    api('memoria/stats' + (courseId ? '?course_id=' + encodeURIComponent(courseId) : '')).then(s => { statsCache.set(key, { s, ver: myVer }); draw(s); }).catch(() => { });
+    api('memoria/stats' + (courseId ? '?course_id=' + encodeURIComponent(courseId) : '')).then(s => { statsCache.set(key, { s, ver: myVer }); draw(s); })
+      // I12: senza server le statistiche non restano vuote e senza un perché
+      .catch(e => { if (!hit && root.isConnected) root.innerHTML = `<div class="empty">Statistiche non disponibili: ${esc(e.message)}</div>`; });
   }
 }
 
@@ -753,6 +763,7 @@ async function apriRipasso({ courseId = null, cards = null, title = '' } = {}) {
     <div class="rv-stage" data-rv-stage></div>
     <div class="rv-bar" data-rv-bar></div></div>`;
   document.body.appendChild(wrap);
+  isolaSchermata(wrap);
   const stage = $('[data-rv-stage]', wrap), bar = $('[data-rv-bar]', wrap), undoBtn = $('[data-rv-undo]', wrap), editBtn = $('[data-rv-edit]', wrap);
   const S2 = session = { el: wrap, pos: 0, done: 0, counts: { 1: 0, 2: 0, 3: 0, 4: 0 }, hist: [], open: false, busy: false, t0: Date.now(), ended: false };
   const cur = () => queue[S2.pos];
@@ -896,8 +907,13 @@ export async function saveCards(courseId, cards, { source = '', topicId = null }
 export const flashToCard = f => ({ kind: 'domanda', title: f.title || '', front: f.front || '', back: f.back || '', essence: f.essence || '' });
 
 // «Salva come scheda» nel tutor: il tutor propone titolo, essenza, tipo e il resto, poi controlli tu e salvi
+let proponendo = false;
 export async function proposeCard(courseId, { text = '', context = '', topicId = null } = {}) {
-  text = String(text || '').trim(); if (!text) return;
+  text = String(text || '').trim(); if (!text || proponendo) return;   // I15: un doppio clic non fa due chiamate all'AI
+  proponendo = true;
+  try { await proposeCardInner(courseId, { text, context, topicId }); } finally { proponendo = false; }
+}
+async function proposeCardInner(courseId, { text, context, topicId }) {
   const extra = context && context.trim() !== text
     ? `Parte scelta dall'utente (la scheda riguarda solo questa):\n${text}\n\nMessaggio completo da cui viene, solo per le formule esatte e il contesto:\n${context}`
     : text;
@@ -949,6 +965,6 @@ document.addEventListener('click', e => {
   if (t.matches('[data-mem-set]')) return memSettings();
   if (t.matches('[data-rv-agenda]')) {
     const cat = S.settings.categories.find(c => c.name === 'Studio') || S.settings.categories.find(c => c.name === 'Università') || S.settings.categories[0];
-    return eventForm(null, { title: `Ripasso delle schede (${plural(totalToDo(), 'scheda', 'schede')})`, date: today(), category: cat?.name, notes: 'Apri la pagina Memoria della Life Suite e premi «Ripassa tutto».' });
+    return eventForm(null, { title: `Ripasso delle schede (${plural(totalToDo(), 'scheda', 'schede')})`, date: today(), category: cat?.name, notes: 'Apri la pagina Memoria della Life SuiteU e premi «Ripassa tutto».' });
   }
 });

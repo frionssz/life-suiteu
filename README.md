@@ -1,4 +1,4 @@
-# Life Suite
+# Life SuiteU
 
 Una web app personale per organizzare giornata, agenda e studio universitario, con un assistente AI integrato. Gira **interamente in locale** sul tuo computer: niente account, niente server su internet, i dati restano sul tuo disco.
 
@@ -7,7 +7,7 @@ Una web app personale per organizzare giornata, agenda e studio universitario, c
 | Pagina | Contenuto |
 | --- | --- |
 | **Suite** | Schermata a widget personalizzabile in stile iPhone: programma di oggi, attività, obiettivi, meteo, settimana, stato della giornata, materie, ripasso di oggi, titoli di borsa e grafico di un titolo |
-| **Agenda** | Calendario mese, settimana e giorno, eventi collegabili agli esami |
+| **Agenda** | Calendario mese, settimana e giorno, eventi collegabili agli esami, controllo delle sovrapposizioni e «Ripianifica lo studio» |
 | **Studio AI** | Una pagina per ogni esame con argomenti, materiali (anche in cartelle), link, mappe concettuali, schede e tutor AI, più i laboratori da attivare esame per esame |
 | **Memoria** | Il secondo cervello: schede di concetti collegate tra loro ([[…]], backlink, grafo locale), ripasso dilazionato con richiamo attivo (FSRS) e palazzi della memoria con stanze, postazioni, passeggiata e richiamo |
 
@@ -15,11 +15,30 @@ Una web app personale per organizzare giornata, agenda e studio universitario, c
 
 - **Cronologia delle conversazioni** per ogni esame e per l'Assistente: nuova chat senza perdere le vecchie, riprendi, rinomina, fissa, elimina (nel cestino, recuperabile).
 - **Allegati nella chat**: immagini e PDF da incollare (Cmd/Ctrl+V), trascinare o scegliere; dal telefono anche con la fotocamera. Le immagini vengono ridotte e ripulite dai metadati prima dell'invio, e arrivano all'AI solo con il messaggio in cui sono allegate.
-- **Modello per attività**: ogni richiesta usa il modello e lo sforzo più adatti (es. Sonnet per dispense e spiegazioni, Haiku per flashcard e Assistente), regolabili in Impostazioni → Intelligenza artificiale, con la scelta al volo per una singola chat o richiesta.
+- **Modello per attività**: ogni richiesta (chat del tutor, dispensa PDF, quiz, flashcard, mappe, Assistente, altre generazioni) usa il fornitore, il modello e lo sforzo più adatti, regolabili in Impostazioni → Intelligenza artificiale, con la scelta al volo per una singola chat o richiesta. Es. Dispensa con Claude Sonnet, Flashcard con un modello locale di Ollama o con Gemini Flash.
+- **Passaggio automatico al modello di riserva**: se Claude non risponde (niente internet, limite del piano, Claude Code mancante, login scaduto, servizio in difficoltà) risponde un modello locale di Ollama scelto in «Se Claude non è disponibile, usa…», e sotto la risposta c'è scritto quale modello ha risposto e perché. Dopo un fallimento le domande vanno per qualche minuto al modello locale; «Riprova Claude» torna subito a Claude, e se Claude si ferma a metà c'è «Rifai con…».
+- **Ragionamento**: con i modelli locali che sanno ragionare (es. Qwen 3.5) l'interruttore «Ragiona» per attività; con Gemini lo sforzo diventa il livello di ragionamento. Il ragionamento non entra nella risposta: sta in un riquadro «Ragionamento» sopra, salvato con il messaggio.
+- **PDF e contesto con i modelli locali**: dei PDF Ollama riceve il testo estratto con i numeri di pagina (su macOS, con PDFKit); le scansioni senza testo vengono segnalate invece di essere ignorate. Il contesto si adatta al modello e alla RAM del computer; se materiali e conversazione non ci stanno si tolgono prima quelli meno recenti, e la risposta lo dice. «Tieni il modello in memoria» decide quanto il modello resta caricato dopo la risposta.
+- **L'agenda per il tutor e l'Assistente**: vedono gli impegni fino a un orizzonte regolabile (di base 90 giorni) e tutti gli eventi di un esame nominato; per i piani di studio usano gli spazi liberi calcolati dall'app (fasce di studio, giorni liberi, ore massime al giorno in Impostazioni → Studio) e il carico degli altri esami. Prima di aggiungere un evento proposto l'app controlla le sovrapposizioni e suggerisce il primo spazio libero; «Ripianifica lo studio» nell'Agenda sposta le sessioni saltate con un'anteprima e si può annullare.
+
+- **Dal telefono**: interfaccia pensata anche per schermi piccoli (fino a 320 px di larghezza), accesso dalla rete di casa solo con il PIN.
 
 Inoltre: quiz e flashcard (salvabili come schede), export in PDF, timer di studio, temi chiaro e scuro con stile delle icone Opaco o Vetro, galleria di sfondi, backup automatici giornalieri, cestino recuperabile, installabile come app (PWA).
 
 I widget si aggiungono dal telefono tenendo premuto su un punto vuoto della Suite, e dal computer in Impostazioni → Widget. I dati di borsa arrivano da un servizio esterno, chiesti solo dal server e con la cache; la chiave del servizio resta sul computer (non va mai alla pagina, nelle esportazioni né nei backup scaricati). I prezzi possono essere ritardati: servono a seguire i titoli, non a fare trading.
+
+### Fornitori di AI
+
+Si sceglie un fornitore predefinito, e volendo un fornitore diverso per ogni attività.
+
+| Fornitore | Costo | Dove vanno i dati | Note |
+| --- | --- | --- | --- |
+| **Claude Code** (predefinito) | incluso nel piano Claude | ad Anthropic, tramite Claude Code installato sul computer | Haiku, Sonnet, Opus con lo sforzo; percentuale d'uso del piano nel pannello dell'Assistente |
+| **API Anthropic** | a consumo | ad Anthropic, con la tua API key | legge anche PDF e immagini direttamente |
+| **Ollama** | gratis, offline | restano sul computer | modelli open source (es. Qwen 3.5 9B e 4B) presi dall'elenco di Ollama; meno capaci; le immagini solo con un modello con la visione |
+| **Google Gemini** | piano gratuito con limiti, oppure a consumo | a Google, con la tua chiave API | serve una chiave API gratuita di [Google AI Studio](https://aistudio.google.com/apikey); i modelli si leggono dall'elenco di Google e di base l'app propone un modello Flash; legge PDF e immagini interi (anche le scansioni), entro i limiti di Google controllati prima dell'invio. Guida in Impostazioni → Guide |
+
+**Gemini e l'abbonamento Google.** La Life SuiteU si collega a Gemini **solo con la chiave API di ogni utente**: non usa l'abbonamento Google (Google AI Plus, Pro, Ultra) né l'account Google, perché Google non offre un modo ufficiale per farlo e i suoi termini lo vietano alle app di terzi, con il rischio di sospensione dell'account. Il progetto non contiene chiavi. In Impostazioni → Intelligenza artificiale si incolla la chiave e «Prova la chiave» dice subito se funziona (altrimenti il motivo, e la chiave non si salva). **Privacy**: con il piano gratuito Google può usare quello che mandi (domande, appunti, allegati, materiali) per migliorare i suoi prodotti; con il piano a pagamento no. Non mandare materiali personali o riservati con il piano gratuito. Gli errori di Gemini arrivano in italiano: chiave mancante o non valida, limite gratuito raggiunto, modello non disponibile, risposta bloccata dai filtri di sicurezza, internet assente.
 
 ### Laboratori del tutor
 
@@ -32,7 +51,7 @@ Si attivano per il singolo esame (Modifica esame → Funzioni dell'esame) e comp
 | **Fisica** | Fisica 1 e 2: il tutor sceglie una scena e ne imposta i parametri; la pagina simula e calcola (piano inclinato, proiettile, oscillazioni, urti, gravitazione, cariche e linee di campo, Gauss, condensatori, campi magnetici, forza di Lorentz, induzione), con diagramma delle forze, grafici, vista 2D e 3D e cursori per cambiare i valori |
 | **Codice** | Editor (CodeMirror 6) e console con l'input interattivo. **Python** gira nel browser (Pyodide, con numpy e matplotlib); **C e C++** girano sul computer del server, compilati con clang, gcc o MSVC. La guida in PDF è in [`static/docs/`](static/docs/guida-laboratorio-codice.pdf) |
 
-Per C e C++ il server accetta l'esecuzione solo dal computer stesso e dalla pagina della Life Suite, e solo dopo la spunta «Ho letto le avvertenze». Ogni programma gira in una cartella temporanea, con limiti di tempo di calcolo, attesa dell'input, output, memoria e un programma alla volta. Su macOS gira anche dentro `sandbox-exec`: niente rete, scrittura solo nella sua cartella, nessuna lettura della cartella utente. Su Linux e Windows valgono solo i limiti, e quei percorsi non sono ancora stati provati.
+Per C e C++ il server accetta l'esecuzione solo dal computer stesso e dalla pagina della Life SuiteU, e solo dopo la spunta «Ho letto le avvertenze». Ogni programma gira in una cartella temporanea, con limiti di tempo di calcolo, attesa dell'input, output, memoria e un programma alla volta. Su macOS gira anche dentro `sandbox-exec`: niente rete, scrittura solo nella sua cartella, nessuna lettura della cartella utente. Su Linux e Windows valgono solo i limiti, e quei percorsi non sono ancora stati provati.
 
 ## Requisiti
 
@@ -43,7 +62,9 @@ Per C e C++ il server accetta l'esecuzione solo dal computer stesso e dalla pagi
 - Per l'AI, almeno uno tra:
   - **Claude Code** installato e collegato a un piano Claude
   - una **API key Anthropic** (a consumo)
-  - **Ollama** con un modello scaricato (gratis, offline)
+  - **Ollama** con un modello scaricato (gratis, offline), es. `ollama pull qwen3.5:9b`
+  - una **chiave API di Gemini**, gratuita da [Google AI Studio](https://aistudio.google.com/apikey) (non serve, e non si usa, l'abbonamento Google)
+- Il testo dei PDF per i modelli locali si estrae con PDFKit, già presente in macOS: su Linux e Windows i modelli locali non leggono i PDF (Claude e Gemini sì)
 
 ## Avvio
 
@@ -79,24 +100,30 @@ Tutti i dati stanno nella cartella `data/`, creata al primo avvio: database SQLi
 
 Dagli altri dispositivi della rete di casa si accede solo dopo aver impostato un PIN (Impostazioni, PIN e sicurezza).
 
+Le chiavi (API Anthropic, Gemini, servizio di borsa) restano solo nel database sul computer: non vengono mai mandate alla pagina, non sono nelle esportazioni né nei backup scaricati, e le richieste ai servizi esterni partono solo dal server. Quello che chiedi all'AI va al fornitore scelto (Anthropic o Google), oppure resta sul computer con Ollama: la tabella dei fornitori qui sopra dice dove. Le cancellazioni passano dal cestino dell'app.
+
 ## Prove automatiche
 
-`strumenti/prova-tutto.command` (doppio clic, oppure da Terminale) lancia tutte le prove in `tests/` su una copia con dati finti (porta 8799, cartella temporanea): non tocca i dati veri e non usa l'AI vera. Con `--veloce` salta le prove dell'interfaccia in Chrome. I problemi noti ancora aperti sono in `tests/RAPPORTO.md` e `tests/RAPPORTO-2.md`; i controlli da fare a mano in `tests/CONTROLLI-A-MANO.md`.
+`strumenti/prova-tutto.command` (doppio clic, oppure da Terminale) lancia tutte le prove in `tests/` su una copia con dati finti (porta 8799, cartella temporanea): non tocca i dati veri e non usa l'AI vera (al posto di Claude Code, Ollama e Gemini ci sono dei finti che imitano risposte ed errori). Con `--veloce` salta le prove dell'interfaccia in Chrome. I problemi noti ancora aperti sono in `tests/RAPPORTO.md` e `tests/RAPPORTO-2.md`; i controlli da fare a mano in `tests/CONTROLLI-A-MANO.md`.
 
 ## Struttura
 
 ```
 server.py      server HTTP, PIN, meteo, file, API
 db.py          database SQLite, backup, export e import
-ai.py          Claude Code, API Anthropic, Ollama, prompt di assistente e tutor
+ai.py          Claude Code, API Anthropic, Ollama, Gemini; prompt di assistente e tutor, modello per attività, modello di riserva
+gemini.py      Google Gemini con la chiave API dell'utente: elenco dei modelli, prova della chiave, risposte a pezzi, errori
+modelli_locali.py  Ollama: modelli installati, capacità (visione, ragionamento), contesto per modello e RAM
+pdftesto.py    testo dei PDF per i modelli locali (PDFKit su macOS), con i numeri di pagina e le scansioni riconosciute
+agenda_ai.py   l'agenda per il tutor e l'Assistente: orizzonte, spazi liberi, carico degli esami, sovrapposizioni, ripianifica
 pdf.py         export PDF tramite Chrome senza interfaccia
 coderun.py     Laboratorio codice: compilatori, esecuzione di C e C++ con limiti e isolamento, input di Python
 memoria.py     schede, collegamenti e ripasso dilazionato (secondo cervello)
 palazzi.py     palazzi della memoria: stanze, postazioni, foto
 borsa.py       widget di borsa: richieste al servizio esterno, cache e limiti
 static/        interfaccia (HTML, CSS, JavaScript senza framework; librerie in static/vendor)
-static/docs/   guida in PDF del Laboratorio codice, con la sorgente HTML
-strumenti/     prova-tutto.command (tutte le prove) e gli script che rigenerano le guide in PDF
+static/docs/   guide in PDF (Laboratorio codice, Memoria, Collegare Google Gemini), con la sorgente HTML
+strumenti/     prova-tutto.command (tutte le prove), gli script che rigenerano le guide in PDF e il promemoria di Ollama, pdf-testo.js
 tests/         prove automatiche, mappa delle funzioni e rapporti dei controlli
 CLAUDE.md      istruzioni per lavorare sul progetto con Claude Code
 docs/          guida completa al funzionamento

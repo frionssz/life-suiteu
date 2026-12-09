@@ -1,4 +1,4 @@
-"""Database locale SQLite della Life Suite.
+"""Database locale SQLite della Life SuiteU.
 
 Niente si perde: le eliminazioni passano dal cestino (tabella `trash`, file in `data/trash-files`)
 e ogni giorno viene salvata una copia completa del database in `data/backups`.
@@ -88,7 +88,9 @@ MIGRATIONS = {
     # model = con quale modello e sforzo è stata scritta la risposta («Sonnet · medio»), mostrato sotto la risposta
     "chats": [("conversation_id", "TEXT"), ("model", "TEXT"),
               # attachments = gli allegati del messaggio dell'utente: JSON [{id, name, mime, size}] (vedi chat_files)
-              ("attachments", "TEXT")],
+              ("attachments", "TEXT"),
+              # thinking = il ragionamento di un modello locale per questa risposta (riquadro «Ragionamento», chiuso di base)
+              ("thinking", "TEXT")],
 }
 
 SCHEMA = """
@@ -156,7 +158,7 @@ CREATE INDEX IF NOT EXISTS ix_loci_card ON palace_loci(card_id);
 -- borsa (borsa.py): gli ultimi dati scaricati per i widget Titoli e Grafico titolo, per mostrarli anche senza internet.
 -- È solo una cache: non entra nell'esportazione e si può svuotare senza perdere niente
 CREATE TABLE IF NOT EXISTS borsa_cache (chiave TEXT PRIMARY KEY, aggiornato REAL, dati TEXT);
--- utilizzo (widget «Utilizzo» della Suite): i minuti al giorno con la Life Suite aperta e usata. ultimo = l'ultimo minuto
+-- utilizzo (widget «Utilizzo» della Suite): i minuti al giorno con la Life SuiteU aperta e usata. ultimo = l'ultimo minuto
 -- contato (minuti dal 1970, ora del server): ogni minuto dell'orologio vale una volta sola, anche con più schede o dispositivi
 CREATE TABLE IF NOT EXISTS uso_giorni (giorno TEXT PRIMARY KEY, minuti INTEGER NOT NULL DEFAULT 0, ultimo INTEGER);
 """
@@ -499,7 +501,19 @@ DEFAULT_SETTINGS = {
     # tasks = «Modello per attività» (vedi AI_ATTIVITA): {attività: {model, effort}}; le attività non scelte usano AI_PREDEFINITI.
     # claude_code_model, api_model ed effort sono i campi di prima: restano, ma contano solo per migrare (migra_modelli)
     "ai": {"provider": "claude_code", "claude_code_model": "opus", "api_model": "claude-opus-5-5", "effort": "medium",
-           "tasks": {}, "api_key": "", "ollama_url": "http://localhost:11434", "ollama_model": "llama3.1"},
+           "tasks": {}, "api_key": "",
+           # LS_OLLAMA_URL: solo per le copie di prova (un Ollama finto o spento al posto di quello vero)
+           "ollama_url": os.environ.get("LS_OLLAMA_URL") or "http://localhost:11434", "ollama_model": "llama3.1",
+           # riserva: il modello di Ollama se Claude non è disponibile ("" = non passare; ai.stream, ai.migra_riserva)
+           "riserva": "",
+           # «Tieni il modello in memoria» dopo una risposta: "5m" (come Ollama), "30m" o "0" (toglilo subito)
+           "ollama_keep_alive": "5m",
+           # Google Gemini con la chiave API dell'utente (gemini.py): mai mandata alla pagina (solo has_gemini_key e gli
+           # ultimi 4 caratteri), tolta dai backup scaricati. gemini_model "" = il Flash proposto dall'elenco;
+           # gemini_pagamento = «La mia chiave è del piano a pagamento» (toglie l'avviso ripetuto sulla privacy)
+           "gemini_key": "", "gemini_model": "", "gemini_pagamento": False, "gemini_avviso_visto": False,
+           # agenda_giorni: fin dove tutor e assistente vedono l'agenda (agenda_ai.orizzonte, 14-365)
+           "agenda_giorni": 90},
     # lan = «Accesso dalla rete»: il server ascolta anche sulla rete di casa (dal riavvio successivo); di base spento
     "security": {"autolock_min": 15, "lan": False},
     # Laboratorio codice, C e C++: secondi di CPU, minuti di attesa dell'input, MB di output, MB di memoria (coderun.limiti)
@@ -510,6 +524,12 @@ DEFAULT_SETTINGS = {
     "widgets": {"mac": None, "telefono": None},
     # widget di borsa (borsa.py): la chiave facoltativa di Twelve Data, la riserva di Yahoo. Mai mandata alla pagina
     "borsa": {"twelvedata_key": ""},
+    # Impostazioni → Studio (agenda_ai.pulisci_studio): fasce di studio per giorno (0 = lunedì), periodi liberi,
+    # massimo di ore al giorno, pausa tra due impegni. Servono a calcolare gli spazi liberi per i piani di studio
+    "studio": {"fasce": {"0": [["09:00", "13:00"], ["15:00", "19:00"]], "1": [["09:00", "13:00"], ["15:00", "19:00"]],
+                         "2": [["09:00", "13:00"], ["15:00", "19:00"]], "3": [["09:00", "13:00"], ["15:00", "19:00"]],
+                         "4": [["09:00", "13:00"], ["15:00", "19:00"]], "5": [["09:00", "12:00"]], "6": []},
+               "liberi": [], "max_ore": 6, "pausa_min": 15},
 }
 
 
@@ -542,6 +562,18 @@ def _clean_widget_list(v):
     return out
 
 
+def widgets_rev(lista):
+    """W5: la «revisione» del layout di un dispositivo (impronta del suo elenco): cambia a ogni modifica. La pagina la
+    rimanda col salvataggio (widgets_base): se nel frattempo un'altra scheda o un altro dispositivo ha salvato, il server
+    risponde 409 invece di sovrascrivere il loro layout con uno vecchio."""
+    return hashlib.sha1(json.dumps(lista, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
+
+
+def widgets_revs(w=None):
+    w = get_settings().get("widgets") if w is None else w
+    return {k: widgets_rev((w or {}).get(k)) for k in ("mac", "telefono")}
+
+
 def clean_widgets(v, cur=None):
     """Il layout dei widget da salvare: si cambia un dispositivo alla volta (le chiavi che mancano restano come sono)."""
     if not isinstance(v, dict):
@@ -566,14 +598,37 @@ AI_PREDEFINITI = {"dispensa": ("sonnet", "high"), "tutor": ("sonnet", "medium"),
                   "argomenti": ("haiku", "low")}
 
 
+# il fornitore di ogni attività (dal 7 dicembre 2026): Claude Code, API Anthropic o un modello di Ollama. Una scelta senza
+# «provider» (quelle salvate prima) usa il fornitore predefinito, come allora: niente da convertire
+AI_FORNITORI = ("claude_code", "anthropic", "ollama", "gemini")
+# il ragionamento dei modelli locali che lo sanno fare («thinking» di Ollama): acceso dove serve pensare (spiegazioni,
+# esercizi di matematica e fisica, quiz, dispense), spento dove conta la velocità. Ogni riga locale lo può cambiare («think»)
+AI_RAGIONA = {"tutor": True, "dispensa": True, "quiz": True, "flashcards": False, "mappe": False, "assistente": False,
+              "argomenti": False}
+OLLAMA_NOME = re.compile(r"[A-Za-z0-9][\w.\-:/]{0,99}")
+GEMINI_NOME = re.compile(r"[a-z0-9][a-z0-9.\-]{0,79}")      # come gemini.NOME_RE: «gemini-3.8-flash»
+
+
 def clean_ai_tasks(v):
-    """Le scelte «Modello per attività» ripulite: solo attività, modelli e sforzi che esistono (il resto si scarta)."""
+    """Le scelte «Modello per attività» ripulite: solo attività, fornitori, modelli e sforzi che esistono (il resto si
+    scarta). Con Ollama il modello è il suo nome (es. qwen3.5:9b) e non c'è lo sforzo."""
     out = {}
     for t, x in (v.items() if isinstance(v, dict) else ()):
-        if t in AI_ATTIVITA and isinstance(x, dict):
-            e = {k: x[k] for k, ok in (("model", AI_MODELLI), ("effort", AI_SFORZI)) if x.get(k) in ok}
-            if e:
-                out[t] = e
+        if t not in AI_ATTIVITA or not isinstance(x, dict):
+            continue
+        p = x.get("provider") if x.get("provider") in AI_FORNITORI else None
+        if p == "ollama":
+            if isinstance(x.get("model"), str) and OLLAMA_NOME.fullmatch(x["model"]):
+                out[t] = {"provider": p, "model": x["model"], **({"think": x["think"]} if isinstance(x.get("think"), bool) else {})}
+            continue
+        if p == "gemini":
+            # Gemini: il nome del modello (dall'elenco di Google) e lo sforzo, che diventa il livello di ragionamento
+            if isinstance(x.get("model"), str) and GEMINI_NOME.fullmatch(x["model"]):
+                out[t] = {"provider": p, "model": x["model"], **({"effort": x["effort"]} if x.get("effort") in AI_SFORZI else {})}
+            continue
+        e = {k: x[k] for k, ok in (("model", AI_MODELLI), ("effort", AI_SFORZI)) if isinstance(x.get(k), str) and x[k] in ok}
+        if e:
+            out[t] = {"provider": p, **e} if p else e
     return out
 
 
@@ -630,11 +685,16 @@ def public_settings():
     s["ai"] = dict(s["ai"])
     s["ai"]["has_api_key"] = bool(s["ai"].get("api_key"))
     s["ai"]["api_key"] = ""
+    import gemini
+    s["ai"]["has_gemini_key"] = bool(s["ai"].get("gemini_key"))
+    s["ai"]["gemini_key_fine"] = gemini.fine_chiave(s["ai"].get("gemini_key"))
+    s["ai"]["gemini_key"] = ""
     import borsa
     s["borsa"] = borsa.pubblico(s.get("borsa"))
     for k in [k for k in s if k.startswith("_") or k in ("pin_hash", "pin_salt")]:
         s.pop(k, None)
     s["pin_set"] = bool(get_raw("pin_hash"))
+    s["widgets_rev"] = widgets_revs(s.get("widgets"))
     return s
 
 
@@ -869,20 +929,25 @@ def conv_list(scope, q=""):
 
 
 def conv_messages(cid, limit=30):
-    rows = conn().execute("SELECT role, content, created_at, model, attachments FROM chats WHERE conversation_id=? ORDER BY id DESC LIMIT ?",
+    rows = conn().execute("SELECT role, content, created_at, model, attachments, thinking FROM chats WHERE conversation_id=? ORDER BY id DESC LIMIT ?",
                           (cid, limit)).fetchall()
     return [{**dict(r), "attachments": _att_lista(r["attachments"])} for r in reversed(rows)]
 
 
-def conv_add(cid, role, content, model=None, attachments=None):
+PENSIERO_MAX = 20_000     # il ragionamento salvato di una risposta: i primi 20.000 caratteri
+
+
+def conv_add(cid, role, content, model=None, attachments=None, thinking=None):
     """Un messaggio in una conversazione (che diventa la più recente del suo scope)."""
     conv = conv_get(cid)
     if not conv:
         raise KeyError("Conversazione non trovata")
     ts = now_iso()
     with tx():
-        conn().execute("INSERT INTO chats (scope, role, content, created_at, conversation_id, model, attachments) VALUES (?,?,?,?,?,?,?)",
-                       (conv["scope"], role, content, ts, cid, str(model)[:60] if model else None, _att_json(attachments)))
+        conn().execute("INSERT INTO chats (scope, role, content, created_at, conversation_id, model, attachments, thinking) "
+                       "VALUES (?,?,?,?,?,?,?,?)",
+                       (conv["scope"], role, content, ts, cid, str(model)[:200] if model else None, _att_json(attachments),
+                        str(thinking)[:PENSIERO_MAX] if thinking else None))
         conn().execute("UPDATE conversations SET updated_at=? WHERE id=?", (ts, cid))
 
 
@@ -918,9 +983,11 @@ def _chats_tornano(c, chats):
                 nuove[scope] = conv["id"]
                 create.append(conv["id"])
             cid = nuove[scope]
-        c.execute("INSERT INTO chats (scope, role, content, created_at, conversation_id, model, attachments) VALUES (?,?,?,?,?,?,?)",
+        c.execute("INSERT INTO chats (scope, role, content, created_at, conversation_id, model, attachments, thinking) "
+                  "VALUES (?,?,?,?,?,?,?,?)",
                   (ch.get("scope") or "global", ch.get("role"), str(ch.get("content") or ""), ch.get("created_at") or now_iso(), cid,
-                   str(ch["model"])[:60] if ch.get("model") else None, _att_json(ch.get("attachments"))))
+                   str(ch["model"])[:200] if ch.get("model") else None, _att_json(ch.get("attachments")),
+                   str(ch["thinking"])[:PENSIERO_MAX] if ch.get("thinking") else None))
     return create
 
 
@@ -1042,10 +1109,10 @@ def soft_delete(table, rid):
                 relink.append({"table": t, "col": "course_id", "value": rid, "ids": ids})
         # le conversazioni del tutor dell'esame, con i loro messaggi
         rows += [("conversations", r) for r in list_rows("conversations", "scope=?", (f"course:{rid}",))]
-        chats = [dict(r) for r in c.execute("SELECT scope, role, content, created_at, conversation_id, model, attachments FROM chats "
+        chats = [dict(r) for r in c.execute("SELECT scope, role, content, created_at, conversation_id, model, attachments, thinking FROM chats "
                                             "WHERE scope=? ORDER BY id", (f"course:{rid}",))]
     elif table == "conversations":
-        chats = [dict(r) for r in c.execute("SELECT scope, role, content, created_at, conversation_id, model, attachments FROM chats "
+        chats = [dict(r) for r in c.execute("SELECT scope, role, content, created_at, conversation_id, model, attachments, thinking FROM chats "
                                             "WHERE conversation_id=? ORDER BY id", (rid,))]
     elif table == "topics":
         for t in ("materials", "links", "maps", "cards"):
@@ -1138,6 +1205,10 @@ def soft_delete(table, rid):
         if table == "conversations":
             c.execute("DELETE FROM chats WHERE conversation_id=?", (rid,))
             # i file «Creati dal tutor» restano e ricordano ancora la conversazione: se torna, il collegamento c'è ancora
+    # schede eliminate: chi scriveva [[il loro titolo]] si ricollega a un'altra scheda con lo stesso titolo, se c'è
+    if card_ids:
+        import memoria
+        memoria.sync_mentions(*[r["title"] for t, r in rows if t == "cards"])
     return tid
 
 
@@ -1608,13 +1679,15 @@ EXPORT_TABLES = ["events", "tasks", "goals", "courses", "conversations", "chat_f
 def export_all():
     s = public_settings()
     s.pop("pin_set", None)
+    for k in ("gemini_key", "has_gemini_key", "gemini_key_fine"):   # della chiave di Gemini niente, nemmeno la fine
+        s["ai"].pop(k, None)
     out = {"app": "life-suite", "version": 1, "exported_at": now_iso(), "settings": s}
     for t in EXPORT_TABLES:
         out[t] = list_rows(t)
     # gli allegati di messaggi mai partiti non sono dati di nessuno
     out["chat_files"] = [r for r in out["chat_files"] if r.get("conversation_id")]
     out["daylog"] = [dict(r) for r in conn().execute("SELECT * FROM daylog")]
-    out["chats"] = [dict(r) for r in conn().execute("SELECT scope, role, content, created_at, conversation_id, model, attachments FROM chats ORDER BY id")]
+    out["chats"] = [dict(r) for r in conn().execute("SELECT scope, role, content, created_at, conversation_id, model, attachments, thinking FROM chats ORDER BY id")]
     out["uso"] = [dict(r) for r in conn().execute("SELECT giorno, minuti FROM uso_giorni WHERE minuti > 0 ORDER BY giorno")]
     return out
 
@@ -1656,7 +1729,7 @@ def backup(reason="manuale", keep=()):
 
 
 # le chiavi e il PIN che non devono uscire dal Mac: tolti dai backup scaricati (nell'esportazione non ci sono mai stati)
-SEGRETI = {"ai": ("api_key",), "borsa": ("twelvedata_key",)}
+SEGRETI = {"ai": ("api_key", "gemini_key"), "borsa": ("twelvedata_key",)}
 SEGRETI_INTERI = ("pin_hash", "pin_salt")
 
 
@@ -1772,12 +1845,12 @@ def _import_zip(path, mode="merge"):
         try:
             info = z.getinfo("life-suite.json")
         except KeyError:
-            raise ValueError("L'archivio non contiene life-suite.json: non è un'esportazione della Life Suite")
+            raise ValueError("L'archivio non contiene life-suite.json: non è un'esportazione della Life SuiteU")
         if info.file_size > MAX_ZIP_JSON:
             raise ValueError("life-suite.json è troppo grande")
         dati = json_rigoroso(z.read(info))
         if not isinstance(dati, dict) or dati.get("app") != "life-suite":
-            raise ValueError("Il file non è un export valido della Life Suite")
+            raise ValueError("Il file non è un export valido della Life SuiteU")
         nuove = []
         try:
             for i in voci:
@@ -1863,7 +1936,7 @@ def backup_path(name):
 
 def _read_backup(path):
     """Il contenuto di un backup, copiato in memoria dopo averlo controllato. ValueError se è vuoto, rovinato o non è
-    un database della Life Suite: in quel caso non si ripristina niente."""
+    un database della Life SuiteU: in quel caso non si ripristina niente."""
     try:
         src = sqlite3.connect(path)
         try:
@@ -1906,9 +1979,20 @@ def restore_backup(name):
     return safety
 
 
+def _immagine_scheda_libera(c, r):
+    """Vero se l'immagine indicata da una scheda importata è un percorso valido di data/memoria e nessun'altra scheda la
+    usa. Un file che non c'è (importazione senza le immagini, su un altro Mac) resta indicato: è solo da ricaricare. Quello
+    che non va mai accettato è il file di un'altra scheda, perché eliminando la scheda importata finirebbe nel cestino."""
+    try:
+        mem_path(r["image"])
+    except (ValueError, TypeError):
+        return False
+    return c.execute("SELECT 1 FROM cards WHERE image=? AND id<>? LIMIT 1", (r["image"], str(r["id"]))).fetchone() is None
+
+
 def import_all(data, mode="merge"):
     if not isinstance(data, dict) or data.get("app") != "life-suite":
-        raise ValueError("Il file non è un export valido della Life Suite")
+        raise ValueError("Il file non è un export valido della Life SuiteU")
     backup("prima-di-importare")
     counts = {}
     # tutta l'importazione è una sola scrittura: se una riga è rotta non cambia niente (prima «Sostituisci» aveva già
@@ -1931,6 +2015,10 @@ def import_all(data, mode="merge"):
                     # sembrerebbe un allegato «da inviare» e si potrebbe riusare per un altro messaggio
                     if t == "chat_files" and not _allegato_importabile(r):
                         continue
+                    # l'immagine di una scheda importata deve essere un percorso valido e non di un'altra scheda: se no,
+                    # eliminando la scheda importata il file dell'altra finirebbe nel cestino
+                    if t == "cards" and r.get("image") and not _immagine_scheda_libera(c, r):
+                        r = {**r, "image": ""}
                     insert(t, r, rid=str(r["id"]), keep_ts=True)
             counts[t] = len(rows)
         for r in data.get("daylog") or []:
@@ -1965,14 +2053,21 @@ def import_all(data, mode="merge"):
                 set_setting("widgets", clean_widgets(st["widgets"]))
             except ValueError:
                 pass
+        if isinstance(st.get("studio"), dict):
+            import agenda_ai
+            set_setting("studio", agenda_ai.pulisci_studio(st["studio"]))
         if isinstance(st.get("memoria"), dict):
             import memoria
             set_setting("memoria", memoria.clean_settings(st["memoria"]))
         if isinstance(st.get("ai"), dict):
             ai = get_settings()["ai"]
             # né la chiave né dove mandare i dati (fornitore, indirizzo di Ollama): quelli si scelgono solo qui
-            ai.update({k: v for k, v in st["ai"].items() if k not in ("api_key", "has_api_key", "provider", "ollama_url", "tasks")})
+            ai.update({k: v for k, v in st["ai"].items() if k not in ("api_key", "has_api_key", "provider", "ollama_url", "tasks",
+                                                                      "riserva", "riserve", "gemini_key", "has_gemini_key",
+                                                                      "gemini_key_fine", "gemini_pagamento", "gemini_avviso_visto")})
             if "tasks" in st["ai"]:
-                ai["tasks"] = clean_ai_tasks(st["ai"]["tasks"])
+                # i modelli sì, il fornitore no: dove vanno i dati si sceglie solo qui
+                ai["tasks"] = {t: {k: v for k, v in x.items() if k != "provider"}
+                               for t, x in clean_ai_tasks(st["ai"]["tasks"]).items() if x.get("provider") not in ("ollama", "gemini")}
             set_setting("ai", ai)
     return counts

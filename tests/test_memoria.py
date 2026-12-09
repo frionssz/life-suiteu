@@ -94,6 +94,32 @@ class Schede(unittest.TestCase):
             {"title": "Momento"}, "non un oggetto", {"title": ""}])
         self.assertEqual((len(made), skipped), (2, 2))   # gli elementi che non sono schede si ignorano
 
+    def test_scheda_spostata_porta_le_sue_valutazioni(self):
+        """M14: spostando una scheda in un altro esame le sue valutazioni restavano sul vecchio (il limite delle nuove di
+        oggi, le statistiche e la serie di ogni esame sbagliati)."""
+        altro = db.insert("courses", {"name": "Chimica"})
+        x = memoria.create_card({"course_id": self.c["id"], "title": "Da spostare"})
+        memoria.review(x["id"], 3)
+        day = memoria.study_day()
+        self.assertEqual(memoria._introduced_today(day), {self.c["id"]: 1})
+        memoria.update_card(x["id"], {"course_id": altro["id"]})
+        self.assertEqual(memoria._introduced_today(day), {altro["id"]: 1})
+        self.assertEqual(memoria.stats(self.c["id"])["serie"]["giorni"], 0)
+        self.assertEqual(memoria.stats(altro["id"])["serie"]["giorni"], 1)
+        # senza cambiare esame le valutazioni restano dove sono
+        memoria.update_card(x["id"], {"title": "Spostata"})
+        self.assertEqual(memoria._introduced_today(day), {altro["id"]: 1})
+
+    def test_scheda_sospesa_non_si_valuta(self):
+        """M13: una scheda sospesa si valutava lo stesso (dal Richiamo di un palazzo)."""
+        x = memoria.create_card({"course_id": self.c["id"], "title": "Sospesa"})
+        memoria.update_card(x["id"], {"suspended": True})
+        with self.assertRaises(ValueError):
+            memoria.review(x["id"], 3)
+        self.assertEqual(db.conn().execute("SELECT COUNT(*) FROM card_reviews").fetchone()[0], 0)
+        memoria.update_card(x["id"], {"suspended": False})
+        memoria.review(x["id"], 3)
+
     def test_sessione_e_limite_delle_nuove(self):
         db.set_setting("memoria", {"nuove_al_giorno": 3})
         for i in range(5):
@@ -383,6 +409,32 @@ class CestinoDelleSchede(unittest.TestCase):
         self.assertEqual([x["id"] for x in memoria.links_of(Z["id"])["uscenti"]], [A["id"]])
         db.soft_delete("cards", A["id"])
         self.assertEqual([x["id"] for x in memoria.links_of(Z["id"])["uscenti"]], [B["id"]])
+
+    def test_titolo_doppio_eliminando_un_esame_intero(self):
+        """M9 con tanti titoli (un esame con più di 20 schede): chi citava [[Foo]] si ricollega all'altra «Foo»."""
+        g = db.insert("courses", {"name": "Chimica"})
+        A = self.nuova("Foo")
+        for i in range(25):
+            self.nuova(f"Altra {i}")
+        B = self.nuova("Foo", corso=g)
+        Z = self.nuova("Z", corso=self.f, content="vedi [[Foo]]")
+        db.conn().execute("UPDATE cards SET created_at='2020-01-01T00:00:00' WHERE id=?", (A["id"],))   # A è la prima, senza dubbi
+        memoria.sync_links(Z["id"])
+        self.assertEqual([x["id"] for x in memoria.links_of(Z["id"])["uscenti"]], [A["id"]])
+        db.soft_delete("courses", self.a["id"])
+        self.assertEqual([x["id"] for x in memoria.links_of(Z["id"])["uscenti"]], [B["id"]])
+
+    def test_immagine_importata_propria_o_non_valida(self):
+        """X4: la scheda che torna con la sua immagine (re-importazione) la tiene; un percorso fuori da data/memoria no."""
+        x = self.nuova("Mia")
+        PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+        rel = memoria.set_image(x["id"], PNG, ("png", "image/png"))[0]["image"]
+        db.import_all({"app": "life-suite", "cards": [{"id": x["id"], "course_id": self.a["id"], "title": "Mia", "image": rel},
+                                                     {"id": "cattiva1", "course_id": self.a["id"], "title": "Cattiva", "image": "../../x.png"}]})
+        self.assertEqual(db.get_row("cards", x["id"])["image"], rel)
+        self.assertEqual(db.get_row("cards", "cattiva1")["image"], "")
+        db.soft_delete("cards", "cattiva1")
+        self.assertTrue(os.path.isfile(db.mem_path(rel)))
 
     def test_immagine_importata_che_punta_a_un_altra_scheda(self):
         """[BUG] una scheda importata («Unisci») può indicare il file dell'immagine di un'altra scheda: eliminandola, il

@@ -1,4 +1,4 @@
-# Life Suite: istruzioni per Claude Code
+# Life SuiteU: istruzioni per Claude Code
 
 Web app personale di Francesco (studente di ingegneria al Politecnico di Torino) per organizzare giornata, agenda e studio, con un tutor AI per ogni esame. Gira interamente in locale sul Mac. Interfaccia e commenti in **italiano**.
 
@@ -18,6 +18,7 @@ Web app personale di Francesco (studente di ingegneria al Politecnico di Torino)
 6. **Niente dipendenze nuove senza chiedere.** Il server usa solo la libreria standard di Python (più `anthropic` e `certifi`). Il frontend è JavaScript senza framework. Le librerie esterne stanno in `static/vendor/` (offline, niente CDN) con il loro file di licenza e una riga in `static/vendor/LEGGIMI.md`, e si caricano solo quando servono.
 7. **Non rompere quello che esiste**: i quattro laboratori (circuiti, molecole, fisica, codice), i blocchi del tutor (```grafico, ```svg, ```circuito, ```molecola, ```fisica, blocchi di codice), quiz, flashcard, PDF.
 8. **Documentazione**: se cambi il funzionamento, aggiorna `LEGGIMI.md` e la guida `../Come-funziona-la-Life-Suite.md`.
+9. **Il nome**: quello che si legge è «Life SuiteU» (S e U maiuscole, nessuno spazio). I nomi tecnici restano `life-suite` (database, cartelle, `"app": "life-suite"` e `life-suite.json` nei backup, `local.life-suite`, `life-suite/fisica`, file scaricati, `LifeSuite/1.0`, il file della guida): `tests/test_nome.py` controlla sia che il nome vecchio non torni nei testi, sia che quelli tecnici non cambino.
 
 ## Git (dal 3 dicembre 2026)
 
@@ -33,7 +34,8 @@ Web app personale di Francesco (studente di ingegneria al Politecnico di Torino)
 ```
 server.py       server HTTP (libreria standard), PIN e sessioni, API, meteo, file
 db.py           SQLite: SCHEMA, MIGRATIONS, JSON_COLS, FEATURES (funzioni per esame), cestino, backup, export/import
-ai.py           Claude Code (piano Pro), API Anthropic, Ollama; prompt di assistente e tutor (course_context, *_protocol)
+ai.py           Claude Code (piano Pro), API Anthropic, Ollama, Gemini; prompt di assistente e tutor (course_context, *_protocol)
+gemini.py       Google Gemini con la chiave API dell'utente (solo dal server, chiave mai alla pagina né nei backup)
 pdf.py          PDF con Chrome senza interfaccia (dispense, guide)
 coderun.py      Laboratorio codice lato server (input di Python, esecuzione C/C++ solo da localhost)
 strumenti/      script di servizio (es. crea-guida-codice.py)
@@ -51,7 +53,7 @@ data/           DATI VERI: non toccare
 - **Salvataggi nei materiali**: i file creati nei laboratori (`.circuito.svg`, `.molecola.svg`, `.fisica.json`, codice) portano dentro la loro descrizione e si riaprono nel laboratorio; al tutor arriva la descrizione (`lab_text` in `ai.py`), non il file grezzo.
 - **Stile**: variabili CSS in `app.css`, tema chiaro e scuro, stile icone Opaco o Vetro (`.sb-ic`, `[data-sbar]`), divisori trascinabili con `split.js`. Deve funzionare anche sul telefono.
 - **Cancellazioni**: passano sempre dal cestino dell'app (tabella `trash`, file in `data/trash-files/`).
-- **Sicurezza**: di base il server ascolta solo su 127.0.0.1; con «Accesso dalla rete» acceso (`security.lan`, vale dal riavvio) anche sulla rete, e da lì si entra solo con il PIN. L'API risponde solo alle pagine della Life Suite (controlli su Host, Origin e Sec-Fetch-Site) e i file dei materiali stanno sempre dentro `data/uploads` (`db.upload_path`). Tutto quello che arriva da AI, importazioni o API si mostra con `esc()`, i link con `safeUrl()`, i colori con `safeColor()`. L'esecuzione di codice C/C++ è permessa solo da localhost, in una sandbox che non lascia avviare altri programmi.
+- **Sicurezza**: di base il server ascolta solo su 127.0.0.1; con «Accesso dalla rete» acceso (`security.lan`, vale dal riavvio) anche sulla rete, e da lì si entra solo con il PIN. L'API risponde solo alle pagine della Life SuiteU (controlli su Host, Origin e Sec-Fetch-Site) e i file dei materiali stanno sempre dentro `data/uploads` (`db.upload_path`). Tutto quello che arriva da AI, importazioni o API si mostra con `esc()`, i link con `safeUrl()`, i colori con `safeColor()`. L'esecuzione di codice C/C++ è permessa solo da localhost, in una sandbox che non lascia avviare altri programmi.
 - **Scritture nel database**: sempre dentro `with db.tx():` (tutto o niente; annidabile), mai `commit()` a mano.
 
 ## Prove

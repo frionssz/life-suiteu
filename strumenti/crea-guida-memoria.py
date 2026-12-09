@@ -1,7 +1,7 @@
 """Rigenera la guida in PDF della Memoria (static/docs/guida-memoria.pdf): schede, ripasso, collegamenti, palazzi.
 
 La sorgente è static/docs/guida-memoria.html. Come per la guida del Laboratorio codice (crea-guida-codice.py, di cui
-usa la lettura dei segnalibri): avvia per un momento un server della Life Suite su 127.0.0.1 (porta 8799, o PORT) con
+usa la lettura dei segnalibri): avvia per un momento un server della Life SuiteU su 127.0.0.1 (porta 8799, o PORT) con
 una cartella dati temporanea, vuota e poi cancellata (i dati veri non si toccano), fa stampare la pagina a Chrome con
 pdf.py, legge dai segnalibri del PDF la pagina di ogni sezione, scrive i numeri nell'indice della sorgente e ristampa.
 

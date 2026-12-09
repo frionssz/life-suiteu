@@ -1,7 +1,7 @@
 // ============ PYTHON NEL BROWSER (Web Worker del Laboratorio codice) ============
 // Pyodide (static/vendor/pyodide: Python 3.14 compilato per il browser, con numpy e matplotlib) gira qui, in un thread a
 // parte: la pagina non si blocca e Python non può toccare niente del computer (solo un disco finto in memoria).
-// Quando il programma chiede un valore (input()), questo worker si ferma su una richiesta al server della Life Suite
+// Quando il programma chiede un valore (input()), questo worker si ferma su una richiesta al server della Life SuiteU
 // che aspetta la riga scritta nella console (coderun.py fa solo da passacarte). Ferma: se il programma aspetta l'input,
 // la richiesta torna con «stop» e Python riceve KeyboardInterrupt; se sta calcolando, la pagina chiude il worker.
 //
@@ -10,7 +10,7 @@
 import { loadPyodide } from '/vendor/pyodide/pyodide.mjs';
 
 const BASE = new URL('/vendor/pyodide/', self.location.href).href;   // assoluto: Pyodide non accetta una base relativa
-// i pacchetti copiati nella Life Suite: gli altri non ci sono (import → ModuleNotFoundError, con un consiglio)
+// i pacchetti copiati nella Life SuiteU: gli altri non ci sono (import → ModuleNotFoundError, con un consiglio)
 const INCLUSI = new Set(['numpy', 'matplotlib', 'contourpy', 'cycler', 'fonttools', 'kiwisolver', 'packaging', 'pillow', 'pyparsing', 'python-dateutil', 'pytz', 'six']);
 const ATTESA = 10 * 60 * 1000;   // dieci minuti senza input: il programma si ferma
 const post = m => self.postMessage(m);
@@ -128,7 +128,7 @@ function aspettaRiga(t0) {
       x.open('POST', `/api/code/stdin/${run.id}/wait`, false);
       x.setRequestHeader('Content-Type', 'application/json');
       x.send('{}');
-      if (x.status !== 200) throw new Error(x.status === 401 ? 'la Life Suite si è bloccata (PIN)' : 'errore ' + x.status);
+      if (x.status !== 200) throw new Error(x.status === 401 ? 'la Life SuiteU si è bloccata (PIN)' : 'errore ' + x.status);
       r = JSON.parse(x.responseText);
     } catch (e) {
       post({ t: 'sys', s: `L'input non arriva: ${e.message}. Il programma riceve la fine dell'input.` });

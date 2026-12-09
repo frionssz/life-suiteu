@@ -5,8 +5,8 @@
 // Lo scorrimento della pagina non fa partire la modifica: la pressione si annulla appena il dito si muove o la pagina
 // scorre. Anche in modifica uno scorrimento veloce fa scorrere la pagina: un widget si trascina se il dito resta fermo
 // un attimo (come sull'iPhone) o subito con il mouse.
-import { $, $$, esc, I, toast } from './util.js';
-import { TIPI, NOME_MISURA, MISURE, layout, salvaLayout, togliConAnnulla, apriOpzioni, misureDi, giaPresente, aggiungi, anteprima, tipoSchermo, usabile, menoHTML } from './widgets.js';
+import { $, $$, esc, I, toast, isolaSchermata } from './util.js';
+import { TIPI, NOME_MISURA, MISURE, layout, salvaLayout, sincronizzaLayout, togliConAnnulla, apriOpzioni, misureDi, giaPresente, aggiungi, anteprima, tipoSchermo, usabile, menoHTML } from './widgets.js';
 
 let modifica = false, vista = null, ridisegna = () => { };
 let premuto = null;      // { x, y, pid, tipo, el, id, lunga, timer, armato }
@@ -34,6 +34,8 @@ export function entra() {
   $$('.wg[data-wid]', grid).forEach(el => { if (!$('.wg-minus', el)) el.insertAdjacentHTML('afterbegin', menoHTML(el.dataset.wtipo)); });
   $('.wg-foot', vista)?.remove();
   grid.insertAdjacentHTML('beforebegin', barraHTML());
+  // W5: si parte dal layout che c'è sul server: se un'altra scheda o un altro dispositivo lo ha cambiato, la griglia si aggiorna
+  sincronizzaLayout().then(cambiato => { if (cambiato) toast('Il layout era stato cambiato da un altro dispositivo: ho caricato quello nuovo'); });
 }
 export function esci() {
   if (!modifica) return;
@@ -214,6 +216,7 @@ export function apriFoglio() {
   wrap.className = 'wsheet-wrap';
   wrap.innerHTML = `<div class="wsheet glass" role="dialog" aria-modal="true" aria-label="Aggiungi un widget"><div class="wsheet-grab"></div><div class="wsheet-in"></div></div>`;
   document.body.appendChild(wrap);
+  isolaSchermata(wrap);
   foglio = wrap;
   const box = $('.wsheet-in', wrap);
   const elenco = () => {

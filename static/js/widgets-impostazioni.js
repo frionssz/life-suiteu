@@ -19,7 +19,7 @@ export function widgetPane() {
   const k = kSel || (kSel = tipoSchermo()), lista = layout(k), ignoti = layoutSalvato(k).filter(w => !usabile(w.tipo)).length;
   const salvato = Array.isArray(S_widgets()?.[k]);
   return `<div class="wset" data-wset>
-    ${salvabile() ? '' : '<div class="note">Il layout dei widget si potrà salvare dopo il riavvio del server della Life Suite. Per ora la Suite mostra quello predefinito.</div>'}
+    ${salvabile() ? '' : '<div class="note">Il layout dei widget si potrà salvare dopo il riavvio del server della Life SuiteU. Per ora la Suite mostra quello predefinito.</div>'}
     <div class="wset-top"><div class="seg" data-wk>${[['mac', 'Mac'], ['telefono', 'Telefono']].map(([v, l]) => `<button type="button" data-v="${v}" class="${v === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <span class="muted" style="font-size:12.5px">${k === 'mac' ? 'Computer e tablet: 6 colonne (4 in una finestra stretta)' : 'Telefono: due colonne di quadrati'}${salvato ? '' : ' · layout predefinito'}</span></div>
     <div class="wset-map ${k}" style="--mc:${k === 'mac' ? 6 : 2}">${lista.map(w => {

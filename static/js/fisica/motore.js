@@ -199,7 +199,7 @@ export const velTratto = (s, i, tau) => s.v[i] + s.a[i] * tau;
 // ---------------------------------------------------------------- campionamento
 // Il moto in n+1 istanti, per i grafici, le scale dei vettori (il massimo di forze, velocità e accelerazioni su tutto
 // il moto, così le frecce non cambiano scala mentre la scena si muove) e l'ingombro del disegno
-export function campiona(moto, n = 480) {
+export function campiona(moto, n = moto.campioni || 480) {  // campioni: più punti per le scene con oscillazioni rapide (F14)
   const T = moto.T > 0 ? moto.T : 0, ts = [], stati = [];
   const tempi = new Set();
   for (let i = 0; i <= n; i++) tempi.add(T * i / n);

@@ -9,7 +9,7 @@
 // Pulsanti che funzionano ovunque (ascoltatore in fondo): [data-pal-new], [data-pal-open], [data-pal-walk],
 // [data-pal-recall] (con data-pal-solo="1": solo le postazioni da ripassare oggi)
 import { S, api, courseColor, restoreTrash } from './store.js';
-import { $, $$, esc, I, mathText, katexReady, modal, toast, confirmBox } from './util.js';
+import { $, $$, esc, I, mathText, katexReady, modal, toast, confirmBox, isolaSchermata } from './util.js';
 import { memOn, refreshMemoria, pickCard, cardEditor, openCard, fmtIvl, cardQ, cardA, emptyAnswer, RATE, I_PALACE } from './memoria.js';
 import { hydrate } from './visual.js';
 
@@ -141,6 +141,7 @@ async function apriPalazzo(pid) {   // (la schermata del PIN chiude le finestre 
   wrap.innerHTML = `<div class="pz" role="dialog" aria-modal="true" aria-label="Palazzo della memoria"><div class="pz-top"></div><div class="pz-body">
     <aside class="pz-rooms" aria-label="Stanze"></aside><main class="pz-main"></main><aside class="pz-side" aria-label="Postazioni"></aside></div></div>`;
   document.body.appendChild(wrap);
+  isolaSchermata(wrap);
   editing = wrap;
   const room = () => st.p.rooms.find(r => r.id === st.room) || st.p.rooms[0];
   const locus = () => room()?.loci.find(l => l.id === st.locus) || null;
@@ -315,6 +316,11 @@ async function apriPalazzo(pid) {   // (la schermata del PIN chiude le finestre 
   wrap.addEventListener('pointerdown', e => {
     const pin = e.target.closest('[data-pz-pin]'), stage = e.target.closest('[data-pz-stage]');
     if (!stage || e.button > 0) return;
+    // I16: preventDefault toglie al campo in cui stai scrivendo il modo di «uscire»: il nome (o il testo dell'immagine
+    // vivida) si salverebbe tardi, sulla postazione sbagliata, o si perderebbe. Prima si esce dal campo (il salvataggio
+    // parte subito, con la postazione di adesso), poi si cambia postazione
+    const campo = document.activeElement;
+    if (campo && wrap.contains(campo) && campo.matches('input, textarea, select')) campo.blur();
     e.preventDefault();
     drag = { pin, stage, id: e.pointerId, x0: e.clientX, y0: e.clientY, moved: false };
     try { (pin || stage).setPointerCapture(e.pointerId); } catch { }
@@ -351,6 +357,11 @@ async function apriPalazzo(pid) {   // (la schermata del PIN chiude le finestre 
 
 // «Chiedi al tutor»: un'immagine vivida a parole e un disegno; la salvi tu (Usa questa) o la scarti
 async function askVivid(lid, box, done) {
+  if (box.dataset.busy) return;        // I15: un doppio clic non fa due chiamate all'AI
+  box.dataset.busy = '1';
+  try { await askVividInner(lid, box, done); } finally { delete box.dataset.busy; }
+}
+async function askVividInner(lid, box, done) {
   box.innerHTML = '<div class="sk-sg-wait"><span class="sk-dots"><i></i><i></i><i></i></span>Il tutor immagina la scena…</div>';
   let r;
   try { r = await api('memoria/vivido', { method: 'POST', body: { locus_id: lid } }); }
@@ -383,8 +394,10 @@ export async function startWalk(pid, o = {}) {
 async function apriPasseggiata(pid, { mode = 'walk', solo = false } = {}) {
   let data;
   try { data = await api(`memoria/palazzi/${encodeURIComponent(pid)}/passeggiata${solo && mode === 'recall' ? '?solo=1' : ''}`); } catch (e) { return toast(e.message, 'err'); }
-  let steps = mode === 'recall' ? data.steps.filter(s => s.card) : data.steps;
-  if (!steps.length) return toast(mode === 'recall' ? (solo ? 'Niente da ripassare in questo palazzo oggi ✓' : 'Collega prima delle schede alle postazioni') : 'Il palazzo non ha ancora postazioni');
+  // M13: nel Richiamo le schede sospese non si valutano (la passeggiata le mostra, sono solo da guardare)
+  const sospese = mode === 'recall' ? data.steps.filter(s => s.card?.suspended).length : 0;
+  let steps = mode === 'recall' ? data.steps.filter(s => s.card && !s.card.suspended) : data.steps;
+  if (!steps.length) return toast(mode === 'recall' ? (solo ? 'Niente da ripassare in questo palazzo oggi ✓' : sospese ? 'Le schede di questo palazzo sono sospese: riattivale per ripassarle' : 'Collega prima delle schede alle postazioni') : 'Il palazzo non ha ancora postazioni');
   await katexReady();
   const rooms = [...new Map(data.steps.map(s => [s.room.id, s.room])).values()];
   const lociOf = rid => data.steps.filter(s => s.room.id === rid);
@@ -397,6 +410,7 @@ async function apriPasseggiata(pid, { mode = 'walk', solo = false } = {}) {
     <div class="rv-prog" aria-hidden="true"><i></i></div>
     <div class="pzg-body"><div class="pzg-view" data-g-view style="--c:${colorOf(data.palace)}"><div class="pzg-img" data-g-img></div></div><div class="pzg-panel" data-g-panel></div></div></div>`;
   document.body.appendChild(wrap);
+  isolaSchermata(wrap);
   walking = wrap;
   const G = { i: 0, open: false, busy: false, hist: [], counts: { 1: 0, 2: 0, 3: 0, 4: 0 }, done: 0, ended: false, curRoom: null };
   const view = $('[data-g-view]', wrap), box = $('[data-g-img]', wrap), panel = $('[data-g-panel]', wrap);

@@ -1,6 +1,6 @@
 """Rigenera la guida in PDF del Laboratorio codice (static/docs/guida-laboratorio-codice.pdf).
 
-La sorgente è static/docs/guida-laboratorio-codice.html. Lo script avvia per un momento un server della Life Suite
+La sorgente è static/docs/guida-laboratorio-codice.html. Lo script avvia per un momento un server della Life SuiteU
 su 127.0.0.1 (porta 8799, o PORT) con una cartella dati temporanea, vuota e poi cancellata: i dati veri non si toccano.
 Fa stampare la pagina a Chrome con pdf.py, legge dai segnalibri del PDF la pagina di ogni sezione, scrive i numeri
 nell'indice della sorgente e ristampa. Alla fine controlla che i numeri usati dall'app (GUIDA_PAG in
@@ -101,7 +101,7 @@ def stampa(html):
 
 
 def main():
-    # il server della Life Suite solo per Chrome, con una cartella dati temporanea (LS_DATA_DIR prima di importare db)
+    # il server della Life SuiteU solo per Chrome, con una cartella dati temporanea (LS_DATA_DIR prima di importare db)
     tmp = tempfile.mkdtemp(prefix="ls-guida-")
     os.environ["LS_DATA_DIR"] = tmp
     os.environ.setdefault("PORT", "8799")

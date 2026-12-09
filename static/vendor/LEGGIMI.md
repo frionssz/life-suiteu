@@ -1,6 +1,6 @@
 # Librerie esterne
 
-Copiate qui così la Life Suite funziona anche senza internet. Scaricate da cdn.jsdelivr.net il 25/11/2026.
+Copiate qui così la Life SuiteU funziona anche senza internet. Scaricate da cdn.jsdelivr.net il 25/11/2026.
 
 | Cartella / file | Libreria | Versione | Licenza | A cosa serve |
 | --- | --- | --- | --- | --- |

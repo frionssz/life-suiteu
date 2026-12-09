@@ -1,4 +1,4 @@
-"""Lancia tutte le prove della Life Suite e stampa un riepilogo chiaro.
+"""Lancia tutte le prove della Life SuiteU e stampa un riepilogo chiaro.
 
     .venv/bin/python tests/esegui.py              tutte le prove
     .venv/bin/python tests/esegui.py db server    solo alcune (test_db.py, test_server.py…)
@@ -13,10 +13,10 @@ QUI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, QUI)
 import aiuti  # noqa: E402  (prima di tutto: imposta la cartella dei dati di prova)
 
-ORDINE = ["db", "conversazioni", "modelli", "allegati", "memoria", "palazzi", "widget", "borsa", "ai", "coderun", "pdf", "server", "sicurezza", "frontend", "interfaccia"]
+ORDINE = ["db", "conversazioni", "modelli", "fornitori", "gemini", "allegati", "memoria", "palazzi", "widget", "borsa", "ai", "agenda_ai", "coderun", "pdf", "server", "sicurezza", "nome", "frontend", "interfaccia"]
 CON_CHROME = {"frontend", "interfaccia"}
-NOMI = {"db": "Database", "conversazioni": "Cronologia delle chat", "modelli": "Modello per attività", "allegati": "Allegati della chat", "memoria": "Ripasso (memoria.py)", "palazzi": "Palazzi della memoria", "widget": "Suite a widget", "borsa": "Borsa (fonte finta)", "ai": "AI (fornitori finti)", "coderun": "Laboratorio codice (server)",
-        "pdf": "Dispense PDF", "server": "API del server", "sicurezza": "Sicurezza", "frontend": "Calcoli del frontend (Chrome)",
+NOMI = {"db": "Database", "conversazioni": "Cronologia delle chat", "modelli": "Modello per attività", "fornitori": "Claude e modelli locali", "gemini": "Google Gemini (finto)", "allegati": "Allegati della chat", "memoria": "Ripasso (memoria.py)", "palazzi": "Palazzi della memoria", "widget": "Suite a widget", "borsa": "Borsa (fonte finta)", "ai": "AI (fornitori finti)", "agenda_ai": "Agenda per tutor e assistente", "coderun": "Laboratorio codice (server)",
+        "pdf": "Dispense PDF", "server": "API del server", "sicurezza": "Sicurezza", "nome": "Nome dell'app", "frontend": "Calcoli del frontend (Chrome)",
         "interfaccia": "Interfaccia (Chrome)"}
 
 
@@ -94,7 +94,7 @@ def main(argv):
     veloce = "--veloce" in argv
     scelti = [a.replace("test_", "").replace(".py", "") for a in argv if not a.startswith("--")] or ORDINE
     moduli = [m for m in ORDINE if m in scelti and not (veloce and m in CON_CHROME)]
-    print("\n  Prove della Life Suite · copia di prova sulla porta", aiuti.PORTA, "· dati finti · nessuna AI vera\n")
+    print("\n  Prove della Life SuiteU · copia di prova sulla porta", aiuti.PORTA, "· dati finti · nessuna AI vera\n")
     totale, t0, per_modulo = Risultato(), time.time(), []
     for m in moduli:
         r = Risultato()

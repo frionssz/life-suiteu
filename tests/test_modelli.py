@@ -41,9 +41,10 @@ class Risolvi(unittest.TestCase):
         self.assertEqual(ai.resolve("tutor", {"model": "fable"}, {"provider": "anthropic"})["model"], "fable")
         self.assertEqual(ai.resolve("tutor", {"model": "fable"}, {"provider": "claude_code"})["model"], "opus")
 
-    def test_ollama_un_solo_modello_senza_sforzo(self):
+    def test_ollama_predefinito_e_scelte_di_claude_senza_fornitore(self):
+        # con Ollama come fornitore predefinito, una scelta di Claude senza fornitore (come quelle salvate prima) non conta
         r = ai.resolve("dispensa", {"model": "opus", "effort": "high"}, {"provider": "ollama", "ollama_model": "llama3.1"})
-        self.assertEqual((r["model"], r["effort"], r["label"]), ("llama3.1", None, "llama3.1"))
+        self.assertEqual((r["provider"], r["model"], r["effort"], r["label"]), ("ollama", "llama3.1", None, "Llama 3.1 (locale)"))
 
     def test_pulizia_delle_scelte(self):
         v = db.clean_ai_tasks({"tutor": {"model": "opus", "effort": "x", "altro": 1}, "boh": {"model": "opus"}, "quiz": "opus",
@@ -172,7 +173,7 @@ class DalServer(unittest.TestCase):
         t = {x["id"]: x for x in m["tasks"]}
         self.assertEqual(set(t), set(PREDEFINITI))
         self.assertEqual((t["mappe"]["model"], t["mappe"]["effort"]), ("opus", "high"))
-        self.assertEqual(t["mappe"]["default"], {"model": "sonnet", "effort": "low"})
+        self.assertEqual(t["mappe"]["default"], {"provider": "claude_code", "model": "sonnet", "effort": "low"})
         self.assertEqual(t["quiz"]["label_now"], "Sonnet · medio")
         self.assertEqual(self.s.get("/api/ai/status").json["model"], "Sonnet · medio")
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Life Suite - server locale.
+"""Life SuiteU - server locale.
 
 Avvio:  ./avvia.command   (oppure: .venv/bin/python server.py)
 Apri:   http://localhost:8790
@@ -8,9 +8,11 @@ import atexit, email.utils, hashlib, hmac, ipaddress, json, math, mimetypes, os,
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from http.cookies import SimpleCookie
 
+import agenda_ai
 import ai
 import coderun
 import db
+import gemini
 import memoria
 import borsa
 import palazzi
@@ -131,6 +133,14 @@ def geocode(q):
              "lat": r["latitude"], "lon": r["longitude"]} for r in res]
 
 
+# limiti di frequenza dalla pagina (X3): dagli altri siti le rotte sono già chiuse; questi servono contro un errore
+# dell'interfaccia (un ciclo, un doppio clic) o un dispositivo con il PIN che moltiplica le chiamate a chi paga o a Open-Meteo
+LIM_GEOCODE = borsa.Limite(30, 60)             # ricerca della città
+LIM_METEO_FORZATO = borsa.Limite(6, 60)        # «aggiorna» del meteo (senza «aggiorna» risponde la memoria)
+LIM_AI_MEMORIA = borsa.Limite(12, 60)          # «Suggerisci collegamenti» e immagine vivida: al minuto…
+AI_MEMORIA_INSIEME = threading.BoundedSemaphore(2)   # …e al massimo due insieme
+
+
 # il meteo di un'altra città (widget Meteo con la sua città): coordinate arrotondate, al massimo 6 città in memoria,
 # 15 minuti ciascuna. Solo Open-Meteo, solo numeri: il server non chiama altri indirizzi
 _WX_CITTA, _WX_LOCK = {}, threading.Lock()
@@ -210,9 +220,9 @@ class Interrupted(ValueError):
     """Il corpo della richiesta è arrivato a metà (connessione interrotta): risposta 400, niente salvato."""
 
 
-# i nomi con cui si può aprire la Life Suite: localhost, un indirizzo IP (quello del Mac nella rete di casa), il nome
+# i nomi con cui si può aprire la Life SuiteU: localhost, un indirizzo IP (quello del Mac nella rete di casa), il nome
 # Bonjour del Mac (…​.local). Un nome di dominio qualsiasi no: un sito che fa puntare il suo nome a 127.0.0.1
-# (DNS rebinding) leggerebbe i dati come se fosse la Life Suite stessa
+# (DNS rebinding) leggerebbe i dati come se fosse la Life SuiteU stessa
 def host_name_ok(host):
     try:
         name = urllib.parse.urlsplit("//" + (host or "")).hostname or ""
@@ -376,7 +386,7 @@ class Handler(BaseHTTPRequestHandler):
     def code_local(self):
         return is_local(self.ip) and self.host_local()
 
-    # la richiesta viene da una pagina della Life Suite stessa, non da un altro sito aperto nel browser (né da un'altra
+    # la richiesta viene da una pagina della Life SuiteU stessa, non da un altro sito aperto nel browser (né da un'altra
     # porta di localhost). I browser mandano Sec-Fetch-Site (e Origin sulle richieste che modificano); un programma
     # sul Mac (o le prove) può non mandarli: in quel caso decide il PIN, come sempre
     def same_origin(self):
@@ -389,10 +399,10 @@ class Handler(BaseHTTPRequestHandler):
         return origin != "null" and urllib.parse.urlparse(origin).netloc.lower() == (self.headers.get("Host") or "").lower()
 
     # eseguire C, C++ e Octave: solo da questo computer (indirizzo vero di loopback e nome localhost), dalla pagina della
-    # Life Suite (Origin uguale, X-LS-Code e JSON: da un altro sito servirebbe un preflight, che il server non concede)
+    # Life SuiteU (Origin uguale, X-LS-Code e JSON: da un altro sito servirebbe un preflight, che il server non concede)
     def code_gate(self):
         if not self.code_local():
-            return "C e C++ si eseguono solo dal computer dove gira la Life Suite, non dal telefono o da un altro dispositivo."
+            return "C e C++ si eseguono solo dal computer dove gira la Life SuiteU, non dal telefono o da un altro dispositivo."
         origin = self.headers.get("Origin") or ""
         if not origin or urllib.parse.urlparse(origin).netloc.lower() != (self.headers.get("Host") or "").lower():
             return "Richiesta non permessa"
@@ -402,7 +412,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def deny(self):
         if not pin_set() and not is_local(self.ip):
-            return self.err(403, "Per usare la Life Suite da un altro dispositivo imposta prima un PIN dal Mac.",
+            return self.err(403, "Per usare la Life SuiteU da un altro dispositivo imposta prima un PIN dal Mac.",
                             {"code": "pin_required_for_lan"})
         return self.err(401, "Bloccata", {"code": "locked"})
 
@@ -413,7 +423,7 @@ class Handler(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in qs.items()}
         if not host_name_ok(self.headers.get("Host")):
             self.close_connection = True
-            return self.err(403, "Indirizzo non riconosciuto: apri la Life Suite da http://localhost:%d "
+            return self.err(403, "Indirizzo non riconosciuto: apri la Life SuiteU da http://localhost:%d "
                                  "o dall'indirizzo IP del Mac" % PORT)
         if path.startswith("/_print/") and method == "GET":
             return self.print_page(path[len("/_print/"):])
@@ -421,7 +431,7 @@ class Handler(BaseHTTPRequestHandler):
             if method != "GET":
                 return self.err(405, "Metodo non consentito")
             return self.static(path)
-        # l'API risponde solo alle pagine della Life Suite: un altro sito aperto nel browser non può né scrivere né leggere
+        # l'API risponde solo alle pagine della Life SuiteU: un altro sito aperto nel browser non può né scrivere né leggere
         if not self.same_origin():
             self.close_connection = True
             return self.err(403, "Richiesta non permessa (arriva da un altro sito)")
@@ -449,7 +459,7 @@ class Handler(BaseHTTPRequestHandler):
             traceback.print_exc()
             self.close_connection = True
             try:
-                self.err(500, f"Errore del server: {e}")
+                self.err(500, gemini.senza_chiave(f"Errore del server: {e}"))
             except OSError:
                 pass
 
@@ -559,8 +569,78 @@ class Handler(BaseHTTPRequestHandler):
             out["memoria"] = memoria.summary()
             return self.send_json(200, out)
 
+        # le proposte «evento» dell'AI controllate contro l'agenda e tra loro, con il primo spazio libero (agenda_ai)
+        if head == "agenda" and len(parts) == 2 and parts[1] == "controlla" and method == "POST":
+            b = self.body_json(limit=256 * 1024)
+            azioni = b.get("azioni") if isinstance(b, dict) else None
+            if not isinstance(azioni, list) or len(azioni) > 100:
+                return self.err(400, "Servono le azioni da controllare (al massimo 100)")
+            pulite = []
+            for k, a in enumerate(azioni):
+                a = a if isinstance(a, dict) else {}
+                pulite.append({f: str(a[f]) for f in ("type", "title", "date", "start", "end", "category", "course")
+                               if isinstance(a.get(f), (str, int, float))} | {"i": a.get("i", k) if isinstance(a.get("i"), int) else k})
+            r = agenda_ai.controlla(pulite, db.list_rows("events"), db.get_settings().get("studio"), db.list_rows("courses"))
+            return self.send_json(200, {"risultati": r})
+
+        # «Ripianifica lo studio» (Agenda): l'anteprima calcolata da agenda_ai.ripianifica, poi «applica» sposta gli eventi
+        # tutti insieme. Ogni spostamento porta l'orario di prima: se nel frattempo l'evento è cambiato o non c'è più, si
+        # salta. «Annulla» è lo stesso «applica» con prima e dopo scambiati.
+        if head == "agenda" and parts[1:] == ["ripianifica"] and method == "POST":
+            b = self.body_json(limit=4096)
+            r = agenda_ai.ripianifica(db.list_rows("events"), db.get_settings().get("studio"), db.list_rows("courses"),
+                                      includi_passate=bool(isinstance(b, dict) and b.get("includi_passate") is True))
+            return self.send_json(200, r)
+        if head == "agenda" and parts[1:] == ["ripianifica", "applica"] and method == "POST":
+            b = self.body_json(limit=512 * 1024)
+            sp = b.get("spostamenti") if isinstance(b, dict) else None
+            if not isinstance(sp, list) or not sp or len(sp) > 500:
+                return self.err(400, "Servono gli spostamenti da applicare (al massimo 500)")
+            data_ok = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+            ora_ok = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+            def orario(o):
+                if not (isinstance(o, dict) and data_ok.match(str(o.get("date") or ""))
+                        and ora_ok.match(str(o.get("start") or "")) and ora_ok.match(str(o.get("end") or ""))):
+                    raise ValueError("Orario non valido")
+                return {"date": o["date"], "start": o["start"], "end": o["end"]}
+            fatti, saltati = [], []
+            try:
+                with db.tx():
+                    for x in sp:
+                        if not isinstance(x, dict):
+                            raise ValueError("Spostamento non valido")
+                        prima, dopo = orario(x.get("prima")), orario(x.get("dopo"))
+                        e = db.get_row("events", str(x.get("id") or ""))
+                        if not e or {k: e.get(k) or "" for k in ("date", "start", "end")} != prima:
+                            saltati.append(str(x.get("id") or ""))
+                            continue
+                        fatti.append(db.update("events", e["id"], dopo))
+            except ValueError as e:
+                return self.err(400, str(e))
+            return self.send_json(200, {"events": fatti, "saltati": saltati})
+
+        if head == "widgets" and method == "GET":
+            # il layout e le sue revisioni (la pagina lo rilegge entrando in modifica: W5)
+            w = db.get_settings().get("widgets")
+            return self.send_json(200, {"widgets": w, "widgets_rev": db.widgets_revs(w)})
+
         if head == "settings" and method == "PUT":
             b = self.body_json()
+            if "widgets" in b:
+                # W5: leggere, controllare e scrivere in un'unica transazione; se la pagina parte da un layout che nel
+                # frattempo è cambiato (un'altra scheda o un altro dispositivo ha salvato) non si sovrascrive niente
+                try:
+                    with db.tx():
+                        cur = db.get_settings().get("widgets") or {}
+                        base = b.get("widgets_base")
+                        if isinstance(base, dict) and isinstance(b["widgets"], dict) and any(
+                                base.get(k) is not None and base[k] != db.widgets_rev(cur.get(k))
+                                for k in ("mac", "telefono") if k in b["widgets"]):
+                            return self.err(409, "Il layout è stato cambiato da un'altra scheda o da un altro dispositivo: "
+                                                 "ho caricato quello nuovo, rifai la modifica", {"codice": "layout_cambiato"})
+                        db.set_setting("widgets", db.clean_widgets(b["widgets"], cur))
+                except ValueError as e:
+                    return self.err(400, str(e))
             for k in ("name", "city", "theme", "categories", "security"):
                 if k in b:
                     v = b[k]
@@ -571,16 +651,13 @@ class Handler(BaseHTTPRequestHandler):
                     db.set_setting(k, v)
             if isinstance(b.get("code"), dict):
                 db.set_setting("code", coderun.limiti(b["code"]))
-            if "widgets" in b:
-                try:
-                    db.set_setting("widgets", db.clean_widgets(b["widgets"], db.get_settings().get("widgets")))
-                except ValueError as e:
-                    return self.err(400, str(e))
             if isinstance(b.get("borsa"), dict):
                 try:
                     db.set_setting("borsa", borsa.pulisci_impostazioni(b["borsa"], db.get_settings().get("borsa")))
                 except ValueError as e:
                     return self.err(400, str(e))
+            if isinstance(b.get("studio"), dict):      # Impostazioni → Studio: si cambia una voce alla volta
+                db.set_setting("studio", agenda_ai.pulisci_studio({**db.get_settings()["studio"], **b["studio"]}))
             if isinstance(b.get("memoria"), dict):
                 db.set_setting("memoria", memoria.clean_settings({**memoria.settings(), **b["memoria"]}))
             if isinstance(b.get("ai"), dict):
@@ -592,8 +669,37 @@ class Handler(BaseHTTPRequestHandler):
                 if b["ai"].get("clear_api_key"):
                     new["api_key"] = ""
                 new.pop("clear_api_key", None)
+                # Gemini: la chiave (vuota = non cambiare), il modello, «piano a pagamento». Mai rimandata alla pagina
+                for k in ("has_gemini_key", "gemini_key_fine"):
+                    new.pop(k, None)
+                if new.get("gemini_key"):
+                    try:
+                        new["gemini_key"] = gemini.pulisci_chiave(new["gemini_key"])
+                    except ValueError as e:
+                        return self.err(400, str(e))
+                else:
+                    new.pop("gemini_key", None)
+                if b["ai"].get("clear_gemini_key"):
+                    new["gemini_key"] = ""
+                new.pop("clear_gemini_key", None)
+                if "gemini_model" in new:
+                    g = new["gemini_model"]
+                    new["gemini_model"] = g if isinstance(g, str) and db.GEMINI_NOME.fullmatch(g) else ""
+                for k in ("gemini_pagamento", "gemini_avviso_visto"):
+                    if k in new:
+                        new[k] = new[k] is True
                 if "tasks" in new:
                     new["tasks"] = db.clean_ai_tasks(new["tasks"])
+                if "riserva" in new:            # il modello di Ollama se Claude non è disponibile ("" = non passare)
+                    r = new["riserva"]
+                    new["riserva"] = r if isinstance(r, str) and db.OLLAMA_NOME.fullmatch(r) else ""
+                    new.setdefault("riserve", [{"provider": "ollama", "model": new["riserva"]}] if new["riserva"] else [])
+                if "riserve" in new:            # i modelli di riserva in ordine (Gemini o Ollama, al massimo due)
+                    new["riserve"] = ai.pulisci_riserve(new["riserve"])
+                if "ollama_keep_alive" in new and new["ollama_keep_alive"] not in ai.KEEP_ALIVE:
+                    new["ollama_keep_alive"] = "5m"
+                if "agenda_giorni" in new:      # l'orizzonte dell'agenda per tutor e assistente: 14-365 giorni
+                    new["agenda_giorni"] = agenda_ai.orizzonte(new)
                 cur.update(new)
                 db.set_setting("ai", cur)
             return self.send_json(200, db.public_settings())
@@ -617,6 +723,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, db.uso_giorni(n))
 
         if head == "weather" and method == "GET":
+            if "refresh" in q and not LIM_METEO_FORZATO.prendi():
+                return self.err(429, "Troppi aggiornamenti del meteo: riprova tra un minuto")
             try:
                 if "lat" in q or "lon" in q:
                     return self.send_json(200, weather_at(q.get("lat"), q.get("lon"), force="refresh" in q))
@@ -627,6 +735,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.err(502, f"Meteo non disponibile: {e}")
 
         if head == "geocode" and method == "GET":
+            if not LIM_GEOCODE.prendi():
+                return self.err(429, "Troppe ricerche di città: riprova tra un minuto")
             try:
                 return self.send_json(200, geocode(q.get("q", "")))
             except Exception as e:
@@ -888,13 +998,15 @@ class Handler(BaseHTTPRequestHandler):
                 L = memoria.links_of(str(b["card_id"]))
                 esclusi += [str(b["card_id"])] + [x["id"] for x in L["uscenti"] + L["entranti"]]
             cand = memoria.link_candidates(cid, esclusi)
-            return self.send_json(200, {"proposte": ai.suggest_links(cid, card, cand), "candidati": len(cand)})
+            if not cand:        # nessuna domanda all'AI: nessun limite da consumare
+                return self.send_json(200, {"proposte": [], "candidati": 0})
+            return self._ai_memoria(lambda: {"proposte": ai.suggest_links(cid, card, cand), "candidati": len(cand)})
         if head == "sessione" and method == "GET":
             return self.send_json(200, memoria.session(q.get("course_id") or None))
         if head == "reviews" and len(parts) == 3 and parts[2] == "undo" and method == "POST":
             return self.send_json(200, {"card": memoria.undo(parts[1])})
         if head == "img" and method == "GET" and len(parts) > 1:
-            return self.send_file(db.mem_path("/".join(parts[1:])))
+            return self.send_file(db.mem_path("/".join(parts[1:])), untrusted=True)   # nosniff: mai interpretata come pagina
         if head in ("palazzi", "stanze", "postazioni", "vivido"):
             return self._palazzi(method, parts, q)
         if head != "cards":
@@ -979,6 +1091,19 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return data, kind
 
+    def _ai_memoria(self, fai):
+        """Una chiamata all'AI dalla Memoria (suggerimenti, immagine vivida): al massimo due insieme e 12 al minuto,
+        oltre risponde 429 con un messaggio chiaro (un doppio clic non paga due volte)."""
+        if not AI_MEMORIA_INSIEME.acquire(blocking=False):
+            return self.err(429, "Il tutor sta già lavorando a due richieste: aspetta che finiscano")
+        try:
+            if not LIM_AI_MEMORIA.prendi():
+                return self.err(429, "Troppe richieste al tutor: riprova tra un minuto")
+            risultato = fai()
+        finally:
+            AI_MEMORIA_INSIEME.release()
+        return self.send_json(200, risultato)
+
     def _palazzi(self, method, parts, q):
         """I palazzi della memoria (palazzi.py): /api/memoria/palazzi[/<id>[/stanze|ordine|passeggiata]],
         /stanze/<id>[/foto|postazioni|ordine], /postazioni/<id>[/foto], /vivido. Le eliminazioni vanno nel cestino."""
@@ -986,7 +1111,8 @@ class Handler(BaseHTTPRequestHandler):
         sub = parts[2] if len(parts) > 2 else None
         if head == "vivido" and method == "POST":
             b = self.body_json()
-            return self.send_json(200, ai.vivid_image(palazzi.vivid_context(str(b.get("locus_id") or ""))))
+            ctx = palazzi.vivid_context(str(b.get("locus_id") or ""))
+            return self._ai_memoria(lambda: ai.vivid_image(ctx))
         if head == "palazzi":
             if not rid:
                 if method == "GET":
@@ -1254,9 +1380,49 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {"data": data})
         if action == "pdf" and method == "POST":
             return self.ai_pdf(self.body_json())
+        if action == "gemini":
+            return self.gemini_api(method, parts[1:])
+        if action == "riprova" and method == "POST":       # «Riprova Claude adesso»: la pausa dopo un fallimento finisce
+            ai.riprova_claude()
+            return self.send_json(200, ai.status())
         if action == "test" and method == "POST":
             text = ai.complete("Rispondi in modo brevissimo.", "Scrivi solo: 'Connessione riuscita' e una emoji.")
             return self.send_json(200, {"ok": True, "reply": text.strip(), "status": ai.status()})
+        return self.err(404, "Non trovato")
+
+    def gemini_api(self, method, parts):
+        """La chiave di Gemini: «Prova la chiave» (quella scritta adesso o quella salvata; se va, quella nuova si salva)
+        e «Rimuovi la chiave». La chiave non torna mai indietro: solo se funziona e gli ultimi 4 caratteri."""
+        what = parts[0] if parts else ""
+        if what == "prova" and method == "POST":
+            b = self.body_json()
+            nuova = b.get("chiave") if isinstance(b.get("chiave"), str) and b["chiave"].strip() else None
+            if nuova:
+                try:
+                    nuova = gemini.pulisci_chiave(nuova)
+                except ValueError as e:
+                    return self.send_json(200, {"ok": False, "motivo": str(e), "salvata": False})
+            cur = db.get_settings()["ai"]
+            chiave = nuova or cur.get("gemini_key")
+            if not chiave:
+                return self.send_json(200, {"ok": False, "motivo": "Non c'è nessuna chiave da provare: incollala nel campo.",
+                                            "salvata": False})
+            r = gemini.prova(chiave)
+            salvata = False
+            if r["ok"] and nuova and nuova != cur.get("gemini_key"):
+                cur = {**cur, "gemini_key": nuova}
+                if not cur.get("gemini_model"):
+                    cur["gemini_model"] = r.get("predefinito") or ""
+                db.set_setting("ai", cur)
+                salvata = True
+            return self.send_json(200, {"ok": r["ok"], "motivo": gemini.senza_chiave(r.get("motivo"), chiave),
+                                        "modelli": r.get("modelli", 0), "predefinito": r.get("predefinito", ""),
+                                        "salvata": salvata, "fine": gemini.fine_chiave(chiave) if r["ok"] else "",
+                                        "status": ai.status()})
+        if what == "chiave" and method == "DELETE":
+            db.set_setting("ai", {**db.get_settings()["ai"], "gemini_key": ""})
+            gemini.dimentica()
+            return self.send_json(200, {"ok": True, "status": ai.status()})
         return self.err(404, "Non trovato")
 
     def conversations_api(self, method, parts, q):
@@ -1392,11 +1558,6 @@ class Handler(BaseHTTPRequestHandler):
             allegati = db.allegati_da_usare(b.get("attachments") or [], scope)
         except ValueError as e:
             return self.err(400, str(e))
-        cfg_ai = db.get_settings()["ai"]
-        if cfg_ai.get("provider") == "ollama":
-            problema = ai.problema_ollama(allegati, cfg_ai)
-            if problema:
-                return self.err(400, problema)
         # la conversazione aperta (deve essere di questo esame, o dell'assistente); senza, ne nasce una nuova con questo
         # primo messaggio, ma solo se arriva una risposta: niente conversazioni vuote
         conv = None
@@ -1407,11 +1568,11 @@ class Handler(BaseHTTPRequestHandler):
             if conv["scope"] != scope:
                 return self.err(400, "La conversazione non è di questo tutor")
         if scope.startswith("course:"):
-            system, mats = ai.course_context(scope.split(":", 1)[1], b.get("material_ids") or [])
+            system, mats = ai.course_context(scope.split(":", 1)[1], b.get("material_ids") or [], message=message)
             snapshot = ""
         else:
             # lo stato di oggi riletto adesso dal database: prevale su ciò che dice la conversazione salvata
-            system, mats, snapshot = ai.global_context(), [], ai.today_snapshot()
+            system, mats, snapshot = ai.global_context(message), [], ai.today_snapshot()
         # il contesto: solo i messaggi di QUESTA conversazione, con il tetto di caratteri di trim_history. Gli allegati dei
         # messaggi di prima non tornano: l'AI legge solo che c'erano
         vecchi = [{**h, "content": h["content"] + ("\n" + ai.nota_allegati(h["attachments"]) if h.get("attachments") else "")}
@@ -1422,6 +1583,12 @@ class Handler(BaseHTTPRequestHandler):
         # la pagina segna come «dispensa» o «argomenti» (pulsante Dispensa PDF, Suggerisci gli argomenti)
         task = "assistente" if scope == "global" else b.get("task") if b.get("task") in ("dispensa", "argomenti") else "tutor"
         res = ai.resolve(task, b.get("model") if isinstance(b.get("model"), dict) else None)
+        # un modello di Ollama: le immagini solo se le legge, i PDF se se ne estrae il testo; Gemini: niente GIF, PDF
+        # protetti o oltre le 1000 pagine, e tutti insieme entro il limite della richiesta. Meglio dirlo prima che
+        # ignorarli in silenzio (o ricevere un errore di Google)
+        problema = ai.problema_allegati(res["provider"], allegati, {**db.get_settings()["ai"], "ollama_model": res["model"]})
+        if problema:
+            return self.err(400, problema)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
@@ -1434,7 +1601,17 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
 
         parts = []
-        gen = ai.stream(system, history, message, mats, snapshot, res=res)
+        cambio = {}     # il modello di riserva, se Claude non era disponibile (ai.stream lo dice prima del primo pezzo)
+
+        def avvisa(info):
+            cambio.update(info)
+            emit({"t": "riserva", "model": info["label"], "motivo": info["motivo"]})
+        pensato = []    # il ragionamento di un modello locale: alla pagina mentre arriva, e salvato con la risposta
+
+        def pensiero(t):
+            pensato.append(t)
+            emit({"t": "thinking", "text": t})
+        gen = ai.stream(system, history, message, mats, snapshot, res=res, avvisa=avvisa, pensiero=pensiero)
 
         def salva(risposta):
             """Domanda e risposta nella conversazione (creata adesso, se è la prima domanda). L'id della conversazione."""
@@ -1444,7 +1621,8 @@ class Handler(BaseHTTPRequestHandler):
             db.conv_add(conv["id"], "user", message, attachments=[{"id": r["id"], "name": r["filename"], "mime": r["mime"],
                                                                      "size": r["size"]} for r in allegati])
             db.allegati_lega(allegati, conv["id"])
-            db.conv_add(conv["id"], "assistant", risposta, res["label"])
+            db.conv_add(conv["id"], "assistant", risposta, cambio.get("label") or res["label"],
+                        thinking="".join(pensato).strip() or None)
             return conv["id"]
 
         try:
@@ -1454,15 +1632,20 @@ class Handler(BaseHTTPRequestHandler):
                 emit({"t": "delta", "text": piece})
             full = "".join(parts).strip()
             cid = salva(full)
-            emit({"t": "done", "status": ai.status(), "conversation_id": cid, "title": conv["title"], "model": res["label"]})
+            emit({"t": "done", "status": ai.status(), "conversation_id": cid, "title": conv["title"],
+                  "model": cambio.get("label") or res["label"]})
         except ai.AIError as e:
             # un errore a metà risposta (es. il limite delle 5 ore): domanda e testo già arrivato restano nella
             # conversazione, con una nota, invece di sparire
             cid = None
             if "".join(parts).strip():
                 cid = salva("".join(parts).strip() + f"\n\n⚠️ *Risposta interrotta: {e}*")
+            # a metà risposta con il fornitore non disponibile: la pagina offre «Rifai con» la prima riserva che può
+            rifai = (ai.prima_riserva(db.get_settings()["ai"], escludi=res["provider"], task=res["task"])
+                     if isinstance(e, ai.NonDisponibile) and parts and not cambio else None)
             try:
-                emit({"t": "error", "msg": str(e), "conversation_id": cid, "title": conv["title"] if conv else None})
+                emit({"t": "error", "msg": str(e), "conversation_id": cid, "title": conv["title"] if conv else None,
+                      "status": ai.status(), "rifai": rifai})
             except OSError:
                 pass
         except (BrokenPipeError, ConnectionResetError):
@@ -1470,7 +1653,7 @@ class Handler(BaseHTTPRequestHandler):
                 salva("".join(parts).strip() + " …")
         except Exception as e:
             try:
-                emit({"t": "error", "msg": f"Errore inatteso: {e}"})
+                emit({"t": "error", "msg": gemini.senza_chiave(f"Errore inatteso: {e}")})
             except Exception:
                 pass
         finally:
@@ -1537,10 +1720,14 @@ def main():
         ai.pulisci_richieste()
     except Exception as e:
         print(f"    Pulizia degli allegati non riuscita: {e}", flush=True)
+    try:
+        ai.migra_riserva()          # il modello di riserva (qwen3.5:9b se c'è), una volta sola
+    except Exception as e:
+        print(f"    Modello di riserva non impostato: {e}", flush=True)
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     srv.daemon_threads = True
     ip = lan_ip()
-    print("\n  ✦ Life Suite è attiva", flush=True)
+    print("\n  ✦ Life SuiteU è attiva", flush=True)
     print(f"    Su questo Mac:   http://localhost:{PORT}", flush=True)
     if ip and HOST == "0.0.0.0":
         print(f"    In rete locale:  http://{ip}:{PORT}  (richiede un PIN impostato)", flush=True)
@@ -1551,7 +1738,7 @@ def main():
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
-        print("\n  Life Suite fermata.")
+        print("\n  Life SuiteU fermata.")
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 // il giro della morte lungo la guida con RK4 a passo piccolo (l'energia si conserva: lo controllano le prove) e il
 // distacco come evento (N = 0) seguito dal volo esatto; la curva sopraelevata è statica (moto circolare uniforme).
 import { rad, deg, sgn, primoZero, trovaTratto, integraRK4, cerca, interp } from '../motore.js';
+import { fmt } from '../unita.js';
 
 const durataFermo = t => (t > 0 ? t + Math.max(0.6, 0.25 * t) : 2);
 
@@ -286,9 +287,17 @@ export function simGiro(p, variante) {
     // pendenza del tratto dopo (che darebbe un errore del primo ordine)
     const pend = rampa && lo === 0 ? () => -Math.sin(beta) : anello ? s => Math.sin((s - s0) / R) : () => 0;
     const fnT = (tt, yy) => [yy[1], -g * pend(yy[0]) / (1 + k)];
+    // F13: il passo segue il tratto. Sulla rampa e sui tratti piani l'accelerazione è costante (RK4 è esatto con
+    // qualsiasi passo): bastano 20.000 passi per tratto, anche con una rampa altissima (prima il passo fisso √(R/g)/1500
+    // superava il tetto di 400.000 passi oltre h/R ≈ 18.000 e la scena si fermava a metà rampa senza dirlo).
+    // Nell'anello il passo resta quello di prima, più fine se il corpo è veloce (almeno 3.000 passi per giro)
+    const lungo = hi - lo, va = Math.abs(y[1]), aT = rampa && lo === 0 ? g * Math.sin(beta) / (1 + k) : 0;
+    const durata = anello ? 2 * Math.PI * R / Math.max(vb, va, 1e-300)
+      : aT ? (Math.sqrt(va * va + 2 * aT * lungo) - (y[1] > 0 ? va : -va)) / aT : lungo / va;
+    const passoT = anello ? Math.min(passo, durata / 3000) : Number.isFinite(durata) && durata > 0 ? Math.max(passo, durata / 20000) : passo;
     const ev = (tt, yy) => (yy[0] - lo) * (hi - yy[0]) * (anello ? Math.sign(m * (yy[1] * yy[1] / R + g * Math.cos((yy[0] - s0) / R))) || -1 : 1);
     const yInizio = [Math.min(Math.max(y[0], lo + 1e-13 * R), hi - 1e-13 * R), y[1]];
-    const r = integraRK4(fnT, t, yInizio, passo, tmax + t, ev, 400000);
+    const r = integraRK4(fnT, t, yInizio, passoT, tmax + t, ev, 400000);
     aggiungi(r);
     if (r.tEv === null) { fine = 'tempo'; t = r.t[r.t.length - 1]; break; }
     t = r.tEv; y = r.yEv;
@@ -367,7 +376,9 @@ export function simGiro(p, variante) {
   void E0;
   const guida = [];
   for (let i = 0; i <= 300; i++) guida.push(punto(sEnd * i / 300));
-  return { T, eventi, stato, riep, avvisi: [], geo: { tipo: 'giro', R, Lr, Lf, beta, h, sfera: k > 0, guida, volo: !!volo } };
+  // se il calcolo si è fermato prima della fine del moto, la scena lo dice (prima si troncava in silenzio)
+  const avvisi = fine === 'tempo' ? [`Il calcolo si è fermato a t = ${fmt(T, 's')}, prima della fine del moto: la scena è troppo lunga da calcolare tutta.`] : [];
+  return { T, eventi, stato, riep, avvisi, geo: { tipo: 'giro', R, Lr, Lf, beta, h, sfera: k > 0, guida, volo: !!volo } };
 }
 
 // ================================================================ CURVA SOPRAELEVATA

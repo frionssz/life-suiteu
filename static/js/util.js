@@ -200,6 +200,30 @@ export function modal({ title, body, footer = '', wide = false, onClose } = {}) 
   return { el: wrap, close };
 }
 
+// I13: una schermata a tutto schermo (ripasso, palazzo, passeggiata, galleria dei widget) isola il resto della pagina:
+// con `inert` Tab e i lettori di schermo non finiscono più sotto, e il focus entra nella schermata (alla chiusura torna
+// dov'era). Restano attivi la schermata del PIN, i messaggi e le finestre che si aprono sopra dopo (conferme, schede).
+// Si libera da sola quando la schermata viene tolta dalla pagina.
+const isolati = new Map();      // elemento → da quante schermate è isolato (due schermate una sull'altra)
+export function isolaSchermata(wrap) {
+  const prima = document.activeElement;
+  const sotto = [...document.body.children].filter(e => e !== wrap && e.matches('#app, #drawer, .modal-wrap, .wsheet-wrap'));
+  for (const e of sotto) { isolati.set(e, (isolati.get(e) || 0) + 1); e.inert = true; }
+  wrap.tabIndex = -1;
+  wrap.focus({ preventScroll: true });
+  let libera = false;
+  const rilascia = () => {
+    if (libera) return;
+    libera = true; obs.disconnect();
+    for (const e of sotto) { const n = (isolati.get(e) || 1) - 1; if (n > 0) isolati.set(e, n); else { isolati.delete(e); e.inert = false; } }
+    const a = document.activeElement;
+    if (prima?.isConnected && prima !== document.body && (!a || a === document.body)) prima.focus({ preventScroll: true });
+  };
+  const obs = new MutationObserver(() => { if (!wrap.isConnected) rilascia(); });
+  obs.observe(document.body, { childList: true });
+  return rilascia;
+}
+
 // U3: un modulo con delle modifiche non si chiude per sbaglio. Toccando fuori dal riquadro (anche per chiudere la
 // tastiera del telefono) resta aperto; con Esc chiede prima. Annulla e la X chiudono come sempre
 export function guardModal(m, dirty) {

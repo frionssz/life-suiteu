@@ -694,6 +694,31 @@ class EsportazioneZip(unittest.TestCase):
             db.import_zip(archivio([("life-suite.json", rotto), ("memoria/b/nuova.png", PNG)]), "merge")
         self.assertFalse(os.path.exists(db.mem_path("b/nuova.png")))
 
+    def test_archivi_di_prima_del_cambio_di_nome(self):
+        """Il nome visibile è «Life SuiteU», ma gli archivi creati prima (app «life-suite», life-suite.json, testi con il
+        nome vecchio dentro) si importano ancora, sia come .zip sia come .json: i nomi tecnici non devono cambiare."""
+        import io, zipfile
+        aiuti.db_nuovo("zip-vecchi")
+        VECCHIO = "Life" + " Suite"          # il nome di prima, scritto a pezzi (la prova sul nome non lo vuole nei file)
+        vecchio = {"app": "life-suite", "goals": [{"id": "gv", "title": "Obiettivo creato nella " + VECCHIO}],
+                   "events": [{"id": "ev", "title": "Ripasso", "date": "2026-12-01", "notes": "Aperto dalla " + VECCHIO}]}
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, "w") as z:
+            z.writestr("life-suite.json", json.dumps(vecchio))
+        r = db.import_zip(io.BytesIO(b.getvalue()), "merge")
+        self.assertEqual((r["goals"], r["events"]), (1, 1))
+        self.assertEqual(db.get_row("goals", "gv")["title"], "Obiettivo creato nella " + VECCHIO)
+        # lo stesso JSON da solo (Impostazioni → Importa), in una copia vuota
+        aiuti.db_nuovo("json-vecchio")
+        self.assertEqual(db.import_all(vecchio, "merge")["goals"], 1)
+        self.assertEqual(db.get_row("events", "ev")["notes"], "Aperto dalla " + VECCHIO)
+        # e quelli di oggi portano ancora lo stesso nome tecnico
+        self.assertEqual(db.export_all()["app"], "life-suite")
+        f = io.BytesIO()
+        db.export_zip(f)
+        self.assertIn("life-suite.json", zipfile.ZipFile(io.BytesIO(f.getvalue())).namelist())
+
+
 class ExportImport(unittest.TestCase):
     def setUp(self):
         aiuti.db_nuovo("export")

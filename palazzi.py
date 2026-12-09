@@ -8,7 +8,8 @@ collega una scheda e un'immagine vivida: una foto, un disegno SVG del tutor o so
 Il ripasso dei palazzi usa lo stato della scheda collegata (memoria.review con mode="palazzo"): nessun secondo calendario.
 Tutte le eliminazioni passano dal cestino (db.soft_delete); una foto sostituita va nel cestino e, ripristinata, torna.
 """
-import os, re
+import html, os, re
+from html.parser import HTMLParser
 
 import db
 import memoria
@@ -34,39 +35,144 @@ def _course(course_id):
     return str(course_id)
 
 
+# pulizia a lista bianca del disegno del tutor: solo queste forme e solo questi attributi (i nomi con le maiuscole come
+# li vuole l'SVG: l'analizzatore HTML li abbassa tutti)
+_SVG_TAG = {t.lower(): t for t in (
+    "svg", "g", "defs", "title", "desc", "rect", "circle", "ellipse", "line", "polyline", "polygon", "path", "text", "tspan",
+    "linearGradient", "radialGradient", "stop", "clipPath", "marker")}
+_SVG_ATTR = {a.lower(): a for a in (
+    "viewBox", "xmlns", "width", "height", "x", "y", "cx", "cy", "r", "rx", "ry", "x1", "y1", "x2", "y2", "d", "points",
+    "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-dashoffset",
+    "stroke-miterlimit", "opacity", "fill-opacity", "stroke-opacity", "fill-rule", "clip-rule", "transform", "font-size",
+    "font-family", "font-weight", "font-style", "text-anchor", "dominant-baseline", "letter-spacing", "id", "offset",
+    "stop-color", "stop-opacity", "gradientUnits", "gradientTransform", "fx", "fy", "preserveAspectRatio",
+    "clip-path", "clipPathUnits", "marker-start", "marker-mid", "marker-end", "markerWidth", "markerHeight", "refX", "refY",
+    "orient", "markerUnits", "dx", "dy", "textLength")}
+_SVG_VIA = {"script", "style", "foreignobject", "iframe", "object", "embed"}   # tag da togliere con tutto il loro contenuto
+
+
+def _valore_svg_ok(v):
+    """Un valore resta solo se non può portare codice né indirizzi esterni: niente «javascript:», «data:», «url(…)»
+    che non sia un riferimento interno (#id), niente «<»."""
+    t = re.sub(r"[\s\x00-\x1f]+", "", html.unescape(v)).lower()
+    if "<" in t or "javascript:" in t or "data:" in t or "expression(" in t or "@import" in t:
+        return False
+    return all(u.startswith("#") for u in re.findall(r"url\(['\"]?([^)'\"]*)", t))
+
+
+class _PulisciSvg(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.out, self.aperti, self.via = [], [], 0
+
+    def _tag(self, tag, attrs, chiuso):
+        if tag in _SVG_VIA:
+            if not chiuso:
+                self.via += 1
+            return
+        if self.via or tag not in _SVG_TAG:
+            return
+        nome = _SVG_TAG[tag]
+        att = "".join(f' {_SVG_ATTR[k]}="{html.escape(v, quote=True)}"' for k, v in attrs
+                      if k in _SVG_ATTR and v is not None and _valore_svg_ok(v))
+        self.out.append(f"<{nome}{att}/>" if chiuso else f"<{nome}{att}>")
+        if not chiuso:
+            self.aperti.append(nome)
+
+    def handle_starttag(self, tag, attrs):
+        self._tag(tag, attrs, False)
+
+    def handle_startendtag(self, tag, attrs):
+        self._tag(tag, attrs, True)
+
+    def handle_endtag(self, tag):
+        if tag in _SVG_VIA:
+            self.via = max(0, self.via - 1)
+            return
+        nome = _SVG_TAG.get(tag)
+        if self.via or not nome or nome not in self.aperti:
+            return
+        while self.aperti:          # chiude anche i tag rimasti aperti dentro
+            n = self.aperti.pop()
+            self.out.append(f"</{n}>")
+            if n == nome:
+                break
+
+    def handle_data(self, data):
+        if not self.via and self.aperti and self.aperti[-1] in ("text", "tspan", "title", "desc"):   # il testo solo dove serve
+            self.out.append(html.escape(data, quote=False))
+
+    def chiudi(self):
+        while self.aperti:
+            self.out.append(f"</{self.aperti.pop()}>")
+        return "".join(self.out)
+
+
 def clean_svg(s):
-    """Il disegno del tutor: solo il primo <svg>…</svg>, senza script, gestori di eventi e link esterni. Si mostra
-    comunque dentro un <img> (lì niente codice parte), ma così resta pulito anche se viene scaricato."""
+    """Il disegno del tutor: solo il primo <svg>…</svg>, ricostruito a lista bianca (solo forme, testo e gradienti; solo
+    attributi di disegno; niente script, stili, gestori di eventi, link né immagini esterne). Si mostra comunque dentro
+    un <img> (lì niente codice parte), ma così resta pulito anche se viene scaricato. Il testo non può aprire tag."""
     m = re.search(r"<svg[\s\S]*?</svg>", str(s or ""), re.I)
     if not m:
         return ""
-    t = m.group(0)[:MAX_SVG]
-    t = re.sub(r"<script[\s\S]*?</script>", "", t, flags=re.I)
-    t = re.sub(r"<(foreignObject|iframe|object|embed)[\s\S]*?</\1>", "", t, flags=re.I)
-    t = re.sub(r"\son[a-z]+\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]+)", "", t, flags=re.I)
-    t = re.sub(r"(href\s*=\s*[\"'])(?!#)[^\"']*([\"'])", r"\1#\2", t, flags=re.I)
-    return t
+    p = _PulisciSvg()
+    p.feed(m.group(0)[:MAX_SVG])
+    p.close()
+    t = p.chiudi()
+    return t if t.startswith("<svg") else ""
 
 
 # ---------------------------------------------------------------- lettura
-def _due_sql():
-    """Una postazione «da fare» oggi: la sua scheda è da ripassare oppure nuova (non sospesa)."""
-    return "c.suspended = 0 AND (c.srs_state = 'nuova' OR c.due <= ?)"
+def _da_fare_ids(carte, day, cfg, intro=None):
+    """M13: tra le schede delle postazioni (nell'ordine della passeggiata, anche ripetute) gli id di quelle da fare oggi:
+    ogni scheda una volta sola (anche su più postazioni), niente sospese, le da ripassare, e le nuove solo fino al limite
+    giornaliero del loro esame (quante ne restano dopo quelle già introdotte oggi), come nel ripasso normale."""
+    intro = _intro_oggi(day) if intro is None else intro
+    left, visti, out = {}, set(), []
+    for c in carte:
+        if not c or c["id"] in visti:
+            continue
+        visti.add(c["id"])
+        if c.get("suspended"):
+            continue
+        if (c.get("srs_state") or "nuova") == "nuova":
+            k = c["course_id"]
+            left.setdefault(k, max(0, cfg["nuove_al_giorno"] - intro.get(k, 0)))
+            if left[k] <= 0:
+                continue
+            left[k] -= 1
+            out.append(c["id"])
+        elif c.get("due") and c["due"] <= day:
+            out.append(c["id"])
+    return out
+
+
+def _intro_oggi(day):
+    return memoria._introduced_today(day)
 
 
 def list_palaces(course_id=None):
-    day = memoria.study_day()
+    day, cfg = memoria.study_day(), memoria.settings()
     where, params = ("WHERE p.course_id = ?", [course_id]) if course_id else ("", [])
     rows = db.conn().execute(
         "SELECT p.*, (SELECT COUNT(*) FROM palace_rooms r WHERE r.palace_id = p.id) AS n_stanze, "
         "(SELECT COUNT(*) FROM palace_loci l JOIN palace_rooms r ON r.id = l.room_id WHERE r.palace_id = p.id) AS n_postazioni, "
         "(SELECT COUNT(*) FROM palace_loci l JOIN palace_rooms r ON r.id = l.room_id JOIN cards c ON c.id = l.card_id "
         " WHERE r.palace_id = p.id) AS n_schede, "
-        "(SELECT COUNT(*) FROM palace_loci l JOIN palace_rooms r ON r.id = l.room_id JOIN cards c ON c.id = l.card_id "
-        f" WHERE r.palace_id = p.id AND {_due_sql()}) AS da_fare, "
         "(SELECT r.bg FROM palace_rooms r WHERE r.palace_id = p.id ORDER BY r.position, r.created_at LIMIT 1) AS copertina "
-        f"FROM palaces p {where} ORDER BY p.position, p.created_at", [day] + params).fetchall()
-    return [dict(r) for r in rows]
+        f"FROM palaces p {where} ORDER BY p.position, p.created_at", params).fetchall()
+    out = [dict(r) for r in rows]
+    if out:
+        # le schede di ogni palazzo nell'ordine della passeggiata (stanza dopo stanza)
+        per = {}
+        for r in db.conn().execute(
+                "SELECT r.palace_id AS pid, c.* FROM palace_loci l JOIN palace_rooms r ON r.id = l.room_id JOIN cards c ON c.id = l.card_id "
+                "ORDER BY r.palace_id, r.position, r.created_at, l.position, l.created_at"):
+            per.setdefault(r["pid"], []).append(dict(r))
+        intro = _intro_oggi(day)
+        for p in out:
+            p["da_fare"] = len(_da_fare_ids(per.get(p["id"], []), day, cfg, intro))
+    return out
 
 
 def today():
@@ -295,14 +401,19 @@ def walk(pid, solo_da_fare=False):
     scheda (solo_da_fare: solo quelle da ripassare oggi o nuove); ogni scheda è intera, con l'anteprima degli intervalli."""
     p = get_palace(pid)
     day, cfg = memoria.study_day(), memoria.settings()
-    out = []
+    out, dati = [], set()
+    da_fare = set()
+    if solo_da_fare:
+        carte = [db.get_row("cards", l["card_id"]) for r in p["rooms"] for l in r["loci"] if l.get("card_id")]
+        da_fare = set(_da_fare_ids(carte, day, cfg))
     for r in p["rooms"]:
         for n, l in enumerate(r["loci"], 1):
             l["n"] = n                        # il numero che si vede sulla stanza (dopo un'eliminazione le posizioni hanno buchi)
             card = db.get_row("cards", l["card_id"]) if l.get("card_id") else None
-            if solo_da_fare and not (card and not card.get("suspended") and
-                                      ((card.get("srs_state") or "nuova") == "nuova" or (card.get("due") and card["due"] <= day))):
+            if solo_da_fare and not (card and card["id"] in da_fare and card["id"] not in dati):
                 continue
+            if solo_da_fare:
+                dati.add(card["id"])      # M13: una scheda su due postazioni si ripassa una volta sola
             out.append({"locus": {k: l.get(k) for k in ("id", "n", "name", "x", "y", "position", "vivid_kind", "vivid_file", "vivid_svg", "vivid_text")},
                         "room": {k: r.get(k) for k in ("id", "title", "bg", "width", "height", "position")},
                         "card": memoria.full(card, day, cfg) if card else None})

@@ -5,7 +5,7 @@
 // «ritardo 15 min» se i dati sono ritardati, «Mercato chiuso», e senza internet gli ultimi dati salvati con l'avviso.
 // I dati si scaricano solo per i widget che si vedono (widgets.js → carica), con calma: 2 minuti a mercato aperto.
 import { S, api, saveSettings } from './store.js';
-import { $, $$, esc, I, modal, toast, debounce, MESI } from './util.js';
+import { $, $$, esc, I, modal, toast, debounce, confirmBox, MESI } from './util.js';
 import { registra, ridisegna, layout } from './widgets.js';
 
 const PERIODI = ['1G', '5G', '1M', '6M', '1A', '5A'];
@@ -14,6 +14,10 @@ const PREDEFINITI = ['FTSEMIB.MI', '^GSPC', 'EURUSD=X', 'BTC-EUR'];
 const prezzi = new Map();     // simbolo → dati del server (prezzo, variazione, linea, aggiornato, vecchio…)
 const storici = new Map();    // "simbolo|periodo" → dati del server
 const errori = new Map();     // chiave → messaggio dell'ultimo errore
+const erroriQuando = new Map();   // simbolo → quando (ms) è arrivato l'errore: per un po' non si richiede (W8)
+const PAUSA_ERRORE = 90 * 1000;
+// lo stesso controllo del server (borsa.py SIMBOLO): un simbolo scritto male nelle opzioni non deve far fallire gli altri
+const SIMBOLO_OK = /^(?=.{1,24}$)\^?[A-Z0-9](?:[A-Z0-9-]|\.(?=[A-Z0-9]))*(?:=[XF])?$/;
 const inCorso = new Set();
 const periodoScelto = new Map();   // id del widget (o «modale») → periodo mostrato adesso
 
@@ -29,34 +33,60 @@ const quando = (t, p) => (p === '1G' ? ora(t) : p === '5G' ? `${giorno(t)} ${ora
 const segno = v => (v == null ? 'bs-pari' : v > 0 ? 'bs-su' : v < 0 ? 'bs-giu' : 'bs-pari');
 const valuta = v => (v === 'EUR' ? '€' : v === 'USD' ? '$' : v === 'GBP' ? '£' : v || '');
 
-// la riga di stato sotto i dati: ora dell'aggiornamento, ritardo, mercato chiuso, dati vecchi (senza internet)
-function stato(lista) {
+// W7: il motivo vero di un errore, in poche parole (prima «Senza connessione» valeva per qualsiasi errore, e il motivo
+// stava solo nel suggerimento, che sul telefono non si vede)
+export function motivoBreve(avviso) {
+  const a = String(avviso || '');
+  if (!a || /nessuna connessione|failed to fetch|non riesco a collegarmi/i.test(a)) return 'Senza connessione';
+  if (/troppe richieste/i.test(a)) return 'Troppe richieste';
+  if (/troppo lenta/i.test(a)) return 'Fonte troppo lenta';
+  if (/interrotta/i.test(a)) return 'Risposta interrotta';
+  if (/non coperto/i.test(a)) return 'Titolo non coperto';
+  if (/non trovato/i.test(a)) return 'Titolo non trovato';
+  if (/limite giornaliero/i.test(a)) return 'Limite giornaliero raggiunto';
+  if (/non risponde/i.test(a)) return 'Fonte non disponibile';
+  return a.split(/[:.(]/)[0].trim().slice(0, 32) || 'Dati non aggiornati';
+}
+// W9: l'ora dell'ultimo prezzo, con il giorno se non è oggi («ven 5 dic 17:35»)
+const prezzoQuando = t => {
+  const d = new Date(t * 1000);
+  return d.toDateString() === new Date().toDateString() ? ora(t) : `${d.toLocaleDateString('it-IT', { weekday: 'short' }).replace('.', '')} ${giorno(t)} ${ora(t)}`;
+};
+
+// la riga di stato sotto i dati: ora dell'aggiornamento (a mercato chiuso: quella dell'ultimo prezzo), ritardo, mercato
+// chiuso, dati vecchi (con il motivo)
+export function stato(lista) {
   const xs = lista.filter(Boolean);
   if (!xs.length) return '';
   const agg = Math.min(...xs.map(x => x.aggiornato || Infinity)), vecchio = xs.some(x => x.vecchio);
   const rit = Math.max(0, ...xs.map(x => x.ritardo || 0)), chiuso = xs.every(x => x.aperto === false);
-  const parti = [vecchio ? `<b class="bs-old">${I.x} Senza connessione · dati delle ${ora(agg)}</b>` : `Aggiornato alle ${ora(agg)}`];
+  const ultimo = Math.min(...xs.map(x => x.ora || Infinity)), motivo = xs.find(x => x.avviso)?.avviso || '';
+  const parti = [vecchio ? `<b class="bs-old">${I.x} ${esc(motivoBreve(motivo))} · dati delle ${ora(agg)}</b>`
+    : chiuso && Number.isFinite(ultimo) ? `Ultimo prezzo ${prezzoQuando(ultimo)}` : `Aggiornato alle ${ora(agg)}`];
   if (rit) parti.push(`dati ritardati ${rit} min`);
   if (chiuso) parti.push('mercato chiuso');
   else if (xs.some(x => x.aperto === false)) parti.push('alcuni mercati chiusi');
-  return `<div class="bs-stato" title="${vecchio ? esc(xs.find(x => x.avviso)?.avviso || '') : 'Fonte: ' + esc([...new Set(xs.map(x => x.fonte === 'twelvedata' ? 'Twelve Data' : 'Yahoo Finance'))].join(', '))}">${parti.join(' · ')}</div>`;
+  return `<div class="bs-stato" title="${vecchio ? esc(motivo) : 'Fonte: ' + esc([...new Set(xs.map(x => x.fonte === 'twelvedata' ? 'Twelve Data' : 'Yahoo Finance'))].join(', '))}">${parti.join(' · ')}</div>`;
 }
 
 // ---------------------------------------------------------------- caricamento (solo widget visibili)
 const fresco = x => x && Date.now() / 1000 - (x._preso || 0) < (x.aperto ? 120 : 900);
 async function caricaPrezzi(lista, forza = false) {
-  const serve = lista.filter(s => forza || !fresco(prezzi.get(s)));
+  // un simbolo non valido si segna subito (senza chiederlo al server, che rifiuterebbe tutta la richiesta); uno che ha
+  // appena dato errore aspetta un minuto e mezzo, a meno di «Aggiorna adesso»
+  const validi = lista.filter(s => SIMBOLO_OK.test(String(s).trim().toUpperCase()) || (errori.set(s, 'Simbolo non valido'), false));
+  const serve = validi.filter(s => forza || (!fresco(prezzi.get(s)) && !(Date.now() - (erroriQuando.get(s) || 0) < PAUSA_ERRORE)));
   const k = 'p:' + serve.join(',');
-  if (!serve.length || inCorso.has(k)) return false;
+  if (!serve.length || inCorso.has(k)) return validi.length < lista.length;
   inCorso.add(k);
   try {
     const r = await api('borsa/prezzi?s=' + encodeURIComponent(serve.join(',')) + (forza ? '&aggiorna=1' : ''));
     for (const x of r.titoli || []) {
-      if (x.errore) { errori.set(x.simbolo, x.errore); continue; }
-      errori.delete(x.simbolo);
+      if (x.errore) { errori.set(x.simbolo, x.errore); erroriQuando.set(x.simbolo, Date.now()); continue; }
+      errori.delete(x.simbolo); erroriQuando.delete(x.simbolo);
       prezzi.set(x.simbolo, { ...x, _preso: Date.now() / 1000 });
     }
-  } catch (e) { serve.forEach(s => errori.set(s, e.message)); }
+  } catch (e) { serve.forEach(s => { errori.set(s, e.message); erroriQuando.set(s, Date.now()); }); }
   finally { inCorso.delete(k); }
   return true;
 }
@@ -138,7 +168,7 @@ export function graficoHTML(sym, p, key) {
       <div class="bs-y">${yl}</div>
       <div class="bs-x"><span>${quando(t0, p)}</span><span>${quando(t1, p)}</span></div>
       <div class="bs-cross" hidden><i></i><b></b></div></div>
-    ${stato([x])}`;
+    ${stato([['1G', '5G'].includes(p) ? { ...x, ora: pts.at(-1)?.[0] } : x])}`;
 }
 
 function graficoW(m, opz, w) {
@@ -225,9 +255,14 @@ const chiaveHTML = () => {
     <div class="row"><input class="in grow" type="password" data-bkey-in placeholder="${ha ? '••••••••• (lascia vuoto per non cambiarla)' : 'Chiave di Twelve Data (facoltativa)'}" autocomplete="off">
       <button type="button" class="btn ghost sm" data-bkey-save>Salva chiave</button>${ha ? '<button type="button" class="btn danger sm" data-bkey-del>Togli</button>' : ''}</div></details>`;
 };
+// W10: una chiave scritta nel campo e non salvata andrebbe persa in silenzio quando si preme «Fatto»
+function chiaveNonSalvata(el) {
+  if ($('[data-bkey-in]', el)?.value.trim()) throw new Error('Hai scritto la chiave di Twelve Data ma non l\'hai salvata: premi «Salva chiave» (o cancella il campo)');
+}
 async function salvaChiave(el, togli) {
   const v = $('[data-bkey-in]', el)?.value.trim();
   if (!togli && !v) return toast('Scrivi la chiave', 'err');
+  if (togli && !(await confirmBox('Togliere la chiave di Twelve Data? Se Yahoo Finance non risponde non ci sarà una seconda fonte.', { ok: 'Togli la chiave' }))) return;
   try {
     await saveSettings({ borsa: togli ? { togli_chiave: true } : { twelvedata_key: v } });
     toast(togli ? 'Chiave di Twelve Data tolta' : 'Chiave di Twelve Data salvata');
@@ -261,7 +296,7 @@ const titoliOpz = {
       ridisegnaSel();
     });
   },
-  leggi: (el, opz) => { if (!opz.simboli?.length) throw new Error('Scegli almeno un titolo'); return { ...opz, simboli: opz.simboli.slice(0, 8) }; },
+  leggi: (el, opz) => { if (!opz.simboli?.length) throw new Error('Scegli almeno un titolo'); chiaveNonSalvata(el); return { ...opz, simboli: opz.simboli.slice(0, 8) }; },
 };
 const selRow = s => `<div class="bs-selr" data-bsrow="${esc(s)}"><b>${esc(s)}</b><span class="muted">${esc(prezzi.get(s)?.nome || '')}</span>
   <button type="button" class="x-btn" data-bsup title="Su">${I.left.replace('<svg', '<svg style="rotate:90deg"')}</button><button type="button" class="x-btn" data-bsdown title="Giù">${I.left.replace('<svg', '<svg style="rotate:-90deg"')}</button><button type="button" class="x-btn" data-bsdel title="Togli">${I.x}</button></div>`;
@@ -291,7 +326,7 @@ const graficoOpz = {
       bindChiave(e, el);
     });
   },
-  leggi: (el, opz) => ({ ...opz, periodo: $('[data-bpdef] .on', el)?.dataset.v || '1M' }),
+  leggi: (el, opz) => { chiaveNonSalvata(el); return { ...opz, periodo: $('[data-bpdef] .on', el)?.dataset.v || '1M' }; },
 };
 const selUno = s => `<div class="bs-selr"><b>${esc(s)}</b><span class="muted">${esc(prezzi.get(s)?.nome || '')}</span></div>`;
 

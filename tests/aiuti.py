@@ -1,4 +1,4 @@
-"""Aiuti comuni delle prove della Life Suite.
+"""Aiuti comuni delle prove della Life SuiteU.
 
 Regole che valgono per TUTTE le prove:
 - i dati veri (life-suite/data/) non si toccano mai: ogni prova lavora in una cartella temporanea nuova, che viene
@@ -7,7 +7,8 @@ Regole che valgono per TUTTE le prove:
 - nessuna chiamata vera all'AI: nel PATH della copia di prova c'è un «claude» finto (vedi FINTO_CLAUDE) e la chiave
   dell'API Anthropic viene tolta dall'ambiente.
 """
-import atexit, http.client, json, os, shutil, socket, sqlite3, subprocess, sys, tempfile, time
+import atexit, http.client, json, os, re, shutil, socket, sqlite3, subprocess, sys, tempfile, threading, time, urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 QUI = os.path.dirname(os.path.abspath(__file__))
 RADICE = os.path.dirname(QUI)                                  # la cartella life-suite
@@ -16,10 +17,15 @@ PORTA = int(os.environ.get("LS_PROVE_PORTA", "8799"))
 LAVORO = os.path.realpath(tempfile.mkdtemp(prefix="ls-prove-"))
 atexit.register(shutil.rmtree, LAVORO, True)
 
-# prima di tutto: i moduli della Life Suite leggono LS_DATA_DIR quando vengono importati
+# prima di tutto: i moduli della Life SuiteU leggono LS_DATA_DIR quando vengono importati
 os.environ["LS_DATA_DIR"] = os.path.join(LAVORO, "dati-iniziali")
 for _k in [k for k in os.environ if k == "ANTHROPIC_API_KEY" or k.startswith("CLAUDE")]:
     os.environ.pop(_k, None)
+# niente Ollama vero: di base un indirizzo che non risponde (le prove dei modelli locali passano il loro Ollama finto)
+SPENTO = "http://127.0.0.1:9"
+os.environ["LS_OLLAMA_URL"] = SPENTO
+# niente Gemini vero: di base un indirizzo che non risponde (le prove di Gemini passano il loro Gemini finto)
+os.environ["LS_GEMINI_URL"] = SPENTO
 if RADICE not in sys.path:
     sys.path.insert(0, RADICE)
 
@@ -60,10 +66,10 @@ def db_nuovo(nome="db"):
 
 # ------------------------------------------------------------------------------------------------ il «claude» finto
 FINTO_CLAUDE = r'''#!{python}
-# «claude» FINTO per le prove della Life Suite: non chiama nessuna AI e non usa la rete.
+# «claude» FINTO per le prove della Life SuiteU: non chiama nessuna AI e non usa la rete.
 # Scrive in LS_FINTO_LOG gli argomenti e il prompt ricevuti, poi risponde nel formato stream-json di Claude Code
 # con il testo del file LS_FINTO_RISPOSTA (o una frase fissa). «!!ERRORE …» = risposta di errore, «!!PARZIALE…» = un
-# pezzo di risposta e poi un errore,
+# pezzo di risposta e poi un errore, «!!LIMITE <reset>» = il limite del piano raggiunto,
 # «!!LENTO» = un pezzo al secondo (per provare l'interruzione).
 import json, os, sys, time
 args = sys.argv[1:]
@@ -83,6 +89,12 @@ def out(o):
     print(json.dumps(o), flush=True)
 out({{"type": "rate_limit_event", "rate_limit_info": {{"status": "allowed",
      "unifiedWindows": {{"five_hour": {{"utilization": 0.12, "resetsAt": 1700000000}}}}}}}})
+if testo.startswith("!!LIMITE"):                # il limite del piano: rate_limit_event «rejected» con l'ora di reset
+    reset = int(testo[8:].strip() or time.time() + 3600)
+    out({{"type": "rate_limit_event", "rate_limit_info": {{"status": "rejected",
+         "unifiedWindows": {{"five_hour": {{"utilization": 1.0, "resetsAt": reset}}}}}}}})
+    out({{"type": "result", "is_error": True, "result": "You've hit your limit (finto)"}})
+    sys.exit(1)
 if testo.startswith("!!ERRORE"):
     out({{"type": "result", "is_error": True, "result": testo[8:].strip() or "errore finto"}})
     sys.exit(1)
@@ -155,7 +167,7 @@ class Risposta:
 
 # ------------------------------------------------------------------------------------------------ la copia di prova
 class Server:
-    """Una copia della Life Suite avviata con PORT=8799, LS_DATA_DIR in una cartella temporanea e il claude finto.
+    """Una copia della Life SuiteU avviata con PORT=8799, LS_DATA_DIR in una cartella temporanea e il claude finto.
     host="0.0.0.0" la rende raggiungibile anche dall'indirizzo di rete del Mac (per le prove «dalla rete»);
     host=None non passa HOST, come il server vero: decide l'impostazione «Accesso dalla rete».
     dati = la cartella dei dati di una copia di prima (per provare un riavvio)."""
@@ -178,6 +190,8 @@ class Server:
             env["HOST"] = host
         # di base la borsa non esce su internet: un indirizzo che non risponde (le prove della borsa passano il loro finto)
         env["LS_BORSA_YAHOO"] = env["LS_BORSA_TWELVE"] = "http://127.0.0.1:9"
+        env["LS_OLLAMA_URL"] = SPENTO          # e niente Ollama vero (FintoOllama per le prove dei modelli locali)
+        env["LS_GEMINI_URL"] = SPENTO          # e niente Gemini vero (FintoGemini per le prove di Gemini)
         env.update(ambiente or {})
         self.log = open(os.path.join(self.cartella, "server.log"), "wb")
         self.proc = subprocess.Popen([sys.executable, "server.py"], cwd=RADICE, env=env, stdout=self.log,
@@ -281,4 +295,268 @@ def leggi_sse(corpo):
         for riga in blocco.splitlines():
             if riga.startswith("data: "):
                 out.append(json.loads(riga[6:]))
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ l'Ollama finto
+class FintoOllama:
+    """Un Ollama FINTO su una porta libera: /api/tags, /api/show e /api/chat come quello vero, senza modelli veri.
+    modelli: {nome: [capacità]}. Ricorda i corpi delle richieste a /api/chat (richieste) e risponde con «risposta» (e
+    con «pensiero» se la richiesta chiede il ragionamento); «errore» = una risposta di errore di Ollama.
+    capacita_nei_tag=False: /api/tags senza capacità (come le versioni vecchie), che allora si chiedono a /api/show."""
+
+    def __init__(self, modelli=None, contesto=32768, capacita_nei_tag=True):
+        self.modelli = dict(modelli or {"qwen3.5:9b": ["completion", "vision", "tools", "thinking"],
+                                        "qwen3.5:4b": ["completion", "vision", "thinking", "tools"]})
+        self.contesto, self.capacita_nei_tag = contesto, capacita_nei_tag
+        self.richieste, self.mostrati = [], []
+        self.risposta, self.pensiero, self.errore = "Risposta locale finta.", "", None
+        finto = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def manda(self, obj, stato=200):
+                b = json.dumps(obj).encode()
+                self.send_response(stato)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+            def do_GET(self):
+                if self.path == "/api/tags":
+                    return self.manda({"models": [{"name": n, "model": n, **({"capabilities": c} if finto.capacita_nei_tag else {})}
+                                                  for n, c in finto.modelli.items()]})
+                if self.path == "/api/version":
+                    return self.manda({"version": "0.0.0-finto"})
+                self.manda({"error": "non trovato"}, 404)
+
+            def do_POST(self):
+                corpo = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                if self.path == "/api/show":
+                    finto.mostrati.append(corpo.get("model"))
+                    if corpo.get("model") not in finto.modelli:
+                        return self.manda({"error": f"model '{corpo.get('model')}' not found"}, 404)
+                    return self.manda({"capabilities": finto.modelli[corpo["model"]],
+                                       "model_info": {"qwen3_5.context_length": finto.contesto}})
+                if self.path != "/api/chat":
+                    return self.manda({"error": "non trovato"}, 404)
+                finto.richieste.append(corpo)
+                if corpo.get("model") not in finto.modelli:
+                    return self.manda({"error": f"model '{corpo.get('model')}' not found"}, 404)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-ndjson")
+                self.end_headers()
+                righe = []
+                if finto.errore:
+                    righe.append({"error": finto.errore})
+                else:
+                    if corpo.get("think") and finto.pensiero:
+                        righe += [{"message": {"role": "assistant", "content": "", "thinking": finto.pensiero[i:i + 20]}, "done": False}
+                                  for i in range(0, len(finto.pensiero), 20)]
+                    righe += [{"message": {"role": "assistant", "content": finto.risposta[i:i + 20]}, "done": False}
+                              for i in range(0, len(finto.risposta), 20)]
+                    righe.append({"message": {"role": "assistant", "content": ""}, "done": True, "prompt_eval_count": 10, "eval_count": 5})
+                for r in righe:
+                    self.wfile.write((json.dumps(r) + "\n").encode())
+                    self.wfile.flush()
+
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.srv.server_address[1]}"
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def ultima(self):
+        return self.richieste[-1] if self.richieste else None
+
+    def ferma(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+# ------------------------------------------------------------------------------------------------ il Gemini finto
+CHIAVE_GEMINI = "AIzaFintaChiaveDiProva_0123456789abcd"
+
+
+def _modello_gemini(nome, label, entrata=1048576, uscita=65536, pensa=True, metodi=("generateContent", "countTokens")):
+    return {"name": f"models/{nome}", "displayName": label, "inputTokenLimit": entrata, "outputTokenLimit": uscita,
+            "supportedGenerationMethods": list(metodi), "thinking": pensa}
+
+
+class FintoGemini:
+    """Un Gemini FINTO su una porta libera, con l'API nativa: GET /v1beta/models (a pagine) e
+    POST /v1beta/models/{m}:streamGenerateContent?alt=sse. Solo CHIAVE_GEMINI è giusta (le altre: 400 API_KEY_INVALID).
+    Si ricorda le richieste (percorso, intestazioni, corpo). Scenari: risposta, pensiero (le parti «thought»),
+    errore = (stato, corpo) per la generazione, blocco_domanda / blocco_risposta (un motivo dei filtri di sicurezza),
+    fine (finishReason), rifiuta_pensiero (400 se arriva thinkingConfig), lento = secondi tra un pezzo e l'altro
+    (chiusa diventa vera se il client chiude prima della fine: «Ferma»)."""
+
+    def __init__(self, modelli=None):
+        self.modelli = list(modelli or [
+            _modello_gemini("gemini-3.8-flash", "Gemini 3.8 Flash"),
+            _modello_gemini("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", pensa=True),
+            _modello_gemini("gemini-2.5-flash", "Gemini 2.5 Flash", entrata=20000, uscita=8192),
+            _modello_gemini("gemini-4-neon", "Gemini 4 Neon"),
+            _modello_gemini("gemini-3.8-flash-preview-tts", "Gemini 3.8 Flash TTS"),
+            _modello_gemini("gemini-embedding-001", "Gemini Embedding", metodi=("embedContent",)),
+            _modello_gemini("gemma-4-27b-it", "Gemma 4 27B")])
+        self.richieste, self.elenchi = [], 0
+        self.chiusa = threading.Event()
+        self.ripristina()
+        finto = self
+
+        class H(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *a):
+                pass
+
+            def manda(self, obj, stato=200):
+                b = json.dumps(obj).encode()
+                self.send_response(stato)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+            def chiave_ok(self):
+                if self.headers.get("x-goog-api-key") == CHIAVE_GEMINI:
+                    return True
+                self.manda({"error": {"code": 400, "message": "API key not valid. Please pass a valid API key.",
+                                      "status": "INVALID_ARGUMENT",
+                                      "details": [{"@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                                                   "reason": "API_KEY_INVALID", "domain": "googleapis.com"}]}}, 400)
+                return False
+
+            def do_GET(self):
+                u = urllib.parse.urlsplit(self.path)
+                finto.richieste.append({"metodo": "GET", "percorso": self.path, "intestazioni": dict(self.headers), "corpo": None})
+                if u.path != "/v1beta/models":
+                    return self.manda({"error": {"code": 404, "message": "Not found", "status": "NOT_FOUND"}}, 404)
+                if not self.chiave_ok():
+                    return
+                finto.elenchi += 1
+                q = urllib.parse.parse_qs(u.query)
+                inizio = int((q.get("pageToken") or ["0"])[0])
+                pagina = finto.modelli[inizio:inizio + 4]          # a pagine di 4, per provare nextPageToken
+                fuori = {"models": pagina}
+                if inizio + 4 < len(finto.modelli):
+                    fuori["nextPageToken"] = str(inizio + 4)
+                self.manda(fuori)
+
+            def do_POST(self):
+                corpo = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                finto.richieste.append({"metodo": "POST", "percorso": self.path, "intestazioni": dict(self.headers), "corpo": corpo})
+                m = re.fullmatch(r"/v1beta/models/([^/:?]+):streamGenerateContent\?alt=sse", self.path)
+                if not m:
+                    return self.manda({"error": {"code": 404, "message": "Not found", "status": "NOT_FOUND"}}, 404)
+                if not self.chiave_ok():
+                    return
+                if not any(x["name"] == "models/" + m.group(1) for x in finto.modelli):
+                    return self.manda({"error": {"code": 404, "message": f"models/{m.group(1)} is not found", "status": "NOT_FOUND"}}, 404)
+                if finto.errore:
+                    return self.manda(finto.errore[1], finto.errore[0])
+                if finto.rifiuta_pensiero and "thinkingConfig" in (corpo.get("generationConfig") or {}):
+                    return self.manda({"error": {"code": 400, "message": "Thinking level is not supported for this model.",
+                                                 "status": "INVALID_ARGUMENT"}}, 400)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+                eventi = []
+                if finto.blocco_domanda:
+                    eventi.append({"promptFeedback": {"blockReason": finto.blocco_domanda}})
+                else:
+                    pensa = (corpo.get("generationConfig") or {}).get("thinkingConfig", {}).get("includeThoughts")
+                    if pensa and finto.pensiero:
+                        eventi += [{"candidates": [{"content": {"role": "model", "parts": [{"text": finto.pensiero[i:i + 20], "thought": True}]}}]}
+                                   for i in range(0, len(finto.pensiero), 20)]
+                    eventi += [{"candidates": [{"content": {"role": "model", "parts": [{"text": finto.risposta[i:i + 20]}]}}]}
+                               for i in range(0, len(finto.risposta), 20)]
+                    ultimo = {"candidates": [{"content": {"role": "model", "parts": []},
+                                              "finishReason": finto.blocco_risposta or finto.fine}],
+                              "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 5, "totalTokenCount": 15}}
+                    eventi.append(ultimo)
+                try:
+                    for ev in eventi:
+                        self.wfile.write(("data: " + json.dumps(ev) + "\r\n\r\n").encode())
+                        self.wfile.flush()
+                        if finto.lento:
+                            time.sleep(finto.lento)
+                except (BrokenPipeError, ConnectionResetError):
+                    finto.chiusa.set()
+
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.srv.server_address[1]}"
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def ripristina(self):
+        self.risposta, self.pensiero, self.errore, self.fine = "Risposta di Gemini finta.", "", None, "STOP"
+        self.blocco_domanda = self.blocco_risposta = None
+        self.rifiuta_pensiero, self.lento = False, 0
+        self.chiusa.clear()
+        self.richieste.clear()
+
+    def generazioni(self):
+        return [r for r in self.richieste if r["metodo"] == "POST"]
+
+    def ultima(self):
+        g = self.generazioni()
+        return g[-1] if g else None
+
+    def ferma(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+# Una risposta con tutto quello che l'app trasforma (formule nei quattro modi, i blocchi del tutor, codice, azioni
+# dell'agenda): per provare che la risposta di un fornitore diverso da Claude arriva e si disegna uguale
+RISPOSTA_CON_TUTTO = (
+    "Ecco tutto: la legge di Ohm $V = RI$, poi\n$$\\int_0^1 x\\,dx = \\frac{1}{2}$$\n"
+    "e anche \\(e^{i\\pi}+1=0\\) e \\[\\sum_{n=1}^{\\infty} \\frac{1}{n^2} = \\frac{\\pi^2}{6}\\].\n\n"
+    '```circuito\n{"titolo": "Partitore", "componenti": [{"id": "V1", "tipo": "V", "valore": "12 V", "nodi": ["in", "0"]},'
+    ' {"id": "R1", "tipo": "R", "valore": "10k", "nodi": ["in", "out"]}, {"id": "R2", "tipo": "R", "valore": "4,7k", "nodi": ["out", "0"]}]}\n```\n'
+    '```molecola\n{"nome": "Acqua", "formula": "H2O", "tipo": "molecola", "atomi": [{"id": "O", "el": "O", "doppietti": 2},'
+    ' {"id": "H1", "el": "H"}, {"id": "H2", "el": "H"}], "legami": [["O", "H1"], ["O", "H2"]]}\n```\n'
+    '```grafico\n{"tipo": "2d", "funzioni": [{"f": "x^2 - 1"}]}\n```\n'
+    '```svg\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60"><rect x="10" y="10" width="80" height="40" fill="none" stroke="black"/></svg>\n```\n'
+    '```fisica\n{"scena": "piano_inclinato", "parametri": {"theta": "30°", "mu_s": 0.4, "mu_d": 0.25}}\n```\n'
+    '```python\nprint("ciao")\n```\n'
+    'Ti propongo di ripassare.\n```azioni\n[{"type": "task", "title": "Ripassa la legge di Ohm", "due": "2026-12-20", "priority": "alta"}]\n```')
+
+
+def errore_gemini(stato, status, messaggio, dettagli=()):
+    """Il corpo di un errore di Google, per FintoGemini.errore."""
+    return (stato, {"error": {"code": stato, "message": messaggio, "status": status, "details": list(dettagli)}})
+
+
+# ------------------------------------------------------------------------------------------------ PDF finti
+def pdf_di_prova(pagine):
+    """Un PDF piccolo e valido, una pagina per elemento: una stringa = una pagina con quel testo (Helvetica), None = una
+    pagina con solo un rettangolo disegnato (come una scansione: nessun testo da estrarre)."""
+    oggetti = ["<< /Type /Catalog /Pages 2 0 R >>", None, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    figli = []
+    for t in pagine:
+        if t is None:
+            flusso = "0.5 g 50 50 400 600 re f"
+        else:
+            righe = [r.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") for r in t.split("\n")]
+            flusso = "BT /F1 12 Tf 50 750 Td 14 TL " + " ".join(f"({r}) '" for r in righe) + " ET"
+        dati = flusso.encode("latin-1")
+        oggetti.append(f"<< /Length {len(dati)} >>\nstream\n{flusso}\nendstream")
+        n_flusso = len(oggetti)
+        oggetti.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> "
+                       f"/Contents {n_flusso} 0 R >>")
+        figli.append(f"{len(oggetti)} 0 R")
+    oggetti[1] = f"<< /Type /Pages /Kids [{' '.join(figli)}] /Count {len(figli)} >>"
+    out, pos = b"%PDF-1.4\n", []
+    for i, o in enumerate(oggetti, 1):
+        pos.append(len(out))
+        out += f"{i} 0 obj\n{o}\nendobj\n".encode("latin-1")
+    xref = len(out)
+    out += f"xref\n0 {len(oggetti) + 1}\n0000000000 65535 f \n".encode()
+    out += "".join(f"{p:010d} 00000 n \n" for p in pos).encode()
+    out += f"trailer\n<< /Size {len(oggetti) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
     return out

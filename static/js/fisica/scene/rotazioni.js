@@ -85,7 +85,9 @@ export function simMomentoAngolare(p, variante) {
     };
     return {
       T, eventi: [{ t: tc, testo: 'il disco 2 tocca il disco 1' }], stato, avvisi: [],
-      riep: { L, I1, I2: I1 + I2, omega_f: wf, K_i: Ki, K_f: Kf, K_persa: Ki - Kf },
+      // F15: I2 è il disco 2 (come nelle equazioni); la somma è I_tot (prima «I2» era I1 + I2: un tutor che scriveva I2
+      // giusto veniva segnato «diverso»)
+      riep: { L, I1, I2, I_tot: I1 + I2, omega_f: wf, K_i: Ki, K_f: Kf, K_persa: Ki - Kf },
       geo: { tipo: 'dischi', R1: p.R1, R2: p.R2 },
     };
   }

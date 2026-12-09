@@ -135,7 +135,7 @@ class TuttePagine(ConChrome):
         self.vai_a("#/suite")
         self.clic("[data-act=settings]")
         self.c.aspetta("document.querySelector('.set-nav')")
-        for sezione in ("generale", "aspetto", "widget", "ai", "sicurezza", "dati", "guide"):
+        for sezione in ("generale", "aspetto", "widget", "ai", "studio", "sicurezza", "dati", "guide"):
             with self.subTest(f"{schermo} {'scuro' if scuro else 'chiaro'} impostazioni/{sezione}"):
                 self.clic(f"[data-st={sezione}]")
                 self.c.pompa(0.8)
@@ -461,20 +461,20 @@ class ModelloPerAttivita(ConChrome):
         self.c.aspetta("document.querySelectorAll('#s-tasks .tk-row').length === 7", timeout=10)
         self.assertIn("Haiku", self.c.valuta("document.querySelector('#s-tasks .note').textContent"))
         # la riga della dispensa: Sonnet, alto; cambio in Opus, alto → salvato
-        self.assertEqual(self.c.valuta("[document.querySelector('[data-task-model=dispensa]').value, document.querySelector('[data-task-effort=dispensa]').value].join()"), "sonnet,high")
-        self.c.valuta("""(() => { const e = document.querySelector('[data-task-model=dispensa]'); e.value = 'opus'; e.dispatchEvent(new Event('change', {bubbles: true})); })()""")
-        self.aspetta_api("/api/bootstrap", lambda d: d["settings"]["ai"]["tasks"].get("dispensa") == {"model": "opus", "effort": "high"})
+        self.assertEqual(self.c.valuta("[document.querySelector('[data-task-model=dispensa]').value, document.querySelector('[data-task-effort=dispensa]').value].join()"), "claude_code|sonnet,high")
+        self.c.valuta("""(() => { const e = document.querySelector('[data-task-model=dispensa]'); e.value = 'claude_code|opus'; e.dispatchEvent(new Event('change', {bubbles: true})); })()""")
+        self.aspetta_api("/api/bootstrap", lambda d: d["settings"]["ai"]["tasks"].get("dispensa") == {"provider": "claude_code", "model": "opus", "effort": "high"})
         self.assertEqual(list(self.s.get("/api/bootstrap").json["settings"]["ai"]["tasks"]), ["dispensa"], "solo le scelte diverse dal predefinito")
         self.clic("#s-tasks-reset")
         self.aspetta_api("/api/bootstrap", lambda d: d["settings"]["ai"]["tasks"] == {})
-        self.c.aspetta("document.querySelector('[data-task-model=dispensa]')?.value === 'sonnet'")
+        self.c.aspetta("document.querySelector('[data-task-model=dispensa]')?.value === 'claude_code|sonnet'")
 
     def test_2_menu_della_chat_solo_per_questa_chat(self):
         self.s.put("/api/settings", {"ai": {"tasks": {}}})
         self.tutor()
         self.assertIn("solo per questa chat", self.c.valuta("document.querySelector('.model-box').textContent"))
         self.assertIn("Sonnet · medio", self.c.valuta("document.querySelector('.model-box [data-model-sel] option').textContent"))
-        self.c.valuta("""(() => { const e = document.querySelector('.model-box [data-model-sel]'); e.value = 'opus'; e.dispatchEvent(new Event('change', {bubbles: true})); })()""")
+        self.c.valuta("""(() => { const e = document.querySelector('.model-box [data-model-sel]'); e.value = 'claude_code|opus'; e.dispatchEvent(new Event('change', {bubbles: true})); })()""")
         self.s.risposta_ai("Risposta con Opus")
         self.manda("Prima domanda")
         self.c.aspetta("document.querySelector('#tutor-chat .msg-model')", timeout=20)
@@ -498,7 +498,7 @@ class ModelloPerAttivita(ConChrome):
         self.c.aspetta("document.querySelector('#tutor-chat [data-task-sel=dispensa]') && !document.querySelector('#tutor-chat [data-task-sel=dispensa]').hidden", timeout=10)
         # Dispensa PDF: il pulsante riempie la richiesta, il menu vicino sceglie Opus solo per questa dispensa
         self.c.valuta("document.querySelector('#tutor-chat [data-chip=\"5\"]').click()")
-        self.c.valuta("""(() => { const e = document.querySelector('#tutor-chat [data-task-sel=dispensa]'); e.value = 'opus'; e.dispatchEvent(new Event('change', {bubbles: true})); })()""")
+        self.c.valuta("""(() => { const e = document.querySelector('#tutor-chat [data-task-sel=dispensa]'); e.value = 'claude_code|opus'; e.dispatchEvent(new Event('change', {bubbles: true})); })()""")
         n = self.c.valuta("document.querySelectorAll('#tutor-chat .msg-model').length")
         self.s.risposta_ai("Ecco la dispensa.")
         self.c.valuta("document.querySelector('#tutor-chat form').requestSubmit()")
@@ -513,27 +513,362 @@ class ModelloPerAttivita(ConChrome):
         self.s.risposta_ai('{"title": "Quiz", "questions": [{"q": "Q?", "options": ["a", "b"], "answer": 0}]}')
         self.clic("[data-gen=quiz]")
         self.c.aspetta("document.querySelector('#gm') && !document.querySelector('#gml').hidden", timeout=10)
-        self.c.valuta("document.querySelector('#gm').value = 'haiku'")
+        self.c.valuta("document.querySelector('#gm').value = 'claude_code|haiku'")
         self.c.valuta("document.querySelector('[data-go]').click()")
         self.c.aspetta("document.querySelector('.quiz, #score, .q-opt')", timeout=30)
         self.assertEqual(self.argv(), ("haiku", "medium"))
 
-    def test_4_ollama_un_solo_modello(self):
-        self.s.put("/api/settings", {"ai": {"provider": "ollama", "ollama_model": "llama3.1"}})
+    def test_4_claude_e_modelli_locali_insieme(self):
+        o = aiuti.FintoOllama()
+        self.s.put("/api/settings", {"ai": {"provider": "claude_code", "tasks": {}, "ollama_url": o.url}})
         try:
-            self.apri()
+            self.apri("Mac", False)
             self.c.valuta("location.reload()")         # i modelli si leggono una volta per pagina
             self.c.pompa(0.5)
             self.c.aspetta(PRONTA, timeout=30)
-            self.tutor()
-            self.assertIn("Ollama", self.c.valuta("document.querySelector('.model-box').textContent"))
-            self.assertFalse(self.c.valuta("!!document.querySelector('.model-box select')"))
+            self.errori()
+            self.apri_ai()
+            self.c.aspetta("document.querySelectorAll('#s-tasks .tk-row').length === 7", timeout=10)
+            self.c.aspetta("document.querySelector('#s-ostato')?.textContent.includes('2 modelli')", timeout=10)
+            # una riga ha i gruppi Claude Code e Ollama, con i modelli dall'elenco di Ollama
+            gruppi = self.c.valuta("[...document.querySelectorAll('[data-task-model=flashcards] optgroup')].map(g => g.label + ':' + [...g.children].map(o => o.value).join(','))")
+            self.assertEqual(gruppi, ["Claude Code:claude_code|haiku,claude_code|sonnet,claude_code|opus", "Ollama (locale):ollama|qwen3.5:9b,ollama|qwen3.5:4b",
+                                  "Google Gemini:gemini|"])        # Gemini senza chiave: la voce che lo collega
+            self.c.valuta("""(() => { const e = document.querySelector('[data-task-model=flashcards]'); e.value = 'ollama|qwen3.5:4b'; e.dispatchEvent(new Event('change', {bubbles: true})); })()""")
+            self.aspetta_api("/api/bootstrap", lambda d: d["settings"]["ai"]["tasks"].get("flashcards") == {"provider": "ollama", "model": "qwen3.5:4b"})
+            self.c.aspetta("document.querySelector('[data-task-model=flashcards]')?.value === 'ollama|qwen3.5:4b' && !document.querySelector('[data-task-effort=flashcards]')")
+            # nel tutor: il menu della chat passa a un modello locale solo per questa chat
+            self.vai_a(f"#/studio/{self.corso['id']}/tutor", attesa=2)
+            self.c.aspetta("document.querySelector('.model-box [data-model-sel] optgroup[label^=Ollama]')", timeout=15)
+            self.clic("[data-clear-tutor]")
+            self.c.valuta("""(() => { const e = document.querySelector('.model-box [data-model-sel]'); e.value = 'ollama|qwen3.5:9b'; e.dispatchEvent(new Event('change', {bubbles: true})); })()""")
+            n = len(self.s.chiamate_ai())
+            self.manda("Domanda al modello locale")
+            self.c.aspetta("[...document.querySelectorAll('#tutor-chat .msg-model')].pop()?.textContent === 'Qwen 3.5 9B (locale)'", timeout=20)
+            self.assertEqual(len(self.s.chiamate_ai()), n, "Claude non è stato chiamato")
+            self.assertEqual(o.ultima()["model"], "qwen3.5:9b")
+            self.assertIn("Risposta locale finta.", self.c.valuta("[...document.querySelectorAll('#tutor-chat .msg.assistant')].pop().textContent"))
+            # Ollama spento: la riga lo dice e la scelta resta
+            self.s.put("/api/settings", {"ai": {"ollama_url": aiuti.SPENTO}})
             self.vai_a("#/suite")
             self.apri_ai()
-            self.c.aspetta("document.querySelector('#s-tasks .note')", timeout=10)
-            self.assertFalse(self.c.valuta("!!document.querySelector('#s-tasks .tk-row')"))
+            self.c.aspetta("document.querySelector('#s-tasks .tk-warn')?.textContent.includes('Ollama non risponde')", timeout=10)
+            self.assertIn("(non trovato)", self.c.valuta("document.querySelector('[data-task-model=flashcards]').selectedOptions[0].textContent"))
+            self.assertIn("non risponde", self.c.valuta("document.querySelector('#s-ostato').textContent"))
         finally:
-            self.s.put("/api/settings", {"ai": {"provider": "claude_code"}})
+            self.s.put("/api/settings", {"ai": {"provider": "claude_code", "tasks": {}, "ollama_url": aiuti.SPENTO}})
+            o.ferma()
+
+
+class ClaudeNonDisponibileChrome(ConChrome):
+    """Il passaggio automatico al modello locale visto dalla pagina: l'etichetta sotto la risposta, l'indicatore
+    «Claude» / «Locale (offline)» con «Riprova Claude», «Rifai con …» a metà risposta, l'impostazione."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.o = aiuti.FintoOllama()
+        cls.s.put("/api/settings", {"name": "Prova", "ai": {"ollama_url": cls.o.url, "riserva": "qwen3.5:9b", "tasks": {}}})
+        cls.corso = cls.s.post("/api/courses", {"name": "Elettronica"}).json
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.o.ferma()
+        super().tearDownClass()
+
+    def tutor(self):
+        self.apri("Mac", False)
+        self.c.valuta("location.reload()")
+        self.c.pompa(0.5)
+        self.c.aspetta(PRONTA, timeout=30)
+        self.errori()
+        self.vai_a(f"#/studio/{self.corso['id']}/tutor", attesa=2)
+        self.c.aspetta("document.querySelector('.model-box .ai-stato')", timeout=15)
+
+    def manda(self, testo):
+        self.scrivi("#tutor-chat textarea", testo)
+        self.c.valuta("document.querySelector('#tutor-chat form').requestSubmit()")
+
+    def test_1_risposta_locale_indicatore_e_riprova(self):
+        self.s.post("/api/ai/riprova", {})
+        self.tutor()
+        self.assertEqual(self.c.valuta("document.querySelector('.model-box .ai-stato').textContent"), "Claude")
+        self.s.risposta_ai("!!ERRORE API Error: Connection error.")
+        self.manda("Spiegami il transistor")
+        self.c.aspetta("[...document.querySelectorAll('#tutor-chat .msg-model.riserva')].pop()?.closest('.msg') && !document.querySelector('#tutor-chat .typing')", timeout=20)
+        self.assertEqual(self.c.valuta("[...document.querySelectorAll('#tutor-chat .msg-model')].pop().textContent"),
+                         "Risposta di Qwen 3.5 9B (locale): Claude non era disponibile, manca la connessione a internet")
+        self.assertIn("Risposta locale finta.", self.c.valuta("[...document.querySelectorAll('#tutor-chat .msg.assistant')].pop().textContent"))
+        self.c.aspetta("document.querySelector('.model-box .ai-stato')?.textContent === 'Locale (offline)'", timeout=10)
+        self.clic(".model-box [data-riprova-claude]")
+        self.c.aspetta("document.querySelector('.model-box .ai-stato')?.textContent === 'Claude'", timeout=10)
+        self.assertEqual(self.s.get("/api/ai/status").json["pausa"], {})
+        # nell'assistente lo stesso indicatore
+        self.clic("[data-act=ai]")
+        self.c.aspetta("document.querySelector('#drawer .ai-stato')?.textContent === 'Claude'", timeout=10)
+
+    def test_2_rifai_con_il_modello_locale(self):
+        self.s.post("/api/ai/riprova", {})
+        self.tutor()
+        self.s.risposta_ai("!!PARZIALE" + "Il diodo conduce in un verso. " * 3)
+        self.manda("Spiegami il diodo")
+        self.c.aspetta("document.querySelector('#tutor-chat [data-rifai]')", timeout=20)
+        self.assertIn("Rifai con Qwen 3.5 9B (locale)", self.c.valuta("document.querySelector('#tutor-chat [data-rifai]').textContent"))
+        n = len(self.o.richieste)
+        self.clic("#tutor-chat [data-rifai]")
+        self.c.aspetta(f"[...document.querySelectorAll('#tutor-chat .msg-model')].pop()?.textContent === 'Qwen 3.5 9B (locale)'", timeout=20)
+        self.assertEqual(len(self.o.richieste), n + 1)
+        self.assertEqual(self.o.ultima()["messages"][-1]["content"].split("\n")[-1], "Spiegami il diodo")
+
+    def test_3_impostazione_del_modello_di_riserva(self):
+        self.apri("Mac", False)
+        self.errori()
+        self.clic("[data-act=settings]")
+        self.c.aspetta("document.querySelector('.set-nav')")
+        self.clic("[data-st=ai]")
+        self.c.aspetta("document.querySelector('#s-ris-0')", timeout=10)
+        # i due menu in ordine, con i modelli di Ollama e (senza chiave) la voce che collega Gemini
+        self.assertEqual(self.c.valuta("[...document.querySelectorAll('#s-ris-0 option')].map(o => o.value)"), ["", "ollama|qwen3.5:9b", "ollama|qwen3.5:4b", "gemini|"])
+        self.assertEqual(self.c.valuta("document.querySelector('#s-ris-0').value"), "ollama|qwen3.5:9b")
+        self.assertEqual(self.c.valuta("document.querySelector('#s-ris-1').value"), "")
+        self.c.valuta("""(() => { const e = document.querySelector('#s-ris-1'); e.value = 'ollama|qwen3.5:4b'; e.dispatchEvent(new Event('change', {bubbles: true})); })()""")
+        self.aspetta_api("/api/bootstrap", lambda d: d["settings"]["ai"].get("riserve") == [{"provider": "ollama", "model": "qwen3.5:9b"}, {"provider": "ollama", "model": "qwen3.5:4b"}])
+        self.c.aspetta("document.querySelector('#s-ris-0')?.value === 'ollama|qwen3.5:9b'", timeout=10)
+        self.c.valuta("""(() => { const e = document.querySelector('#s-ris-0'); e.value = ''; e.dispatchEvent(new Event('change', {bubbles: true})); })()""")
+        self.aspetta_api("/api/bootstrap", lambda d: d["settings"]["ai"].get("riserve") == [{"provider": "ollama", "model": "qwen3.5:4b"}])
+        self.s.put("/api/settings", {"ai": {"riserva": "qwen3.5:9b"}})
+
+    def test_4_ragionamento_chiuso_sopra_la_risposta(self):
+        self.s.put("/api/settings", {"ai": {"tasks": {"tutor": {"provider": "ollama", "model": "qwen3.5:9b"}}}})
+        self.o.pensiero, self.o.risposta = "Prima scrivo la legge di Ohm, poi sostituisco i valori.", "La corrente è 2 A."
+        try:
+            self.tutor()
+            self.clic("[data-clear-tutor]")
+            self.manda("Quanta corrente passa?")
+            self.c.aspetta("[...document.querySelectorAll('#tutor-chat .msg-model')].pop()?.textContent === 'Qwen 3.5 9B (locale)'", timeout=20)
+            m = "[...document.querySelectorAll('#tutor-chat .msg.assistant')].pop()"
+            self.assertEqual(self.c.valuta(f"{m}.querySelector('.msg-think summary').textContent"), "Ragionamento")
+            self.assertFalse(self.c.valuta(f"{m}.querySelector('.msg-think').open"), "chiuso di base")
+            self.assertEqual(self.c.valuta(f"{m}.querySelector('.md').textContent.trim()"), "La corrente è 2 A.")
+            self.c.valuta(f"{m}.querySelector('.msg-think summary').click()")
+            self.assertIn("legge di Ohm", self.c.valuta(f"{m}.querySelector('.msg-think-t').innerText"))
+            # riaperta dalla cronologia, il riquadro c'è ancora
+            self.c.valuta("location.reload()")
+            self.c.pompa(0.5)
+            self.c.aspetta(PRONTA, timeout=30)
+            self.vai_a(f"#/studio/{self.corso['id']}/tutor", attesa=2)
+            self.c.aspetta("[...document.querySelectorAll('#tutor-chat .msg.assistant')].pop()?.querySelector('.msg-think')", timeout=15)
+            # l'interruttore «Ragiona» nelle impostazioni
+            self.clic("[data-act=settings]")
+            self.c.aspetta("document.querySelector('.set-nav')")
+            self.clic("[data-st=ai]")
+            self.c.aspetta("document.querySelector('[data-task-think=tutor]')", timeout=10)
+            self.assertTrue(self.c.valuta("document.querySelector('[data-task-think=tutor]').checked"))
+            self.assertFalse(self.c.valuta("!!document.querySelector('[data-task-think=quiz]')"), "il quiz usa Claude: c'è lo sforzo")
+            self.c.valuta("document.querySelector('[data-task-think=tutor]').click()")
+            self.aspetta_api("/api/bootstrap", lambda d: d["settings"]["ai"]["tasks"]["tutor"] == {"provider": "ollama", "model": "qwen3.5:9b", "think": False})
+        finally:
+            self.s.put("/api/settings", {"ai": {"tasks": {}}})
+            self.o.pensiero, self.o.risposta = "", "Risposta locale finta."
+
+    def test_5_tieni_il_modello_in_memoria(self):
+        self.apri("Mac", False)
+        self.errori()
+        self.clic("[data-act=settings]")
+        self.c.aspetta("document.querySelector('.set-nav')")
+        self.clic("[data-st=ai]")
+        self.c.aspetta("document.querySelector('#s-keep')", timeout=10)
+        self.assertEqual(self.c.valuta("[...document.querySelectorAll('#s-keep option')].map(o => o.value)"), ["5m", "30m", "0"])
+        self.assertEqual(self.c.valuta("document.querySelector('#s-keep').value"), "5m")
+        self.c.valuta("""(() => { const e = document.querySelector('#s-keep'); e.value = '0'; e.dispatchEvent(new Event('change', {bubbles: true})); })()""")
+        self.aspetta_api("/api/bootstrap", lambda d: d["settings"]["ai"]["ollama_keep_alive"] == "0")
+        self.s.put("/api/settings", {"ai": {"ollama_keep_alive": "5m"}})
+
+
+class GeminiImpostazioni(ConChrome):
+    """Google Gemini nelle Impostazioni: la scheda del fornitore, la chiave incollata e provata (sbagliata: il motivo e non
+    si salva; giusta: «Chiave salvata ✓ ···abcd»), il menu dei modelli dall'elenco, Gemini nel «Modello per attività»,
+    «Rimuovi la chiave». La chiave non torna mai alla pagina. Con un Gemini finto."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.g = aiuti.FintoGemini()
+        cls.ambiente = {"LS_GEMINI_URL": cls.g.url}
+        super().setUpClass()
+        cls.s.put("/api/settings", {"name": "Prova"})
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.g.ferma()
+
+    def tearDown(self):
+        self.assertEqual(self.errori(), [])
+
+    def test_chiave_modelli_e_attivita(self):
+        self.s.put("/api/settings", {"ai": {"gemini_avviso_visto": True}})      # la privacy: in test_procedura_guidata_e_privacy
+        self.c.vai("about:blank")
+        self.apri("Mac", False)
+        self.errori()
+        self.clic("[data-act=settings]")
+        self.c.aspetta("document.querySelector('.set-nav')")
+        self.clic("[data-st=ai]")
+        self.c.aspetta("document.querySelector('#s-gkey') && document.querySelectorAll('#s-tasks .tk-row').length === 7", timeout=10)
+        self.assertTrue(self.c.valuta("!!document.querySelector('input[name=prov][value=gemini]')"), "manca la scheda di Gemini")
+        self.c.valuta("document.querySelector('#s-gemini').closest('details').open = true")
+        # una chiave sbagliata: il motivo, e non si salva
+        self.scrivi("#s-gkey", "AIzaChiaveSbagliata_000000000000000")
+        self.clic("#s-gtest")
+        self.c.aspetta("/non è valida/.test(document.querySelector('#s-gres').textContent)", timeout=10)
+        self.assertFalse(self.s.get("/api/bootstrap").json["settings"]["ai"]["has_gemini_key"])
+        # quella giusta: si salva, la pagina vede solo la fine
+        self.scrivi("#s-gkey", "  " + aiuti.CHIAVE_GEMINI + " ")
+        self.clic("#s-gtest")
+        self.aspetta_api("/api/bootstrap", lambda d: d["settings"]["ai"]["has_gemini_key"])
+        self.c.aspetta("document.querySelector('#s-gemini')?.textContent.includes('Chiave salvata ✓ ···abcd')", timeout=10)
+        self.c.aspetta("document.querySelector('#s-gmodel')?.value === 'gemini-3.8-flash'", timeout=10)
+        self.assertEqual(self.c.valuta("[...document.querySelectorAll('#s-gmodel option')].map(o => o.textContent)"),
+                         ["Gemini 3.8 Flash · proposto", "Gemini 3.5 Flash-Lite", "Gemini 2.5 Flash", "Gemini 4 Neon"])
+        self.assertNotIn(aiuti.CHIAVE_GEMINI[:-4], self.c.valuta("document.documentElement.outerHTML"))
+        # Gemini per le flashcard, con lo sforzo dell'attività
+        self.assertIn("Google Gemini", self.c.valuta("[...document.querySelectorAll('[data-task-model=flashcards] optgroup')].map(g => g.label).join()"))
+        self.c.valuta("""(() => { const e = document.querySelector('[data-task-model=flashcards]'); e.value = 'gemini|gemini-3.5-flash-lite'; e.dispatchEvent(new Event('change', {bubbles: true})); })()""")
+        self.aspetta_api("/api/bootstrap", lambda d: d["settings"]["ai"]["tasks"].get("flashcards") == {"provider": "gemini", "model": "gemini-3.5-flash-lite", "effort": "low"})
+        # «Rimuovi la chiave», con la conferma
+        self.c.aspetta("document.querySelector('#s-gdel')", timeout=10)
+        self.clic("#s-gdel")
+        self.c.aspetta("document.querySelector('.modal-wrap [data-ok]')")
+        self.clic(".modal-wrap [data-ok]")
+        self.aspetta_api("/api/bootstrap", lambda d: not d["settings"]["ai"]["has_gemini_key"])
+        self.c.aspetta("document.querySelector('[data-task-model=flashcards]') && /Manca la chiave di Gemini/.test(document.querySelector('#s-tasks').textContent)", timeout=10)
+        self.s.put("/api/settings", {"ai": {"tasks": {}}})
+
+    def test_procedura_guidata_e_privacy(self):
+        """Scegliere Gemini senza chiave: prima la conferma sulla privacy («Ho capito», una volta sola), poi la procedura
+        in 3 passi con i disegni; la chiave sbagliata dice il motivo, quella giusta «Collegato ✓» e la scelta si salva.
+        L'avviso sulla privacy accanto al fornitore e nella chat; «La mia chiave è del piano a pagamento» lo toglie."""
+        self.s.delete("/api/ai/gemini/chiave")
+        self.s.put("/api/settings", {"ai": {"tasks": {}, "gemini_avviso_visto": False, "gemini_pagamento": False}})
+        self.c.vai("about:blank")             # la pagina si ricarica davvero, con le impostazioni di adesso
+        self.apri("Mac", False)
+        self.errori()
+        self.clic("[data-act=settings]")
+        self.c.aspetta("document.querySelector('.set-nav')")
+        self.clic("[data-st=ai]")
+        self.c.aspetta("document.querySelectorAll('#s-tasks .tk-row').length === 7", timeout=10)
+        self.assertIn("Gemini e la privacy", self.c.valuta("document.querySelector('.gm-privacy-breve')?.textContent || ''"))
+        self.assertEqual(self.c.valuta("[...document.querySelectorAll('[data-task-model=flashcards] option')].filter(o => o.value.startsWith('gemini')).map(o => o.textContent)"),
+                         ["Collega Gemini con la tua chiave…"])
+        # la scelta: prima la privacy
+        self.c.valuta("""(() => { const e = document.querySelector('[data-task-model=flashcards]'); e.focus(); e.value = 'gemini|'; e.dispatchEvent(new Event('change', {bubbles: true})); })()""")
+        self.c.aspetta("[...document.querySelectorAll('.modal-wrap h2')].some(h => h.textContent === 'Prima di usare Gemini')", timeout=10)
+        self.assertEqual(self.c.valuta("document.querySelector('[data-task-model=flashcards]').value"), "claude_code|haiku", "intanto la scelta torna quella di prima")
+        self.assertIn("migliorare i suoi prodotti", self.c.valuta("document.querySelector('.gm-conferma').textContent"))
+        self.clic(".modal-wrap:has(.gm-conferma) [data-ok]")
+        self.aspetta_api("/api/bootstrap", lambda d: d["settings"]["ai"]["gemini_avviso_visto"])
+        # poi la procedura: 3 passi, un disegno per passo, il link ad AI Studio e «Gratis o a pagamento?»
+        self.c.aspetta("document.querySelector('.gm-proc .gm-figura svg')", timeout=10)
+        self.assertEqual(self.c.valuta("[...document.querySelectorAll('.gm-passi li')].map(l => l.textContent.slice(1))"),
+                         ["Crea la tua chiave gratuita", "Copia la chiave", "Incollala qui"])
+        self.assertEqual(self.c.valuta("document.querySelector('.gm-testo a.btn').href"), "https://aistudio.google.com/apikey")
+        self.assertIn("Gratis o a pagamento?", self.c.valuta("document.querySelector('.gm-gratis summary').textContent"))
+        self.assertIn("Guida completa", self.c.valuta("document.querySelector('.gm-piede').textContent"))
+        self.assertEqual(self.c.valuta("document.querySelector('.gm-piede a').getAttribute('href')"), "/docs/guida-gemini.pdf")
+        self.clic("#gp-avanti")
+        self.c.aspetta("document.querySelector('.gm-testo h3').textContent === 'Passo 2 · Copia la chiave'")
+        self.assertIn("Non darla a nessuno", self.c.valuta("document.querySelector('.gm-attenzione').textContent"))
+        self.clic("#gp-avanti")
+        self.c.aspetta("document.querySelector('#gp-chiave')")
+        self.scrivi("#gp-chiave", "AIzaChiaveSbagliata_000000000000000")
+        self.clic("#gp-prova")
+        self.c.aspetta("/non è valida/.test(document.querySelector('#gp-esito').textContent)", timeout=10)
+        self.scrivi("#gp-chiave", aiuti.CHIAVE_GEMINI)
+        self.clic("#gp-prova")
+        self.c.aspetta("/Collegato ✓/.test(document.querySelector('#gp-esito').textContent)", timeout=10)
+        self.assertEqual(self.c.valuta("document.querySelector('#gp-avanti').textContent"), "Fine")
+        self.assertNotIn(aiuti.CHIAVE_GEMINI[:-4], self.c.valuta("document.documentElement.outerHTML"))
+        self.clic("#gp-avanti")
+        # la scelta di prima si rifà da sola, con il Flash proposto
+        self.aspetta_api("/api/bootstrap", lambda d: d["settings"]["ai"]["tasks"].get("flashcards", {}).get("provider") == "gemini")
+        self.assertEqual(self.s.get("/api/bootstrap").json["settings"]["ai"]["tasks"]["flashcards"]["model"], "gemini-3.8-flash")
+        # una seconda scelta di Gemini: niente più finestre
+        self.c.aspetta("document.querySelector('[data-task-model=quiz] option[value=\"gemini|gemini-4-neon\"]')", timeout=10)
+        self.c.valuta("""(() => { const e = document.querySelector('[data-task-model=quiz]'); e.value = 'gemini|gemini-4-neon'; e.dispatchEvent(new Event('change', {bubbles: true})); })()""")
+        self.aspetta_api("/api/bootstrap", lambda d: d["settings"]["ai"]["tasks"].get("quiz", {}).get("model") == "gemini-4-neon")
+        self.assertFalse(self.c.valuta("[...document.querySelectorAll('.modal-wrap h2')].some(h => h.textContent === 'Prima di usare Gemini')"))
+        # l'avviso nel riquadro di Gemini, e l'interruttore del piano a pagamento
+        self.c.aspetta("document.querySelector('#s-gemini .gm-privacy')", timeout=10)
+        self.c.valuta("""(() => { const e = document.querySelector('#s-gpaga'); e.checked = true; e.dispatchEvent(new Event('change', {bubbles: true})); })()""")
+        self.aspetta_api("/api/bootstrap", lambda d: d["settings"]["ai"]["gemini_pagamento"])
+        self.c.aspetta("document.querySelector('#s-gemini') && !document.querySelector('#s-gemini .gm-privacy') && !document.querySelector('.gm-privacy-breve')", timeout=10)
+        self.s.put("/api/settings", {"ai": {"gemini_pagamento": False}})
+        # nella chat: «Gemini · piano gratuito» accanto al modello
+        c = self.s.post("/api/courses", {"name": "Analisi"}).json
+        self.s.put("/api/settings", {"ai": {"tasks": {"tutor": {"provider": "gemini", "model": "gemini-3.8-flash"}}}})
+        self.c.vai("about:blank")
+        self.apri("Mac", False)
+        self.vai_a(f"#/studio/{c['id']}/tutor", attesa=2)
+        self.c.aspetta("document.querySelector('.model-box .ai-stato.gem')", timeout=15)
+        self.assertEqual(self.c.valuta("document.querySelector('.model-box .ai-stato.gem').textContent"), "Gemini · piano gratuito")
+        self.assertIn("migliorare i suoi prodotti", self.c.valuta("document.querySelector('.model-box .ai-stato.gem').title"))
+        self.s.put("/api/settings", {"ai": {"tasks": {}}})
+        self.s.delete("/api/ai/gemini/chiave")
+
+
+class GeminiCompatibilita(ConChrome):
+    """Fase 3 di Gemini: una risposta di Gemini (finto) con formule nei quattro modi, circuito, molecola, grafico, svg,
+    scena di fisica, codice e azioni dell'agenda si disegna nel tutor come quella di Claude; una dispensa scritta da
+    Gemini diventa il PDF tra i materiali."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.g = aiuti.FintoGemini()
+        cls.ambiente = {"LS_GEMINI_URL": cls.g.url}
+        super().setUpClass()
+        cls.s.put("/api/settings", {"name": "Prova"})
+        assert cls.s.post("/api/ai/gemini/prova", {"chiave": aiuti.CHIAVE_GEMINI}).json["ok"]
+        cls.s.put("/api/settings", {"ai": {"gemini_avviso_visto": True, "tasks": {
+            t: {"provider": "gemini", "model": "gemini-3.8-flash"} for t in ("tutor", "dispensa")}}})
+        cls.corso = cls.s.post("/api/courses", {"name": "Elettronica", "features": {
+            "circuiti": {"abilitato": True, "on": True}, "molecole": {"abilitato": True, "on": True},
+            "codice": {"abilitato": True, "on": True}, "fisica": {"abilitato": True, "on": True}}}).json
+        scope = f"course:{cls.corso['id']}"
+        cls.g.risposta = aiuti.RISPOSTA_CON_TUTTO
+        ev = aiuti.leggi_sse(cls.s.post("/api/ai/chat", {"scope": scope, "message": "Mostrami tutto"}).corpo)
+        cls.g.risposta = '<dispensa titolo="Il diodo">\n# Il diodo\nLa corrente: $I = I_s(e^{V/V_T}-1)$.\n</dispensa>'
+        aiuti.leggi_sse(cls.s.post("/api/ai/chat", {"scope": scope, "message": "Fammi una dispensa", "task": "dispensa",
+                                                     "conversation_id": ev[-1]["conversation_id"]}).corpo)
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.g.ferma()
+
+    def test_risposta_disegnata_e_dispensa_in_pdf(self):
+        self.apri("Mac")
+        self.errori()
+        self.vai_a(f"#/studio/{self.corso['id']}/tutor", attesa=2)
+        q = "document.querySelector('#tutor-chat')"
+        self.c.aspetta(f"{q}?.querySelector('figure.circ .circ-draw svg') && {q}.querySelector('figure.mol svg')"
+                       f" && {q}.querySelector('.js-plotly-plot') && {q}.querySelector('figure.fis')?._fis", timeout=40)
+        d = self.c.valuta(f"""(() => {{ const t = {q}; return {{
+            katex: t.querySelectorAll('.katex').length, display: t.querySelectorAll('.katex-display').length,
+            figure: t.querySelectorAll('figure.viz').length, errori: t.querySelectorAll('.viz-err').length,
+            svg: !!t.querySelector('figure.viz .viz-paper img[alt="Disegno del tutor"]'),
+            codice: [...t.querySelectorAll('pre code')].some(c => c.textContent.includes('print("ciao")')),
+            azioni: [...t.querySelectorAll('.actions-box .act')].map(a => a.querySelector('b').textContent),
+            grezzo: t.textContent.includes('```') }}; }})()""")
+        self.assertGreaterEqual(d["katex"], 4, d)
+        self.assertGreaterEqual(d["display"], 2, d)
+        self.assertEqual((d["figure"], d["errori"], d["svg"], d["codice"]), (5, 0, True, True), d)
+        self.assertEqual(d["azioni"], ["Ripassa la legge di Ohm"])
+        self.assertFalse(d["grezzo"], "un blocco è rimasto scritto come testo")
+        # la dispensa di Gemini: «Crea il PDF» la stampa e la salva tra i materiali
+        self.clic("#tutor-chat .doc-card [data-doc-make]")
+        self.c.aspetta("document.querySelector('#tutor-chat .doc-card[data-state=ready]')", timeout=150)
+        mats = self.s.get(f"/api/materials?course_id={self.corso['id']}").json
+        self.assertTrue(any(m["title"] == "Il diodo" and m["mime"] == "application/pdf" for m in mats), mats)
+        self.assertEqual(self.errori(), [])
 
 
 class AllegatiChat(ConChrome):
@@ -1129,6 +1464,129 @@ class ModuliSicuri(ConChrome):
         self.assertTrue(self.c.valuta("document.querySelector('#drawer').textContent.includes('Testo arrivato prima')"))
 
 
+class SovrapposizioniDelleProposte(ConChrome):
+    """Le proposte «evento» dell'AI controllate contro l'agenda e tra loro: la scheda dice «si sovrappone a», «Sposta
+    nel primo spazio libero» cambia giorno e ora, «Aggiungi tutto» chiede cosa fare delle sovrapposte. E la scheda
+    Studio delle impostazioni."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.s.put("/api/settings", {"name": "Prova", "studio": {
+            "fasce": {str(g): [["09:00", "13:00"], ["15:00", "19:00"]] for g in range(7)}, "max_ore": 6, "pausa_min": 15}})
+        import datetime
+        cls.d = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
+        cls.s.post("/api/events", {"title": "Lezione di Fisica", "date": cls.d, "start": "09:00", "end": "11:00",
+                                   "category": "Università"})
+
+    def tearDown(self):
+        self.assertEqual(self.errori(), [])
+
+    def manda(self, testo):
+        self.c.aspetta("document.querySelector('#drawer form textarea')")
+        self.c.valuta(f"""(() => {{ const t = document.querySelector('#drawer form textarea'); t.value = {json.dumps(testo)};
+            document.querySelector('#drawer form').requestSubmit(); }})()""")
+
+    def test_1_scheda_sposta_e_aggiungi_tutto(self):
+        az = [{"type": "event", "title": "Studio A", "date": self.d, "start": "10:00", "end": "12:00", "category": "Studio"},
+              {"type": "event", "title": "Studio B", "date": self.d, "start": "15:00", "end": "16:00", "category": "Studio"},
+              {"type": "event", "title": "Studio C", "date": self.d, "start": "15:30", "end": "16:30", "category": "Studio"}]
+        self.s.risposta_ai("Ecco il piano.\n```azioni\n" + json.dumps(az) + "\n```")
+        self.apri("Mac", False)
+        self.errori()
+        self.clic("[data-act=ai]")
+        self.manda("Pianifica lo studio di domani")
+        self.c.aspetta("document.querySelectorAll('#drawer .act').length === 3 && document.querySelectorAll('#drawer .act-warn').length === 2", timeout=20)
+        warn = self.c.valuta("[...document.querySelectorAll('#drawer .act')].map(r => r.querySelector('.act-warn')?.textContent || '')")
+        self.assertIn("Lezione di Fisica", warn[0])
+        self.assertEqual(warn[1], "")
+        self.assertIn("Studio B (proposta qui sopra)", warn[2])
+        # A: 11:15-13:00 è troppo corto per 2 ore; il pomeriggio è di B e C fino alle 16:30 (+15 minuti di pausa)
+        self.assertIn("16:45–18:45", self.c.valuta("document.querySelector('#drawer [data-move=\"0\"]').textContent"))
+        self.clic("#drawer [data-move='0']")
+        self.c.aspetta("!document.querySelector('#drawer .act[data-i=\"0\"] .act-warn') && document.querySelector('#drawer .act[data-i=\"0\"] small').textContent.includes('16:45')")
+        # «Aggiungi tutto»: C si sovrappone a B → la finestra chiede; «Spostale» la mette nel primo spazio libero
+        self.clic("#drawer [data-apply-all]")
+        self.c.aspetta("document.querySelector('.modal [data-sc=sposta]')")
+        self.assertIn("Un evento si sovrappone", self.c.valuta("document.querySelector('.modal h2').textContent"))
+        self.clic(".modal [data-sc=sposta]")
+        evs = self.aspetta_api("/api/bootstrap", lambda d: len(d["events"]) == 4)["events"]
+        orari = {e["title"]: (e["start"], e["end"]) for e in evs}
+        self.assertEqual(orari["Studio A"], ("16:45", "18:45"))
+        self.assertEqual(orari["Studio B"], ("15:00", "16:00"))
+        self.assertEqual(orari["Studio C"], ("11:15", "12:15"))
+        v = sorted(orari.values())
+        self.assertTrue(all(a[1] <= b[0] for a, b in zip(v, v[1:])), f"eventi sovrapposti: {v}")
+        self.c.aspetta("document.querySelectorAll('#drawer .act.done').length === 3 && !document.querySelector('#drawer [data-apply-all]')")
+
+    def test_2_gia_in_agenda_e_salta(self):
+        """Riaperta la conversazione, le proposte già aggiunte risultano «Già in agenda»; «Saltale» lascia le sovrapposte."""
+        az = [{"type": "event", "title": "Lezione di Fisica", "date": self.d, "start": "09:00", "end": "11:00"},
+              {"type": "event", "title": "Ripasso", "date": self.d, "start": "10:00", "end": "11:00"},
+              {"type": "task", "title": "Comprare il libro"}]
+        self.s.risposta_ai("Piano.\n```azioni\n" + json.dumps(az) + "\n```")
+        self.apri("Mac", False)
+        self.errori()
+        self.clic("[data-act=ai]")
+        self.c.valuta("document.querySelector('#drawer [data-conv-new], #drawer [data-clear]')?.click()")
+        self.manda("Organizza domani")
+        self.c.aspetta("[...document.querySelectorAll('#drawer .msg.assistant')].pop()?.textContent.includes('Già in agenda')", timeout=20)
+        prima = len(self.s.get("/api/bootstrap").json["events"])
+        self.c.valuta("[...document.querySelectorAll('#drawer [data-apply-all]')].pop().click()")
+        self.c.aspetta("document.querySelector('.modal [data-sc=salta]')")
+        self.clic(".modal [data-sc=salta]")
+        self.aspetta_api("/api/bootstrap", lambda d: any(t["title"] == "Comprare il libro" for t in d["tasks"]))
+        self.c.pompa(0.5)
+        self.assertEqual(len(self.s.get("/api/bootstrap").json["events"]), prima, "le sovrapposte non si aggiungono")
+
+    def test_3_impostazioni_studio(self):
+        self.apri("Mac", False)
+        self.errori()
+        self.clic("[data-act=settings]")
+        self.c.aspetta("document.querySelector('.set-nav')")
+        self.clic("[data-st=studio]")
+        self.c.aspetta("document.querySelectorAll('.st-giorno').length === 7")
+        self.s.put("/api/settings", {"studio": {"fasce": {"6": []}}})
+        self.clic("[data-st=generale]")
+        self.c.valuta("location.reload()")
+        self.c.aspetta(PRONTA, timeout=20)
+        self.clic("[data-act=settings]")
+        self.c.aspetta("document.querySelector('.set-nav')")
+        self.clic("[data-st=studio]")
+        self.c.aspetta("document.querySelector('[data-st-add=\"6\"]')")
+        self.clic("[data-st-add='6']")
+        self.aspetta_api("/api/bootstrap", lambda d: d["settings"]["studio"]["fasce"]["6"] == [["09:00", "11:00"]])
+        self.c.aspetta("document.querySelectorAll('.st-giorno')[6].querySelectorAll('.st-fascia').length === 1")
+        self.scrivi("#st-pausa", "30")
+        self.aspetta_api("/api/bootstrap", lambda d: d["settings"]["studio"]["pausa_min"] == 30)
+        self.scrivi("#st-max", "4.5")
+        self.aspetta_api("/api/bootstrap", lambda d: d["settings"]["studio"]["max_ore"] == 4.5)
+
+    def test_4_ripianifica_lo_studio(self):
+        """Agenda → «Ripianifica lo studio»: l'anteprima prima → dopo con il motivo, «Applica» sposta, «Annulla» rimette."""
+        self.s.put("/api/settings", {"studio": {"max_ore": 6, "pausa_min": 15,
+                                                "fasce": {str(g): [["09:00", "13:00"], ["15:00", "19:00"]] for g in range(7)}}})
+        for e in self.s.get("/api/bootstrap").json["events"]:      # le sessioni delle prove di prima, tolte di mezzo
+            if e["category"] == "Studio":
+                self.s.delete(f"/api/events/{e['id']}")
+        ses = self.s.post("/api/events", {"title": "Da spostare", "date": self.d, "start": "09:30", "end": "10:30",
+                                          "category": "Studio"}).json
+        self.apri("Mac", False)
+        self.errori()
+        self.vai_a("#/agenda")
+        self.clic("[data-replan]")
+        self.c.aspetta("document.querySelector('.rp-row') && !document.querySelector('#rp-ok').disabled", timeout=10)
+        riga = self.c.valuta("document.querySelector('.rp-row').textContent")
+        self.assertIn("Da spostare", riga)
+        self.assertIn("«Lezione di Fisica»", riga)
+        self.assertIn("11:15–12:15", riga)
+        self.clic("#rp-ok")
+        self.aspetta_api("/api/bootstrap", lambda d: any(e["id"] == ses["id"] and e["start"] == "11:15" for e in d["events"]))
+        self.c.aspetta("[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('Spostata 1 sessione'))")
+        self.c.valuta("[...document.querySelectorAll('.toast .toast-act')].pop().click()")
+        self.aspetta_api("/api/bootstrap", lambda d: any(e["id"] == ses["id"] and e["start"] == "09:30" for e in d["events"]))
+
+
 class BloccoConModuloAperto(ConChrome):
     """U1: se la sessione scade mentre scrivi in un modulo, dopo il PIN il modulo torna con quello che avevi scritto;
     e mentre lavori la pagina rinnova la sessione da sola."""
@@ -1476,6 +1934,46 @@ class PalazziDellaMemoria(ConChrome):
         fuori = self.c.valuta("Math.max(document.documentElement.scrollWidth, document.querySelector('.pz').scrollWidth) - innerWidth")
         self.assertLessEqual(fuori, 1, f"l'editor è più largo dello schermo di {fuori} px")
 
+    def due_postazioni(self):
+        loci = self.s.get(f"/api/memoria/palazzi/{self.p['id']}").json["rooms"][0]["loci"]
+        while len(loci) < 2:
+            self.s.post(f"/api/memoria/stanze/{self.rid}/postazioni", {"x": 0.3, "y": 0.3})
+            loci = self.s.get(f"/api/memoria/palazzi/{self.p['id']}").json["rooms"][0]["loci"]
+        return loci[0], loci[1]
+
+    def test_6_nome_scritto_e_subito_un_altra_puntina(self):
+        """I16: scrivendo il nome di una postazione e toccando subito un'altra puntina, il nome si perdeva (la pagina
+        impediva al campo di «uscire», e il salvataggio non partiva o finiva sulla postazione sbagliata)."""
+        a, b = self.due_postazioni()
+        nome_b = b["name"]
+        self.apri_editor()
+        self.clic(f"[data-pz-pick=\"{a['id']}\"]")
+        self.c.aspetta("document.querySelector('[data-pz-lname]')")
+        # scritto come lo scrive una persona (un valore messo da script non fa partire «change» all'uscita dal campo)
+        self.c.valuta("(() => { const n = document.querySelector('[data-pz-lname]'); n.focus(); n.select(); })()")
+        self.c.chiama("Input.insertText", text="Nome scritto di fretta")
+        r = self.c.valuta(f"(() => {{ const p = document.querySelector('[data-pz-pin=\"{b['id']}\"]').getBoundingClientRect(); return [p.left + p.width / 2, p.top + p.height / 2]; }})()")
+        for t in ("mousePressed", "mouseReleased"):
+            self.c.chiama("Input.dispatchMouseEvent", type=t, x=r[0], y=r[1], button="left", clickCount=1)
+        self.c.pompa(0.8)
+        loci = {l["id"]: l["name"] for l in self.s.get(f"/api/memoria/palazzi/{self.p['id']}").json["rooms"][0]["loci"]}
+        self.assertEqual(loci[a["id"]], "Nome scritto di fretta", "il nome non è stato salvato sulla postazione in cui l'hai scritto")
+        self.assertEqual(loci[b["id"]], nome_b, "il nome è finito sulla postazione sbagliata")
+        self.s.put(f"/api/memoria/postazioni/{a['id']}", {"name": a["name"]})
+
+    def test_7_doppio_clic_su_chiedi_al_tutor(self):
+        """I15: «Chiedi al tutor» (immagine vivida) col doppio clic faceva due chiamate all'AI."""
+        self.s.risposta_ai("Il letto si piega in due.")
+        self.apri_editor()
+        self.clic(f"[data-pz-pick=\"{self.l['id']}\"]")
+        self.c.aspetta("document.querySelector('[data-pz-vask]:not([disabled])')")
+        prima = sum(1 for m, u in self.c.richieste if m == "POST" and u.endswith("/api/memoria/vivido"))
+        self.c.valuta("(() => { const b = document.querySelector('[data-pz-vask]'); b.click(); b.click(); })()")
+        self.c.aspetta("document.querySelector('[data-pv-ok]')", timeout=20)
+        self.c.pompa(0.5)
+        dopo = sum(1 for m, u in self.c.richieste if m == "POST" and u.endswith("/api/memoria/vivido"))
+        self.assertEqual(dopo - prima, 1, "il doppio clic ha fatto due chiamate all'AI")
+
 
 class SuiteAWidget(ConChrome):
     """La Suite a widget: griglia e misure su Mac e telefono (niente trabocca), la scheda «Widget» delle impostazioni
@@ -1635,6 +2133,46 @@ class ModificaWidget(SuiteAWidget):
 
     def tocco(self, tipo, x=0, y=0):
         self.c.chiama("Input.dispatchTouchEvent", type=tipo, touchPoints=[] if tipo == "touchEnd" else [{"x": x, "y": y}])
+
+    def altro_dispositivo(self, *tipi):
+        """Un'altra scheda (o il telefono dell'altra stanza) salva il suo layout del Mac."""
+        lista = [{"id": f"x{i}", "tipo": t, "misura": "m", "opzioni": {}} for i, t in enumerate(tipi, 1)]
+        self.assertEqual(self.s.put("/api/settings", {"widgets": {"mac": lista}}).stato, 200)
+        return [x["id"] for x in lista]
+
+    def test_5_altra_scheda_ha_cambiato_il_layout(self):
+        """W5: due schede o due dispositivi: vinceva l'ultimo salvataggio e il layout dell'altro spariva in silenzio. Ora un
+        salvataggio che parte da un layout vecchio si ferma (409), la pagina carica quello nuovo e lo dice; e entrando in
+        modifica la pagina rilegge il layout dal server."""
+        ids = self.altro_dispositivo("saluto", "stato")
+        # la pagina (ferma al layout di prima) prova a salvare: non sovrascrive niente
+        ok = self.c.valuta("""(async () => { const w = await import('/js/widgets.js');
+            const prima = w.layout('mac').map(x => x.id);
+            const r = await w.salvaLayout('mac', w.layout('mac').slice(1));
+            return { r, prima: prima.length, dopo: w.layout('mac').map(x => x.id) }; })()""")
+        self.assertIs(ok["r"], False)
+        self.assertGreater(ok["prima"], 2)
+        self.assertEqual(ok["dopo"], ids, "la pagina non ha caricato il layout dell'altra scheda")
+        self.assertEqual([x["id"] for x in self.layout()], ids, "il layout dell'altra scheda è stato sovrascritto")
+        self.assertTrue(self.c.valuta("[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('cambiato da un'))"), "nessun avviso")
+        self.errori()           # il 409 compare tra gli errori di rete del browser: è voluto
+        # un salvataggio in coda dietro quello fermato non parte (partiva dal layout vecchio): uno solo ferma e scarta l'altro
+        self.altro_dispositivo("saluto", "stato", "meteo")
+        r = self.c.valuta("""(async () => { const w = await import('/js/widgets.js');
+            const a = w.salvaLayout('mac', w.layout('mac').slice(1)), b = w.salvaLayout('mac', w.layout('mac').slice(2));
+            return [await a, await b]; })()""")
+        self.assertEqual(r, [False, False])
+        self.assertEqual(len(self.layout()), 3, "un salvataggio in coda ha sovrascritto il layout dell'altra scheda")
+        self.errori()
+        # entrando in modifica la pagina rilegge il layout e parte da quello
+        ids = self.altro_dispositivo("meteo", "saluto", "stato", "settimana")
+        self.clic("[data-wg-edit]")
+        self.c.aspetta("document.querySelectorAll('#view .wg[data-wid]').length === 4 && document.querySelector('.wg[data-wid=x4]')", timeout=10)
+        self.assertTrue(self.c.valuta("[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('altro dispositivo'))"))
+        self.c.valuta("document.querySelector('.wg[data-wid=x4] .wg-minus').click()")
+        lay = self.aspetta_api("/api/bootstrap", lambda d: len(d["settings"]["widgets"]["mac"] or []) == 3)
+        self.assertEqual([x["id"] for x in lay["settings"]["widgets"]["mac"]], ids[:3])
+        self.assertEqual(self.errori(), [])
 
     def test_4_mac_modifica_trascina_togli_aggiungi(self):
         self.clic("[data-wg-edit]")
@@ -1829,14 +2367,112 @@ class BorsaWidget(SuiteAWidget):
         self.c.valuta("document.querySelector('.wg[data-wid=lontano]').scrollIntoView()")
         self.c.aspetta("!!document.querySelector('.wg[data-wid=lontano] [data-bchart]')", timeout=15)
         self.assertGreater(self.f.conta("LONTANO.MI"), prima)
-        # senza connessione: «Aggiorna» lascia gli ultimi dati, con l'avviso
+        # la fonte non risponde: «Aggiorna» lascia gli ultimi dati, con l'avviso e il motivo
         self.metti([{"id": "t1", "tipo": "titoli", "misura": "m", "opzioni": {"simboli": ["ENI.MI"]}}])
         self.c.aspetta("!!document.querySelector('.wg[data-wid=t1] .bs-val')", timeout=15)
         self.f.modo = "giu"
         self.c.valuta("document.querySelector('.wg[data-wid=t1] [data-bs-agg]').click()")
-        self.c.aspetta("document.querySelector('.wg[data-wid=t1]').textContent.includes('Senza connessione')", timeout=15)
+        self.c.aspetta("document.querySelector('.wg[data-wid=t1]').textContent.includes('Fonte non disponibile')", timeout=15)   # W7: il motivo vero (503), non «Senza connessione»
         self.assertIn("25,29", self.c.valuta("document.querySelector('.wg[data-wid=t1]').textContent"))
         self.f.modo = "ok"
+
+    def test_7_simbolo_non_valido_non_fa_fallire_gli_altri(self):
+        """W8: un simbolo scritto male nelle opzioni mostra il suo errore, gli altri titoli arrivano lo stesso."""
+        self.f.modo = "ok"
+        self.metti([{"id": "t1", "tipo": "titoli", "misura": "l", "opzioni": {"simboli": ["ENI.MI", "NON VALIDO!", "AAPL"]}}])
+        self.c.aspetta("document.querySelectorAll('.wg[data-wid=t1] .bs-val').length === 2", timeout=20)
+        riga = self.c.valuta("document.querySelector('.wg[data-wid=t1] [data-bsym=\"NON VALIDO!\"]').textContent")
+        self.assertIn("Simbolo non valido", riga)
+        self.assertNotIn("Carico", riga)
+
+    def test_8_chiave_di_twelve_data_non_si_perde_in_silenzio(self):
+        """W10: la chiave scritta e non salvata ferma «Fatto» con un avviso; «Togli» chiede conferma."""
+        self.f.modo = "ok"
+        self.metti([{"id": "t1", "tipo": "titoli", "misura": "m", "opzioni": {"simboli": ["AAPL"]}}])
+        try:
+            self.clic("[data-act=settings]")
+            self.c.aspetta("document.querySelector('.set-nav')")
+            self.clic("[data-st=widget]")
+            self.c.aspetta("document.querySelector('[data-wrow=t1] [data-wopz]')")
+            self.c.valuta("document.querySelector('[data-wrow=t1] [data-wopz]').click()")
+            self.c.aspetta("document.querySelector('[data-bkey-in]')")
+            self.scrivi("[data-bkey-in]", "chiave-di-prova-12345")
+            self.c.valuta("document.querySelector('[data-wo-ok]').click()")
+            self.c.aspetta("[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('non l\\'hai salvata'))", timeout=10)
+            self.assertTrue(self.c.valuta("!!document.querySelector('[data-bkey-in]')"), "la finestra si è chiusa e la chiave è andata persa")
+            self.assertFalse(self.s.get("/api/bootstrap").json["settings"]["borsa"].get("ha_chiave_twelvedata"))
+            # salvata davvero: «Fatto» chiude
+            self.c.valuta("document.querySelector('[data-bkey-save]').click()")
+            self.aspetta_api("/api/bootstrap", lambda d: d["settings"]["borsa"].get("ha_chiave_twelvedata"))
+            self.c.aspetta("!!document.querySelector('[data-bkey-del]')")
+            # «Togli»: prima la conferma; «Annulla» lascia la chiave
+            self.c.valuta("document.querySelector('[data-bkey-del]').click()")
+            self.c.aspetta("[...document.querySelectorAll('.modal-wrap')].some(m => m.textContent.includes('Togliere la chiave'))")
+            self.c.valuta("[...document.querySelectorAll('.modal-wrap')].find(m => m.textContent.includes('Togliere la chiave')).querySelector('[data-close]').click()")
+            self.c.pompa(0.4)
+            self.assertTrue(self.s.get("/api/bootstrap").json["settings"]["borsa"].get("ha_chiave_twelvedata"), "la chiave è stata tolta senza conferma")
+            self.c.valuta("document.querySelector('[data-bkey-del]').click()")
+            self.c.aspetta("[...document.querySelectorAll('.modal-wrap')].some(m => m.textContent.includes('Togliere la chiave'))")
+            self.c.valuta("[...document.querySelectorAll('.modal-wrap')].find(m => m.textContent.includes('Togliere la chiave')).querySelector('[data-ok]').click()")
+            self.aspetta_api("/api/bootstrap", lambda d: not d["settings"]["borsa"].get("ha_chiave_twelvedata"))
+        finally:
+            self.s.put("/api/settings", {"borsa": {"togli_chiave": True}})
+
+
+class ServerSpentoNellaSuite(SuiteAWidget):
+    """I7: con il server spento (o la rete caduta) i salvataggi della Suite dicono che non sono andati a buon fine, con un
+    testo in italiano, e la pagina torna com'era (prima: nessun messaggio, errori solo nella console, il testo si perdeva)."""
+
+    def test_1_griglia_e_misure(self):
+        pass
+
+    def test_2_scheda_widget_delle_impostazioni(self):
+        pass
+
+    def test_3_tipo_sconosciuto_saltato_e_conservato(self):
+        pass
+
+    def toast(self, pezzo):
+        return self.c.valuta(f"[...document.querySelectorAll('.toast')].some(t => t.textContent.includes({json.dumps(pezzo)}))")
+
+    def test_salvataggi_che_non_riescono_lo_dicono(self):
+        t = self.s.post("/api/tasks", {"title": "Compito di prova", "done": False}).json
+        self.apri("Mac", False)
+        self.c.aspetta("document.querySelector('[data-mood]') && document.querySelector('#taskf') && document.querySelector('#focus') && document.querySelector('.tk [data-toggle]')", timeout=15)
+        self.c.valuta("window.__fetch0 = window.fetch; window.fetch = () => Promise.reject(new TypeError('Failed to fetch'))")
+        try:
+            # umore: sul pulsante cambia subito, poi (salvataggio fallito) torna quello di prima
+            prima = self.c.valuta("document.querySelector('[data-mood].on')?.dataset.mood || ''")
+            v = "2" if prima != "2" else "3"
+            self.c.valuta(f"document.querySelector('[data-mood=\"{v}\"]').click()")
+            self.assertEqual(self.c.valuta("document.querySelector('[data-mood].on')?.dataset.mood || ''"), v)
+            self.c.aspetta("[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('Non salvato'))", timeout=6)
+            self.assertEqual(self.c.valuta("document.querySelector('[data-mood].on')?.dataset.mood || ''"), prima, "l'umore non è tornato quello di prima")
+            # focus: il messaggio c'è e il testo resta nel campo
+            self.c.valuta("document.querySelectorAll('.toast').forEach(x => x.remove())")
+            self.scrivi("#focus", "Studiare Fubini")
+            self.c.aspetta("[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('Non salvato'))", timeout=6)
+            self.assertEqual(self.c.valuta("document.querySelector('#focus').value"), "Studiare Fubini")
+            # nuova attività: il testo resta, il messaggio dice perché
+            self.scrivi("#taskf input[name=title]", "Compito nuovo")
+            self.c.valuta("document.querySelector('#taskf').requestSubmit()")
+            self.c.aspetta("[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('Attività non aggiunta'))", timeout=6)
+            self.assertEqual(self.c.valuta("document.querySelector('#taskf input[name=title]').value"), "Compito nuovo")
+            # spunta e elimina: tornano com'erano, con il motivo
+            self.c.valuta("document.querySelector('.tk [data-toggle]').click()")
+            self.c.aspetta("[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('Non salvato'))", timeout=6)
+            self.c.pompa(0.5)
+            self.assertFalse(self.c.valuta("!!document.querySelector('.tk.leaving')"), "la riga è rimasta sfumata come se fosse completata")
+            self.c.valuta("document.querySelectorAll('.toast').forEach(x => x.remove())")
+            self.c.valuta("document.querySelector('.tk [data-deltask]').click()")
+            self.c.aspetta("[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('Non eliminata'))", timeout=6)
+            testo = self.c.valuta("[...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ')")
+            self.assertNotIn("Failed to fetch", testo)
+            self.assertIn("Non riesco a collegarmi", testo)
+        finally:
+            self.c.valuta("window.fetch = window.__fetch0")
+        self.assertEqual(self.s.get(f"/api/tasks/{t['id']}").stato in (200, 404, 405), True)
+        self.assertTrue(any(x["id"] == t["id"] and not x["done"] for x in self.s.get("/api/tasks").json), "l'attività è cambiata anche se il salvataggio non è riuscito")
 
 
 class ObiettiviPiccoloEMedio(SuiteAWidget):
@@ -1966,6 +2602,45 @@ class SchedeEFinestre(ConChrome):
         n = sum(1 for _, u in self.c.richieste[prima:] if "/api/memoria/cards?" in u)
         self.assertLessEqual(n, 1, f"un cambio di filtro ha fatto {n} richieste dell'elenco")
 
+    def test_server_spento_messaggi_in_italiano(self):
+        """I12: senza server l'elenco delle schede diceva «Failed to fetch» (in inglese) e le statistiche restavano vuote
+        senza un perché."""
+        self.vai_a("#/memoria", attesa=1.5)
+        r = self.c.valuta("""(async () => {
+            const m = await import('/js/memoria.js'), vero = window.fetch;
+            window.fetch = () => Promise.reject(new TypeError('Failed to fetch'));
+            const a = document.createElement('div'), b = document.createElement('div'); document.body.append(a, b);
+            try { m.mountCardList(a, { courseId: 'esame-mai-visto' }); m.mountCardStats(b, 'esame-mai-visto'); await new Promise(r => setTimeout(r, 700)); }
+            finally { window.fetch = vero; }
+            const out = { lista: a.textContent, stat: b.textContent }; a.remove(); b.remove(); return out;
+        })()""")
+        for k in ("lista", "stat"):
+            self.assertIn("Non riesco a collegarmi", r[k], k)
+            self.assertNotIn("Failed to fetch", r[k], k)
+        self.assertIn("Statistiche non disponibili", r["stat"])
+
+    def test_doppio_clic_su_suggerisci_e_salva_come_scheda(self):
+        """I15: «Suggerisci collegamenti» e «Salva come scheda» (dal tutor) col doppio clic facevano due chiamate all'AI."""
+        self.s.risposta_ai('!!LENTO```json\n{"collegamenti": [{"n": 1, "motivo": "prerequisito"}]}\n```')
+        self.vai_a("#/memoria", attesa=1.5)
+        prima = len(self.s.chiamate_ai())
+        self.c.valuta(f"""(async () => {{ const m = await import('/js/memoria.js');
+            const box = document.createElement('div'); box.id = 'prova-sugg'; document.body.append(box);
+            const card = {{ course_id: {json.dumps(self.a['id'])}, title: 'Nuova idea' }};
+            m.suggestLinks(box, card); m.suggestLinks(box, card); }})()""")
+        self.c.aspetta("document.querySelector('#prova-sugg .sk-sg-box')", timeout=25)
+        self.assertEqual(len(self.s.chiamate_ai()) - prima, 1, "il doppio clic su «Suggerisci» ha fatto due chiamate all'AI")
+        self.c.valuta("document.querySelector('#prova-sugg').remove()")
+        # «Salva come scheda» dal tutor: una sola richiesta di proposta
+        self.s.risposta_ai("non è JSON")
+        n0 = sum(1 for m, u in self.c.richieste if m == "POST" and u.endswith("/api/ai/generate"))
+        self.c.valuta(f"""(async () => {{ const m = await import('/js/memoria.js');
+            await Promise.all([m.proposeCard({json.dumps(self.a['id'])}, {{ text: 'Il teorema di Fubini scambia integrali' }}),
+                               m.proposeCard({json.dumps(self.a['id'])}, {{ text: 'Il teorema di Fubini scambia integrali' }})]); }})()""")
+        self.c.pompa(0.5)
+        n1 = sum(1 for m, u in self.c.richieste if m == "POST" and u.endswith("/api/ai/generate"))
+        self.assertEqual(n1 - n0, 1, "il doppio clic su «Salva come scheda» ha fatto due richieste")
+
     def test_ripasso_e_palazzo_aperti_due_volte(self):
         """I1 (corretto): il controllo «è già aperto» era fatto prima di aspettare il server: due clic veloci su «Ripassa» o
         su un palazzo aprono due schermate una sopra l'altra (si possono valutare due volte le stesse schede)."""
@@ -1980,6 +2655,93 @@ class SchedeEFinestre(ConChrome):
         n_pal = self.conta(".pz-wrap")
         self.c.valuta("document.querySelectorAll('.pz-wrap [data-pz-x]').forEach(b => b.click())")
         self.assertEqual((n_rip, n_pal), (1, 1), "schermate del ripasso e del palazzo aperte")
+
+    def test_scadenza_in_giorni_di_studio(self):
+        """M14: «oggi» e «domani» nella scheda si contavano dalla data del Mac, ma le scadenze sono giorni di studio (il
+        giorno cambia alle 4): tra mezzanotte e le 4 erano sfasate di un giorno. Ora conta il giorno che dice il server."""
+        import datetime
+        x = self.s.post("/api/memoria/cards", {"course_id": self.a["id"], "title": "Scade presto"}).json
+        self.s.post(f"/api/memoria/cards/{x['id']}/review", {"rating": 3})
+        due = self.s.get(f"/api/memoria/cards/{x['id']}").json["due"]
+        prima = (datetime.date.fromisoformat(due) - datetime.timedelta(days=1)).isoformat()
+        self.vai_a("#/memoria", attesa=1.5)
+        for giorno, atteso in ((prima, "domani"), (due, "oggi")):
+            self.c.valuta(f"""(async () => {{ const {{ S }} = await import('/js/store.js'); S.memoria.giorno = {json.dumps(giorno)};
+                const m = await import('/js/memoria.js'); m.openCard({json.dumps(x['id'])}); }})()""")
+            self.c.aspetta("document.querySelector('.modal-wrap .sk-stato')", timeout=10)
+            testo = self.c.valuta("document.querySelector('.modal-wrap .sk-stato').textContent")
+            self.assertIn(f"· {atteso}", testo, f"giorno di studio {giorno}, scadenza {due}")
+            self.c.valuta("document.querySelectorAll('.modal-wrap').forEach(m => m.remove())")
+            self.c.pompa(0.4)
+
+    def test_richiamo_non_valuta_le_schede_sospese(self):
+        """M13: il Richiamo di un palazzo con sole schede sospese non le fa valutare: lo dice."""
+        x = self.s.post("/api/memoria/cards", {"course_id": self.a["id"], "title": "Messa da parte"}).json
+        self.s.put(f"/api/memoria/cards/{x['id']}", {"suspended": True})
+        p = self.s.post("/api/memoria/palazzi", {"title": "Solo sospese", "course_id": self.a["id"]}).json
+        l = self.s.post(f"/api/memoria/stanze/{p['rooms'][0]['id']}/postazioni", {"x": 0.5, "y": 0.5, "name": "Qui"}).json
+        self.s.put(f"/api/memoria/postazioni/{l['id']}", {"card_id": x["id"]})
+        self.vai_a("#/memoria", attesa=1.5)
+        self.c.aspetta(f"document.querySelector('[data-pal-recall=\"{p['id']}\"]')", timeout=10)
+        self.clic(f"[data-pal-recall=\"{p['id']}\"]")
+        self.c.aspetta("[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('sospese'))", timeout=10)
+        self.assertEqual(self.conta(".pz-go"), 0, "il Richiamo si è aperto")
+
+    def tab(self, n=1, maiusc=False):
+        for _ in range(n):
+            for t in ("rawKeyDown", "keyUp"):
+                self.c.chiama("Input.dispatchKeyEvent", type=t, key="Tab", code="Tab", windowsVirtualKeyCode=9, modifiers=8 if maiusc else 0)
+            self.c.pompa(0.03)
+
+    DENTRO = "(sel => { const w = document.querySelector(sel), a = document.activeElement; return !!w && !!a && (w.contains(a) || a === w || a === document.body); })"
+
+    def test_schermate_a_tutto_schermo_isolano_il_resto(self):
+        """I13: nelle schermate a tutto schermo (ripasso, palazzo, passeggiata, galleria dei widget) il focus non entrava e Tab
+        finiva sotto, nella pagina: ora il resto è inerte, il focus entra nella schermata e alla chiusura torna dov'era."""
+        self.vai_a("#/memoria", attesa=1.5)
+        self.c.aspetta("document.querySelector('[data-rv-all], [data-rv-start]') || document.querySelector('#view button')", timeout=10)
+        # la pagina sotto ha di sicuro qualcosa da raggiungere con Tab
+        self.assertGreater(self.c.valuta("document.querySelectorAll('#app a[href], #app button').length"), 5)
+        casi = [("ripasso", "(async () => { const m = await import('/js/memoria.js'); m.startReview(); })()", ".rv-wrap", "[data-rv-x]"),
+                ("palazzo", f"(async () => {{ const p = await import('/js/palazzi.js'); p.openPalace({json.dumps(self.p['id'])}); }})()", ".pz-wrap", "[data-pz-x]")]
+        for nome, apri, sel, chiudi in casi:
+            self.c.valuta("document.getElementById('pg-title')?.focus(); document.querySelector('#tabs a')?.focus()")
+            prima = self.c.valuta("(document.activeElement?.className || document.activeElement?.tagName)")
+            self.c.valuta(apri)
+            self.c.aspetta(f"document.querySelector('{sel}')", timeout=10)
+            self.c.pompa(0.5)
+            self.assertTrue(self.c.valuta("document.getElementById('app').inert"), f"{nome}: la pagina sotto non è inerte")
+            self.assertTrue(self.c.valuta(self.DENTRO + f"('{sel}')"), f"{nome}: il focus non è entrato")
+            for i in range(14):
+                self.tab(1, maiusc=i % 5 == 4)
+                self.assertTrue(self.c.valuta(self.DENTRO + f"('{sel}')"),
+                                f"{nome}: dopo {i + 1} Tab il focus è finito sotto: {self.c.valuta('document.activeElement?.outerHTML?.slice(0, 120)')}")
+            # una finestra che si apre da lì (conferma, scheda) resta raggiungibile: non è inerte
+            self.c.valuta("(async () => { const u = await import('/js/util.js'); window.__m = u.modal({ title: 'Sopra', body: '<input class=in id=sopra>' }); })()")
+            self.c.aspetta("document.getElementById('sopra') === document.activeElement", timeout=5)
+            self.c.valuta("window.__m.close()")
+            self.c.valuta(f"document.querySelector('{sel} {chiudi}').click()")
+            self.c.aspetta(f"!document.querySelector('{sel}')", timeout=5)
+            self.assertFalse(self.c.valuta("document.getElementById('app').inert"), f"{nome}: la pagina è rimasta inerte")
+            self.assertFalse(self.c.valuta("[...document.body.children].some(e => e.inert)"), f"{nome}: qualcosa è rimasto inerte")
+            self.assertEqual(self.c.valuta("(document.activeElement?.className || document.activeElement?.tagName)"), prima, f"{nome}: il focus non è tornato dov'era")
+            self.assertEqual(self.errori(), [])
+
+    def test_galleria_dei_widget_isola_il_resto(self):
+        """I13: anche la galleria dei widget (sul Mac una finestra al centro)."""
+        self.s.put("/api/settings", {"widgets": {"mac": None, "telefono": None}})
+        self.vai_a("#/suite", attesa=1.5)
+        self.c.aspetta("document.querySelector('.wg-grid')", timeout=10)
+        self.c.valuta("(async () => { const m = await import('/js/widgets-modifica.js'); m.entra(); m.apriFoglio(); })()")
+        self.c.aspetta("document.querySelector('.wsheet-wrap')", timeout=10)
+        self.assertTrue(self.c.valuta("document.getElementById('app').inert"))
+        for _ in range(10):
+            self.tab()
+            self.assertTrue(self.c.valuta(self.DENTRO + "('.wsheet-wrap')"), "il focus è finito sotto la galleria")
+        self.c.valuta("(async () => { const m = await import('/js/widgets-modifica.js'); m.chiudiFoglio(); })()")
+        self.c.aspetta("!document.querySelector('.wsheet-wrap')", timeout=5)
+        self.assertFalse(self.c.valuta("document.getElementById('app').inert"))
+        self.c.valuta("(async () => { const m = await import('/js/widgets-modifica.js'); m.esci(); })()")      # le altre prove partono dalla Suite normale
 
     def test_scheda_nuova_salvata_due_volte_con_cmd_invio(self):
         """I2 (corretto): ⌘/Ctrl+Invio nell'editor di una scheda salvava anche se il salvataggio di prima è ancora in corso: due
@@ -2085,6 +2847,184 @@ class RipassoConIlPin(ConChrome):
         while time.time() < fine and not self.c.valuta("document.getElementById('lock').hidden"):
             self.c.pompa(0.2)
         self.assertTrue(self.c.valuta("document.getElementById('lock').hidden"), "il PIN scritto con la tastiera non è arrivato")
+
+
+class TelefonoA320(ConChrome):
+    """Controllo 2, gruppo D (I8, I9): sul telefono più stretto (320 px, tocco) le zone da toccare delle parti nuove sono
+    larghe e alte almeno 32 px (contano anche le aree allargate senza cambiare il disegno) e i campi di testo hanno il
+    corpo a 16 px: sotto, Safari su iPhone ingrandisce la pagina toccandoli e non torna indietro. La pagina non si allarga."""
+    MIN = 32
+
+    @classmethod
+    def setUpClass(cls):
+        from test_borsa import Finto
+        cls.f = Finto()
+        cls.ambiente = {"LS_BORSA_YAHOO": cls.f.url, "LS_BORSA_TWELVE": cls.f.url}
+        super().setUpClass()
+        s = cls.s
+        s.put("/api/settings", {"name": "Prova"})
+        cls.a = s.post("/api/courses", {"name": "Analisi", "color": "#7b61ff"}).json
+        cls.fis = s.post("/api/courses", {"name": "Fisica 1", "features": {"fisica": {"abilitato": True, "on": True}}}).json
+        cls.c1 = s.post("/api/memoria/cards", {"course_id": cls.a["id"], "title": "Teorema di Fubini", "tags": "integrali, calcolo"}).json
+        cls.c2 = s.post("/api/memoria/cards", {"course_id": cls.a["id"], "title": "Coordinate polari", "tags": "integrali"}).json
+        s.post(f"/api/memoria/cards/{cls.c1['id']}/links", {"dst_id": cls.c2["id"]})
+        cls.p = s.post("/api/memoria/palazzi", {"title": "Casa", "course_id": cls.a["id"]}).json
+        rid = cls.p["rooms"][0]["id"]
+        for i, (x, y) in enumerate([(0.2, 0.3), (0.5, 0.6), (0.8, 0.4)]):
+            s.post(f"/api/memoria/stanze/{rid}/postazioni", {"x": x, "y": y, "name": f"Posto {i + 1}"})
+        blocco = {"scena": "piano_inclinato", "variante": "blocco", "parametri": {"m": "2 kg", "theta": "30°"}}
+        s.risposta_ai("Ecco.\n```fisica\n" + json.dumps(blocco) + "\n```")
+        s.post("/api/ai/chat", {"scope": f"course:{cls.fis['id']}", "message": "Piano inclinato"})
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.f.ferma()
+
+    def setUp(self):
+        self.apri("telefono", False)
+        self.c.schermo(320, 640, True)
+        self.c.valuta("location.reload()")
+        self.c.pompa(0.5)
+        self.c.aspetta(PRONTA, timeout=30)
+        self.c.pompa(0.6)
+        self.errori()
+
+    def tearDown(self):
+        self.c.valuta("document.querySelectorAll('.modal-wrap, .wsheet-wrap').forEach(m => m.remove())")
+
+    # per ogni elemento: larghezza e altezza dell'area che risponde al tocco (si cerca con elementFromPoint, quindi conta
+    # anche un ::after allargato e non conta quello che un vicino si prende), e il corpo del carattere dei campi
+    MISURA = """((sel, campi) => {
+        const visto = e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+        const tocca = (el, x, y) => { const h = document.elementFromPoint(x, y); return !!h && (h === el || el.contains(h)); };
+        return [...document.querySelectorAll(sel)].filter(visto).map(el => {
+          el.scrollIntoView({ block: 'center', inline: 'center' });
+          const r = el.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+          const corsa = (dx, dy) => { let n = 0; for (let i = 1; i <= 40; i++) { if (!tocca(el, cx + dx * i, cy + dy * i)) break; n = i; } return n; };
+          const w = corsa(-1, 0) + corsa(1, 0) + 1, h = corsa(0, -1) + corsa(0, 1) + 1;
+          return { n: (el.getAttribute('data-bsym') || el.dataset.bper || el.className || el.tagName).toString().slice(0, 40),
+                   w: Math.min(w, Math.round(r.width) + 80), h: Math.min(h, Math.round(r.height) + 80), px: parseFloat(getComputedStyle(el).fontSize) };
+        }); })"""
+
+    def misura(self, sel):
+        return self.c.valuta(f"{self.MISURA}({json.dumps(sel)})")
+
+    def piccoli(self, sel, almeno=1):
+        mis = self.misura(sel)
+        self.assertGreaterEqual(len(mis), almeno, f"{sel}: nessun elemento visibile da misurare")
+        return [m for m in mis if m["w"] < self.MIN or m["h"] < self.MIN]
+
+    def campi_piccoli(self, sel, almeno=1):
+        mis = self.misura(sel)
+        self.assertGreaterEqual(len(mis), almeno, f"{sel}: nessun campo visibile da misurare")
+        return [m for m in mis if m["px"] < 16]
+
+    def larghezza_ok(self):
+        extra = self.c.valuta("Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - innerWidth")
+        self.assertLessEqual(extra, 1, f"la pagina si allarga di {extra} px")
+
+    def test_1_schede_filtri_campi_a_16_px(self):
+        self.vai_a("#/memoria", attesa=1.5)
+        self.c.aspetta("document.querySelector('.sk-row') && document.querySelector('[data-skf=tag]')", timeout=10)
+        self.assertEqual(self.campi_piccoli(".sk-tools input, .sk-tools select, .sk-tools textarea", 3), [])
+        self.larghezza_ok()
+
+    def test_2_scheda_aperta_tag_e_collegamenti(self):
+        self.vai_a("#/memoria", attesa=1.5)
+        self.c.aspetta(f"document.querySelector('[data-sk-open=\"{self.c1['id']}\"]')", timeout=10)
+        self.clic(f"[data-sk-open=\"{self.c1['id']}\"]")
+        self.c.aspetta("document.querySelector('.modal-wrap [data-edit]') && document.querySelector('.sk-lk button')", timeout=10)
+        self.assertEqual(self.piccoli(".sk-lk button", 1), [], "toglie un collegamento (scheda aperta)")
+        self.assertEqual(self.piccoli(".sk-lk .sk-lk-t", 1), [], "apre la scheda collegata")
+        self.larghezza_ok()
+        self.clic(".modal-wrap [data-edit]")
+        self.c.aspetta("document.querySelector('.sk-tagin') && document.querySelector('.sk-chip button') && document.querySelector('[data-ed-lks] .sk-lk button')", timeout=10)
+        self.assertEqual(self.campi_piccoli(".sk-tagin", 1), [], "campo dei tag")
+        self.assertEqual(self.piccoli(".sk-chip button", 2), [], "toglie un tag")
+        self.assertEqual(self.piccoli("[data-ed-lks] .sk-lk button", 1), [], "toglie un collegamento (modifica)")
+        self.larghezza_ok()
+
+    def test_3_palazzo_esame_titolo_e_puntine(self):
+        self.vai_a("#/memoria", attesa=1.5)
+        self.c.aspetta(f"document.querySelector('.pz-card [data-pal-open=\"{self.p['id']}\"]')", timeout=10)
+        self.clic(f".pz-card [data-pal-open=\"{self.p['id']}\"]")
+        self.c.aspetta("document.querySelector('[data-pz-stage] img')?.complete && document.querySelectorAll('.pz-pin').length >= 3", timeout=10)
+        self.assertEqual(self.campi_piccoli(".pz-top input, .pz-top select", 2), [], "titolo ed esame del palazzo")
+        self.clic("[data-pz-pick]")
+        self.c.aspetta("document.querySelector('.pz-side [data-pz-lname]')", timeout=10)
+        self.assertEqual(self.campi_piccoli(".pz-side input, .pz-side select, .pz-side textarea", 2), [], "scheda della postazione")
+        self.assertEqual(self.piccoli(".pz-pin", 3), [], "puntine")
+        self.larghezza_ok()
+
+    def test_4_borsa_periodi_e_righe(self):
+        self.f.modo = "ok"
+        self.s.put("/api/settings", {"widgets": {"telefono": [
+            {"id": "t1", "tipo": "titoli", "misura": "m", "opzioni": {"simboli": ["ENI.MI", "AAPL", "FTSEMIB.MI"]}},
+            {"id": "g1", "tipo": "grafico", "misura": "m", "opzioni": {"simbolo": "ENI.MI", "periodo": "1M"}}]}})
+        self.c.valuta("location.reload()")
+        self.c.pompa(0.5)
+        self.c.aspetta(PRONTA + " && document.querySelectorAll('.wg[data-wid=t1] .bs-val').length === 3 && !!document.querySelector('.wg[data-wid=g1] [data-bchart]')", timeout=30)
+        self.assertEqual(self.piccoli(".wg[data-wid=g1] .bs-per button", 3), [], "periodi del grafico")
+        self.assertEqual(self.piccoli(".wg[data-wid=t1] .bs-row", 3), [], "righe dei titoli")
+        self.larghezza_ok()
+        self.s.put("/api/settings", {"widgets": {"telefono": None}})
+
+    def test_5_laboratorio_fisica_campi_e_icone(self):
+        self.vai_a(f"#/studio/{self.fis['id']}/tutor", attesa=2)
+        self.c.aspetta("document.querySelector('#tutor-chat figure.fis')?._fis", timeout=30)
+        self.clic("#tutor-chat [data-fis-open]")
+        self.c.aspetta("document.querySelector('.fis-pannello [data-fis-num=\"theta\"]')", timeout=20)
+        self.assertEqual(self.campi_piccoli(".fis-pannello input[type=text], .fis-pannello input:not([type]), .fis-pannello input[type=number], .fis-pannello select, .fis-vel", 2), [])
+        self.assertEqual(self.piccoli(".fis-scena .icon-btn", 2), [], "icone della scena")
+        self.larghezza_ok()
+
+
+class NomeDellApp(ConChrome):
+    """Il nome visibile è «Life SuiteU»: scheda del browser, marchio della barra laterale, nome per la schermata Home, manifest.
+    Il marchio sta intero (niente puntini di sospensione) anche sul telefono più stretto."""
+
+    def tondo(self):
+        return self.c.valuta("""(() => { const b = document.getElementById('pg-title');
+            return { titolo: document.title, marchio: b.textContent, tagliato: b.scrollWidth > b.clientWidth,
+                     dentro: b.getBoundingClientRect().right <= b.closest('.side-brand').getBoundingClientRect().right + 1,
+                     home: document.querySelector('meta[name=apple-mobile-web-app-title]').content,
+                     manifest: document.querySelector('link[rel=manifest]')?.href || '' }; })()""")
+
+    def test_1_nome_in_pagina_e_nel_manifest(self):
+        self.apri("Mac")
+        t = self.tondo()
+        self.assertEqual(t["marchio"], "Life SuiteU")
+        self.assertTrue(t["titolo"].endswith("Life SuiteU"), t["titolo"])
+        self.assertEqual(t["home"], "Life SuiteU")
+        self.assertFalse(t["tagliato"], "il nome è tagliato")
+        self.assertTrue(t["dentro"], "il nome esce dal marchio")
+        self.assertTrue(t["manifest"], "manca il manifest")
+        m = self.c.valuta(f"fetch({json.dumps(t['manifest'])}).then(r => r.json()).then(j => [j.name, j.short_name])")
+        self.assertEqual(m, ["Life SuiteU", "Life SuiteU"])
+
+    def test_2_marchio_intero_a_320_px(self):
+        self.apri("telefono")
+        self.c.schermo(320, 640, True)
+        self.c.valuta("location.reload()")
+        self.c.pompa(0.5)
+        self.c.aspetta(PRONTA, timeout=30)
+        self.c.pompa(0.6)
+        t = self.tondo()
+        self.assertEqual(t["marchio"], "Life SuiteU")
+        self.assertFalse(t["tagliato"], "il nome è tagliato a 320 px")
+        self.assertTrue(t["dentro"])
+
+    def test_3_con_un_nome_scelto_la_scheda_lo_usa_e_il_marchio_resta(self):
+        """Con un nome della persona (Impostazioni) la scheda dice «pagina · nome»: il nome dell'app resta nel sottotitolo."""
+        self.s.put("/api/settings", {"name": "Prova"})
+        self.c.valuta("location.reload()")
+        self.c.pompa(0.5)
+        self.c.aspetta(PRONTA, timeout=30)
+        self.c.pompa(0.6)
+        sotto = self.c.valuta("document.getElementById('pg-sub').textContent")
+        self.assertEqual(sotto, "Life SuiteU")
+        self.s.put("/api/settings", {"name": ""})
 
 
 if __name__ == "__main__":

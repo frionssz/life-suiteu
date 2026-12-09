@@ -85,7 +85,7 @@ function overviewHTML() {
 // ================= PAGINA DEL SINGOLO ESAME =================
 // l'icona dell'app in cima alla pagina: compare solo con un file aperto sul lato destro (la barra laterale è
 // uscita dallo schermo) e la riapre sopra la pagina. Con il file a sinistra l'icona sta nella barra del PDF
-const PAGE_ORB = '<button type="button" class="page-orb" data-act="menu" title="Menu della Life Suite" aria-controls="side"><span class="orb"></span></button>'
+const PAGE_ORB = '<button type="button" class="page-orb" data-act="menu" title="Menu della Life SuiteU" aria-controls="side"><span class="orb"></span></button>'
   + '<button type="button" class="tm-pill page-tm" data-tm-pill data-tm-open hidden title="Timer di studio"></button>';
 function headHTML(c) {
   const d = c.exam_date && !c.passed ? daysUntil(c.exam_date) : null, tps = topicsOf(c.id);
@@ -278,7 +278,7 @@ function tutorTab(c) {
   const all = S.materials.filter(m => m.course_id === c.id);
   const mats = all.filter(m => m.origin !== 'tutor');
   const made = all.filter(m => m.origin === 'tutor').sort((a, b) => b.created_at.localeCompare(a.created_at));
-  const prov = S.ai?.provider;
+  const prov = S.ai?.tutor_provider || S.ai?.provider;   // il fornitore della chat del tutor
   // con un laboratorio acceso (circuiti, molecole, fisica, codice): chat a sinistra, laboratorio al centro, pannello a
   // destra (lab.js, mollab.js, fislab.js, codelab.js). Con più di uno se ne vede uno alla volta, con il selettore in cima
   // (labsel.js). Se un laboratorio è attivato per l'esame, il suo interruttore resta nel pannello anche da spento.
@@ -308,7 +308,7 @@ function tutorTab(c) {
       </div>
       <h4 style="margin-top:8px">Materiali da usare</h4>
       ${mats.length ? `<div class="mat-pick${pickCount(c, mats) > 3 ? ' many' : ''}">${pickRows(tree(c.id, mats), 0)}</div>
-        <div class="note" style="font-size:11.5px;padding:10px 12px">Tocca un nome per leggerlo qui accanto, la spunta lo fa leggere anche al tutor. ${prov === 'ollama' ? 'Con Ollama vengono letti solo i file di testo.' : prov === 'anthropic' ? 'PDF, immagini e testi vengono inviati all\'API insieme alla domanda.' : 'Claude Code li legge direttamente dal tuo Mac.'}</div>`
+        <div class="note" style="font-size:11.5px;padding:10px 12px">Tocca un nome per leggerlo qui accanto, la spunta lo fa leggere anche al tutor. ${prov === 'ollama' ? 'Con un modello locale arrivano i file di testo e il testo dei PDF, con il numero di pagina (non le scansioni).' : prov === 'anthropic' ? 'PDF, immagini e testi vengono inviati all\'API insieme alla domanda.' : 'Claude Code li legge direttamente dal tuo Mac.'}</div>`
       : '<div class="note" style="font-size:11.5px">Carica PDF o appunti nella scheda Materiali per farli leggere al tutor.</div>'}
       <h4 style="margin-top:8px">Creati dal tutor${made.length ? ` <small>${made.length}</small>` : ''}</h4>
       ${made.length ? `<div class="mat-pick made-list${made.length > 3 ? ' many' : ''}">${made.map(madeRow).join('')}</div>`
@@ -559,7 +559,12 @@ function moveDialog(id) {
 const saveNotes = debounce((id, v) => db.set('topics', id, { notes: v }).catch(e => toast(e.message, 'err')), 700);
 
 // porta la scheda del tutor in cima allo schermo: chat e casella di scrittura si vedono per intero
-const fitTutor = () => requestAnimationFrame(() => document.querySelector('#view .c-body')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+// (non si muove se è già in posizione: prima ogni clic su un materiale faceva saltare la pagina su o giù)
+const fitTutor = () => requestAnimationFrame(() => {
+  const el = document.querySelector('#view .c-body'); if (!el) return;
+  const top = el.getBoundingClientRect().top, want = parseFloat(getComputedStyle(el).scrollMarginTop) || 0;
+  if (Math.abs(top - want) > 4) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
 // apre il file nel pannello a lato; dal pannello si può anche decidere se farlo leggere al tutor
 // un materiale, oppure una guida dell'app (doc, alla pagina page: la guida del Laboratorio codice)
 const viewMat = (id, doc = null, page = 0) => {
@@ -567,8 +572,11 @@ const viewMat = (id, doc = null, page = 0) => {
     isPicked: x => st.mats.has(x),
     onPick: (x, on) => { on ? st.mats.add(x) : st.mats.delete(x); const cb = $(`[data-pick="${x}"]`); if (cb) cb.checked = on; syncFolderChecks(); },
   };
+  const eraAperto = document.body.classList.contains('vw-open');
   if (doc) openDoc(doc, h, page); else openViewer(id, h);
-  if (st.tab === 'tutor') fitTutor();   // la pagina si restringe: rimetti il tutor a tutto schermo
+  // solo quando il pannello si apre la pagina si restringe: allora rimetti il tutor a tutto schermo. Se era già aperto
+  // (si passa da un materiale all'altro) la pagina resta dov'è
+  if (st.tab === 'tutor' && !eraAperto) fitTutor();
 };
 
 export function bind(view, rerender) {

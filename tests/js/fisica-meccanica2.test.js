@@ -205,6 +205,7 @@ prova('momento angolare: pattinatrice e dischi', () => {
   rel(pt.riep.W, pt.riep.K_f - pt.riep.K_i, 1e-14, 'lavoro delle braccia'); vero(pt.riep.K_f > pt.riep.K_i, 'K cresce');
   const d = sim({ scena: 'momento_angolare', variante: 'dischi', parametri: { M1: 2, R1: 0.3, omega1: 10, M2: 1, R2: 0.2, omega2: 0 } });
   const J1 = 0.5 * 2 * 0.09, J2 = 0.5 * 1 * 0.04;
+  rel(d.riep.I1, J1, 1e-14, 'I₁ = ½M₁R₁²'); rel(d.riep.I2, J2, 1e-14, 'I₂ = ½M₂R₂² (il disco 2, F15)'); rel(d.riep.I_tot, J1 + J2, 1e-14, 'I_tot');
   rel(d.riep.omega_f, J1 * 10 / (J1 + J2), 1e-14, 'ω finale dei dischi'); rel(d.riep.K_persa, 0.5 * J1 * 100 - 0.5 * (J1 + J2) * d.riep.omega_f ** 2, 1e-12, 'ΔK');
   bilancio(d, 1e-12);
 });

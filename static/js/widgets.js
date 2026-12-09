@@ -18,6 +18,8 @@ export const TIPI = {};     // tipo → definizione (registra)
 //        cls(misura) → classi in più, vai (indirizzo che apre un tocco sul fondo del widget),
 //        opzioni: { html(opz, inst) → campi, leggi(el, opz) → opz, bind?(el, opz, inst) },
 //        carica?(inst) → Promise<boolean> (dati da scaricare quando il widget si vede; true = da ridisegnare) }
+// solo i tipi registrati: «constructor» o «toString» (da un layout importato) non sono tipi, anche se TIPI li eredita
+const tipoDi = tipo => (Object.hasOwn(TIPI, tipo) ? TIPI[tipo] : undefined);
 export function registra(tipo, def) { TIPI[tipo] = { misure: ['s', 'm', 'l'], predefinita: 'm', ...def }; }
 
 // ---------- dispositivo e layout ----------
@@ -41,19 +43,19 @@ export function layoutSalvato(k) {
 export function layout(k = tipoSchermo()) {
   return layoutSalvato(k).filter(w => usabile(w.tipo)).map(w => ({ ...w, misura: misuraPer(w.tipo, w.misura, k), opzioni: w.opzioni || {} }));
 }
-export const usabile = tipo => { const d = TIPI[tipo]; if (!d) return false; try { return !d.disponibile || !!d.disponibile(); } catch { return false; } };
-export const misureDi = (tipo, k) => (TIPI[tipo]?.misure || []).filter(m => m !== 'xl' || k === 'mac');
+export const usabile = tipo => { const d = tipoDi(tipo); if (!d) return false; try { return !d.disponibile || !!d.disponibile(); } catch { return false; } };
+export const misureDi = (tipo, k) => (tipoDi(tipo)?.misure || []).filter(m => m !== 'xl' || k === 'mac');
 export function misuraPer(tipo, m, k) {
   const ms = misureDi(tipo, k);
   if (ms.includes(m)) return m;
   if (m === 'xl' && ms.includes('l')) return 'l';
-  return ms.includes(TIPI[tipo]?.predefinita) ? TIPI[tipo].predefinita : ms[ms.length - 1];
+  return ms.includes(tipoDi(tipo)?.predefinita) ? tipoDi(tipo).predefinita : ms[ms.length - 1];
 }
 
 // salva l'elenco di un dispositivo (null = torna al predefinito). I widget sconosciuti già salvati restano dove sono
 let salvando = Promise.resolve();
 export function salvaLayout(k, lista) {
-  if (!salvabile()) { toast('I widget si salvano dopo il riavvio del server della Life Suite', 'err'); return Promise.resolve(); }
+  if (!salvabile()) { toast('I widget si salvano dopo il riavvio del server della Life SuiteU', 'err'); return Promise.resolve(); }
   let out = null;
   if (lista) {
     const ignoti = layoutSalvato(k).filter(w => !usabile(w.tipo));
@@ -63,14 +65,27 @@ export function salvaLayout(k, lista) {
   // vecchio non deve rimettere il layout di prima: finché ce ne sono altri in coda vale quello della pagina
   // W6: se il server non salva, la pagina torna al layout di prima (prima restava quello nuovo, che spariva alla
   // ricarica, e i messaggi dicevano che era andato tutto bene). Restituisce true se salvato
-  const n = ++inCoda, prima = S.settings.widgets?.[k] ?? null;
+  const n = ++inCoda, prima = S.settings.widgets?.[k] ?? null, mia = epoca;
   S.settings.widgets = { ...(S.settings.widgets || {}), [k]: out };
   const fatto = salvando.then(async () => {
-    const s = await api('settings', { method: 'PUT', body: { widgets: { [k]: out } } });
+    // W5: un salvataggio nato prima di un conflitto parte da un layout vecchio: non parte (altrimenti sovrascriverebbe
+    // il layout dell'altra scheda che ho appena ricaricato)
+    if (mia !== epoca) return false;
+    // si manda anche la revisione da cui si parte: se un'altra scheda o un altro dispositivo ha salvato nel frattempo
+    // il server risponde 409 e non sovrascrive il loro layout
+    const base = S.settings.widgets_rev?.[k];
+    const s = await api('settings', { method: 'PUT', body: { widgets: { [k]: out }, ...(base ? { widgets_base: { [k]: base } } : {}) } });
     S.settings = n === inCoda ? s : { ...s, widgets: S.settings.widgets };
     changed('settings');
     return true;
-  }).catch(e => {
+  }).catch(async e => {
+    if (e.status === 409) {
+      epoca++;
+      try { const d = await api('widgets'); S.settings = { ...S.settings, widgets: d.widgets, widgets_rev: d.widgets_rev }; } catch { }
+      changed('settings');
+      toast(e.message, 'err');
+      return false;
+    }
     if (n === inCoda) { S.settings.widgets = { ...(S.settings.widgets || {}), [k]: prima }; changed('settings'); }
     toast(`Layout non salvato: ${e.message || 'errore'}`, 'err');
     return false;
@@ -78,7 +93,20 @@ export function salvaLayout(k, lista) {
   salvando = fatto;
   return fatto;
 }
-let inCoda = 0;
+let inCoda = 0, epoca = 0;
+// W5: la pagina rilegge il layout dal server (entrando in modifica): se un'altra scheda o un altro dispositivo lo ha
+// cambiato, si parte da quello nuovo. Aspetta i salvataggi in corso. Restituisce true se il layout è cambiato
+export async function sincronizzaLayout() {
+  if (!salvabile()) return false;
+  try {
+    await salvando;
+    const k = tipoSchermo(), d = await api('widgets');
+    if (!S.settings || d.widgets_rev?.[k] === S.settings.widgets_rev?.[k]) return false;
+    S.settings = { ...S.settings, widgets: d.widgets, widgets_rev: d.widgets_rev };
+    changed('settings');
+    return true;
+  } catch { return false; }
+}
 export const aggiorna = (k, id, patch) => salvaLayout(k, layout(k).map(w => (w.id === id ? { ...w, ...patch } : w)));
 export const togli = (k, id) => salvaLayout(k, layout(k).filter(w => w.id !== id));
 export function aggiungi(k, tipo, misura, opzioni = {}) {
@@ -87,7 +115,7 @@ export function aggiungi(k, tipo, misura, opzioni = {}) {
   salvaLayout(k, [...layout(k), w]);
   return w;
 }
-export const giaPresente = (k, tipo) => TIPI[tipo]?.unico && layout(k).some(w => w.tipo === tipo);
+export const giaPresente = (k, tipo) => tipoDi(tipo)?.unico && layout(k).some(w => w.tipo === tipo);
 
 // ---------- disegno ----------
 // un widget: il riquadro (vetro come le schede dell'app) con dentro il contenuto della sua misura. Se il disegno di un

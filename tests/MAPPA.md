@@ -1,4 +1,4 @@
-# Mappa della Life Suite (checklist del controllo completo, 1 dicembre 2026)
+# Mappa della Life SuiteU (checklist del controllo completo, 1 dicembre 2026)
 
 Ogni riga è una funzione dell'app con i file che la fanno. Le colonne a destra dicono dove è controllata:
 **A** = prova automatica in `tests/`, **R** = revisione del codice (fase 2), **M** = controllo a mano (`CONTROLLI-A-MANO.md`).
@@ -217,6 +217,11 @@ Stesse colonne di sopra. In **A** c'è anche dove sta la prova: `memoria` = `tes
 | Induzione | scene/induzione.js | ✓ js/fisica-induzione | ✓ | |
 | Ogni parametro al minimo e al massimo dei cursori, ogni scelta, coppie di estremi | tutte le scene | ✓ fase 1 (js/fisica-limiti) | ✓ | |
 | Casi trovati dalla revisione (tolleranza del confronto, aria quadratica, selettore, lancio oltre 20 R, pendolo a 180°, blocchi all'indietro) | blocco.js, scene/* | ✓ fase 1 (js/fisica-controllo2) | ✓ | ✓ |
+| Controllo 2, gruppo C (giro della morte con rampa altissima, molla molto rigida, I₂ e I_tot dei dischi) | scene/dinamica.js, oscillazioni.js, rotazioni.js, motore.js | ✓ (js/fisica-controllo2) | ✓ | – |
+| Controllo 2, gruppo E: scadenze in giorni di studio e valutazioni che seguono la scheda (M14); «da fare» dei palazzi (M13); orari di Twelve Data e ultimo prezzo (W9); motivo dell'errore della borsa (W7) | memoria.py, palazzi.py, borsa.py, memoria.js, borsa.js | ✓ test_memoria, test_palazzi, test_borsa, js/borsa-controllo2, interfaccia | ✓ | – |
+| Controllo 2, gruppo F: due schede o dispositivi che salvano il layout dei widget (W5); schermate a tutto schermo che isolano la pagina (I13) | server.py, db.py, widgets.js, util.js, memoria.js, palazzi.js | ✓ test_widget, interfaccia | ✓ | – |
+| Telefono a 320 px: campi a 16 px e zone da toccare ≥ 32 px (schede, tag, collegamenti, palazzi, borsa, fisica) | static/css/app.css | ✓ interfaccia (TelefonoA320) | ✓ | – |
+| Scena salvata modificata o importata: numeri «non verificati», scena sconosciuta, titolo che chiude l'etichetta | ai.py | ✓ test_ai | ✓ | – |
 | Blocco ```fisica del tutor: validazione, errori, «mostra», confronto con i risultati | fisica/blocco.js, fisica.js, visual.js | ✓ js/fisica-blocco | ✓ | ✓ |
 | Laboratorio: cursori, viste 2D e 3D, grafici, diagramma delle forze, trascinamento | fislab.js, vista2d.js, vista3d.js, grafici.js, corpolibero.js, disegni*.js | ✓ UI, js/fisica-* | ✓ | ✓ |
 | Salva tra i materiali (.fisica.json), riapri, Chiedi al tutor, dispense PDF | fisica.js `fileFisica`, `leggiFileFisica`, `printFisica` | ✓ js/fisica-salva, UI | ✓ | ✓ |
@@ -250,3 +255,16 @@ Stesse colonne di sopra. In **A** c'è anche dove sta la prova: `memoria` = `tes
 | Esportazione e importazione (Sostituisci, Unisci senza doppioni, file di prima) | db.py `export_all`, `import_all` | ✓ conversazioni | ✓ | |
 | Barra della chat, Cronologia (finestra / pannello dal basso sul telefono), rinomina, fissa, elimina, Nuova chat | js/ai.js `createChat`, `openCronologia`, app.css | ✓ UI | ✓ | ✓ |
 | «Creati dal tutor» riaprono la conversazione di origine (dispense, grafici, laboratori) | js/dispensa.js, js/visual.js, js/pages/studio.js, server.py `tutor_conv` | ✓ conversazioni, UI | ✓ | |
+
+## Fornitori: Ollama e Google Gemini (7 dicembre 2026)
+| Funzione | File | A | R | M |
+|---|---|---|---|---|
+| Ollama: modelli installati, capacità, contesto per RAM, ragionamento, PDF come testo, keep_alive | modelli_locali.py, pdftesto.py, ai.py `stream_ollama` | ✓ fornitori, modelli | – | ✓ |
+| Gemini: elenco dei modelli dall'API, Flash proposto, «Prova la chiave», errori in italiano (chiave, limite, filtri, rete) | gemini.py | ✓ gemini | – | ✓ |
+| Gemini: chiave solo nel server (pagina, esportazione, backup scaricato, registro, messaggi) | db.py `public_settings`, `SEGRETI`, server.py, gemini.py `senza_chiave` | ✓ gemini | – | |
+| Gemini: risposte a pezzi, ragionamento, contesto con il peso dei file, «Ferma» | ai.py `stream_gemini`, `adatta` | ✓ gemini | – | ✓ |
+| Gemini: PDF e immagini interi, limiti detti prima (GIF, 1000 pagine, 20 MB), materiali in più come testo | ai.py `file_gemini`, `pezzi_gemini`, `problema_gemini` | ✓ gemini | – | ✓ |
+| Primo collegamento in 3 passi, privacy («Ho capito», piano a pagamento), «Come creo la chiave?» | js/gemini.js, js/ai.js, js/settings.js, app.css | ✓ UI | – | ✓ |
+| Catena delle riserve (Claude/Gemini → «Prima prova» → «Poi prova»), pause per fornitore, «Rifai con» | ai.py `stream`, `riserve`, server.py `ai_chat` | ✓ gemini, fornitori | – | ✓ |
+| Compatibilità con Gemini: formule, blocchi del tutor, azioni, quiz, flashcard, mappe, dispensa in PDF, cronologia | (nessun codice apposta) | ✓ gemini, UI | – | ✓ |
+| Guida «Collegare Google Gemini» in Impostazioni → Guide e nella procedura | static/docs/guida-gemini.html, strumenti/crea-guida-gemini.py | ✓ gemini, UI | – | |

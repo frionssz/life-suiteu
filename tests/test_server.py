@@ -396,6 +396,54 @@ class Memoria(ConServer):
         self.assertEqual(self.s.post("/api/memoria/suggerisci", {"course_id": c["id"], "title": "y"}).stato, 502)
 
 
+class LimitiDiFrequenza(ConServer):
+    """Controllo 2, X3: ricerca della città, «aggiorna» del meteo e le chiamate all'AI della Memoria hanno un limite
+    (429 con un messaggio chiaro). Internet è chiuso: le richieste verso Open-Meteo trovano un proxy che non risponde."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.s = aiuti.Server(host=cls.host, nome=cls.__name__, ambiente={"HTTPS_PROXY": "http://127.0.0.1:9", "https_proxy": "http://127.0.0.1:9"})
+
+    def test_ricerca_della_citta(self):
+        stati = [self.s.get("/api/geocode?q=Roma").stato for _ in range(31)]
+        self.assertEqual(set(stati[:30]), {502}, "fino al limite la richiesta parte (qui internet è chiuso)")
+        self.assertEqual(stati[30], 429)
+
+    def test_aggiorna_del_meteo(self):
+        stati = [self.s.get("/api/weather?lat=45&lon=7&refresh=1").stato for _ in range(7)]
+        self.assertEqual(stati, [502] * 6 + [429])
+        self.assertEqual(self.s.get("/api/weather?lat=45&lon=7").stato, 502, "senza «aggiorna» non c'è limite")
+
+    def test_chiamate_all_ai_della_memoria(self):
+        import threading, time
+        c = self.esame()
+        for t in ("Fubini", "Serie"):
+            self.s.post("/api/memoria/cards", {"course_id": c["id"], "title": t})
+        suggerisci = lambda **kw: self.s.post("/api/memoria/suggerisci", {"course_id": c["id"], "title": "Nuova", **kw})
+        # nessun candidato = nessuna domanda all'AI = nessun limite consumato
+        tutte = [x["id"] for x in self.s.get(f"/api/memoria/cards?course_id={c['id']}").json["items"]]
+        for _ in range(15):
+            self.assertEqual(suggerisci(escludi=tutte).stato, 200)
+        # due richieste lente in corso: la terza dice di aspettare
+        self.s.risposta_ai('!!LENTO```json\n{"collegamenti": [{"n": 1, "motivo": "prerequisito di un altro argomento"}]}\n```')
+        lente = [threading.Thread(target=lambda: suggerisci()) for _ in range(2)]
+        for t in lente:
+            t.start()
+        time.sleep(1.0)
+        terza = suggerisci()
+        self.assertEqual(terza.stato, 429, terza)
+        self.assertIn("già lavorando", terza.json["error"])
+        for t in lente:
+            t.join()
+        # finite le due, si riparte; ma al minuto ne bastano 12
+        self.s.risposta_ai('```json\n{"collegamenti": [{"n": 1}]}\n```')
+        stati = [suggerisci().stato for _ in range(12)]
+        self.assertIn(429, stati, "dopo 12 chiamate in un minuto la prossima dice di aspettare")
+        self.assertEqual(stati[0], 200)
+        r = suggerisci()
+        self.assertEqual((r.stato, "Troppe richieste" in r.json["error"]), (429, True))
+
+
 class NumeriNonFiniti(ConServer):
     """Controllo 2: NaN e Infinity (validi per Python, non per il JSON del browser) non devono entrare nei dati."""
 
@@ -492,7 +540,9 @@ class AiConFinto(ConServer):
         self.s.risposta_ai("!!ERRORE limite raggiunto")
         prima = len(self.s.get("/api/ai/conversations?scope=global").json)
         ev = leggi_sse(self.s.post("/api/ai/chat", {"message": "ciao"}).corpo)
-        self.assertEqual((ev[-1]["t"], ev[-1]["msg"]), ("error", "limite raggiunto"))
+        self.assertEqual(ev[-1]["t"], "error")
+        # il limite del piano senza un modello di riserva: il messaggio di Claude, più dove sceglierne uno
+        self.assertTrue(ev[-1]["msg"].startswith("limite raggiunto (Per non restare senza risposta scegli un modello di riserva"))
         self.assertIsNone(ev[-1]["conversation_id"])            # nessuna risposta: nessuna conversazione vuota
         self.assertEqual(len(self.s.get("/api/ai/conversations?scope=global").json), prima)
         self.assertEqual(self.s.post("/api/ai/chat", {"message": "   "}).stato, 400)

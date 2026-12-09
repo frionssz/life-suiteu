@@ -194,7 +194,7 @@ class LimiteDelPin(unittest.TestCase):
 
 
 class AltriSiti(ConServer):
-    """Senza PIN, dal Mac: un sito qualsiasi aperto nel browser non deve poter usare l'API della Life Suite."""
+    """Senza PIN, dal Mac: un sito qualsiasi aperto nel browser non deve poter usare l'API della Life SuiteU."""
 
     def test_un_altro_sito_non_scrive(self):
         """[BUG] un sito qualsiasi può creare dati (richiesta «semplice» text/plain, senza preflight)."""
@@ -382,7 +382,7 @@ class Percorsi(ConServer):
                                            "stored": self.canarino}).json
         tid = self.s.delete(f"/api/materials/{m['id']}").json["trash_id"]
         self.s.delete(f"/api/trash/{tid}")
-        self.assertTrue(os.path.exists(self.canarino), "il file fuori dalla Life Suite è stato cancellato")
+        self.assertTrue(os.path.exists(self.canarino), "il file fuori dalla Life SuiteU è stato cancellato")
 
     def test_id_di_esame_con_percorso(self):
         """[BUG] l'id di un esame si può scegliere (es. «../../x») e i file caricati finiscono fuori da uploads."""
@@ -444,10 +444,14 @@ class Percorsi(ConServer):
 class Importazione(ConServer):
     def test_non_cambia_dove_vanno_i_dati(self):
         """C2: un file importato non cambia il fornitore dell'AI né l'indirizzo di Ollama (gli altri valori sì)."""
-        st = {"ai": {"provider": "ollama", "ollama_url": "http://sito-qualsiasi.example:11434", "effort": "high"}}
+        st = {"ai": {"provider": "ollama", "ollama_url": "http://sito-qualsiasi.example:11434", "effort": "high",
+                     # né il fornitore di un'attività (i modelli di Claude sì)
+                     "tasks": {"quiz": {"provider": "ollama", "model": "qwen3.5:9b"},
+                               "mappe": {"provider": "anthropic", "model": "opus", "effort": "high"}}}}
         self.s.post("/api/import", {"mode": "merge", "data": {"app": "life-suite", "settings": st}})
         ai = self.s.get("/api/bootstrap").json["settings"]["ai"]
-        self.assertEqual((ai["provider"], ai["ollama_url"], ai["effort"]), ("claude_code", "http://localhost:11434", "high"))
+        self.assertEqual((ai["provider"], ai["ollama_url"], ai["effort"]), ("claude_code", aiuti.SPENTO, "high"))
+        self.assertEqual(ai["tasks"], {"mappe": {"model": "opus", "effort": "high"}})
 
     def test_non_accende_l_accesso_dalla_rete(self):
         """S6: un file importato non accende «Accesso dalla rete» (il blocco automatico sì, arriva dal file)."""

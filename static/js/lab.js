@@ -37,7 +37,7 @@ async function save(c, cfg) {
 // Qui l'interruttore attiva il laboratorio per l'esame (abilitato); accenderlo e spegnerlo si fa poi dal tutor
 export function labFormHTML(c) {
   const f = labCfg(c), ok = labReady();
-  const note = !ok ? 'Si potrà attivare dopo il riavvio del server della Life Suite.'
+  const note = !ok ? 'Si potrà attivare dopo il riavvio del server della Life SuiteU.'
     : `Una volta attivato, nel Tutor AI lo accendi e lo spegni dal pannello a destra, senza tornare qui.${f.abilitato && !f.on ? ' Adesso è spento: lo riaccendi da lì.' : ''}`;
   return `<div class="f full lab-form">Funzioni dell'esame
     <div class="lab-card ${f.abilitato ? 'on' : ''}">

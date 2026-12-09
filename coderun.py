@@ -56,7 +56,7 @@ def stdin_wait(run_id):
 
 
 # =============================================================================================================================
-# C e C++ sul computer dove gira la Life Suite
+# C e C++ sul computer dove gira la Life SuiteU
 # =============================================================================================================================
 # Il programma viene compilato ed eseguito in una cartella temporanea nuova (cancellata alla fine), con un ambiente ripulito,
 # i limiti del sistema (tempo di CPU, file scritti, processi, memoria dove si può) e, su macOS, dentro sandbox-exec: niente
@@ -77,7 +77,7 @@ COMPILA_S, TOTALE_S, FILE_MB = 30, 30 * 60, 10
 # senza segni di vita dalla pagina per 3 minuti il programma si chiude (largo: Chrome rallenta i timer delle schede nascoste)
 PING_S = 180
 # le cartelle temporanee: «ls-code-<porta>-…» (server.py imposta la porta), così una copia di prova su un'altra porta non
-# tocca mai i programmi della Life Suite vera
+# tocca mai i programmi della Life SuiteU vera
 PREFISSO = "ls-code-"
 MAX_FILE, MAX_FILES = 1024 * 1024, 20
 
@@ -299,7 +299,7 @@ def _uccidi(p, tmp=None):
 
 
 # ---------------------------------------------------------------- il compilatore: si cerca da solo, una volta
-_UNBUF_C = """/* aggiunto dalla Life Suite: l'output esce subito, così le domande compaiono prima dell'attesa dell'input */
+_UNBUF_C = """/* aggiunto dalla Life SuiteU: l'output esce subito, così le domande compaiono prima dell'attesa dell'input */
 #include <stdio.h>
 #if defined(_MSC_VER)
 static void __cdecl ls_unbuf(void) { setvbuf(stdout, NULL, _IONBF, 0); setvbuf(stderr, NULL, _IONBF, 0); }

@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="utf-8">
+<title>Ollama · promemoria dei comandi</title>
+<!-- Sorgente di ~/Desktop/Ollama-promemoria-comandi.pdf. Per rifarlo:
+     .venv/bin/python strumenti/crea-promemoria-ollama.py -->
+<style>
+@page { size: A4; margin: 13mm 16mm 15mm;
+  @bottom-left { content: "Ollama · promemoria dei comandi"; font: 8pt Verdana, sans-serif; color: #555; }
+  @bottom-right { content: "pagina " counter(page); font: 8pt Verdana, sans-serif; color: #555; } }
+* { box-sizing: border-box; }
+body { font: 8.8pt/1.36 Verdana, "DejaVu Sans", sans-serif; color: #1d1d1f; margin: 0; }
+h1 { font-size: 20pt; margin: 0 0 2pt; letter-spacing: -.2pt; }
+.sub { color: #555; margin: 0 0 8pt; font-size: 10pt; }
+h2 { color: #2f5fd0; font-size: 12.5pt; margin: 8pt 0 3pt; break-after: avoid; }
+h3 { font-size: 9.6pt; margin: 6pt 0 3pt; break-after: avoid; }
+table { width: 100%; border-collapse: collapse; break-inside: auto; }
+tr { break-inside: avoid; }
+th { background: #eef2fb; text-align: left; padding: 3.5pt 7pt; border-bottom: 1.2pt solid #7d9be0; }
+td { padding: 3.5pt 7pt; border-bottom: .6pt solid #e2e2e2; vertical-align: middle; }
+td:first-child { width: 40%; }
+code { font: bold 8.4pt Menlo, monospace; color: #2442a8; }
+.nota { background: #fff8e8; border: .8pt solid #f0cf86; border-radius: 3pt; padding: 6pt 8pt; margin: 6pt 0 0; break-inside: avoid; }
+pre { font: 8.4pt/1.45 Menlo, monospace; background: #f4f5f8; border-radius: 3pt; padding: 7pt 9pt; margin: 4pt 0; white-space: pre-wrap; break-inside: avoid; }
+pre .c { color: #777; }
+p { margin: 4pt 0; }
+ul { margin: 3pt 0; padding-left: 15pt; }
+li { margin: 0 0 2.5pt; }
+.pag2 { break-before: page; }
+.mod td:first-child { width: 24%; } .mod td:nth-child(2), .mod td:nth-child(3) { width: 17%; }
+</style></head>
+<body>
+<h1>Ollama · promemoria dei comandi</h1>
+<p class="sub">Modelli locali sul MacBook Air M4 (16 GB) e nella Life SuiteU · dicembre 2026</p>
+
+<h2>1. Avviare</h2>
+<table><tr><th>Comando</th><th>Cosa fa</th></tr>
+<tr><td>Apri <b>Ollama</b> da Applicazioni</td><td>Avvia il «motore» (icona del lama nella barra in alto). Va tenuto acceso</td></tr>
+<tr><td><code>ollama serve</code></td><td>Alternativa da Terminale, se l'app non è aperta (la finestra deve restare aperta)</td></tr>
+<tr><td><code>ollama --version</code></td><td>Controlla che Ollama sia installato e acceso</td></tr>
+</table>
+
+<h2>2. Usare un modello</h2>
+<table><tr><th>Comando</th><th>Cosa fa</th></tr>
+<tr><td><code>ollama run qwen3.5:9b</code></td><td>Apre una chat con il modello (lo carica in RAM)</td></tr>
+<tr><td><code>ollama run qwen3.5:9b "domanda"</code></td><td>Una sola domanda e basta</td></tr>
+<tr><td><code>ollama run qwen3.5:9b --verbose</code></td><td>Alla fine mostra la velocità (token al secondo)</td></tr>
+</table>
+<h3>Dentro la chat</h3>
+<table><tr><th>Comando</th><th>Cosa fa</th></tr>
+<tr><td><code>/bye</code></td><td>Esci dalla chat (il modello resta in RAM per 5 minuti)</td></tr>
+<tr><td><code>/clear</code></td><td>Cancella la conversazione e riparti da zero</td></tr>
+<tr><td><code>/set think</code> · <code>/set nothink</code></td><td>Attiva o disattiva il <b>ragionamento</b>: attivalo per matematica e fisica</td></tr>
+<tr><td><code>"""</code></td><td>Testo su più righe: apri con """, incolla, chiudi con """</td></tr>
+<tr><td><code>/?</code></td><td>Elenco di tutti i comandi della chat</td></tr>
+</table>
+
+<h2>3. Memoria RAM</h2>
+<table><tr><th>Comando</th><th>Cosa fa</th></tr>
+<tr><td><code>ollama ps</code></td><td>Quali modelli sono in RAM adesso, quanto occupano e quando verranno tolti</td></tr>
+<tr><td><code>ollama stop qwen3.5:9b</code></td><td>Toglie subito il modello dalla RAM</td></tr>
+<tr><td><code>ollama run qwen3.5:9b<br>--keepalive 30m</code></td><td>Lo tiene in RAM 30 minuti invece di 5 (con 0 lo toglie appena finisce)</td></tr>
+<tr><td>Icona di Ollama → <b>Quit</b></td><td>Ferma tutto e libera tutta la memoria</td></tr>
+</table>
+<div class="nota"><b>Disco e RAM sono due cose diverse.</b> Sull'SSD il modello occupa spazio sempre, finché resta scaricato. In RAM sta solo mentre lo usi e per 5 minuti dopo l'ultima domanda; poi Ollama lo toglie da solo. La prima risposta è più lenta perché il modello si sta caricando.</div>
+
+<h2 class="pag2">4. Scaricare e gestire i modelli</h2>
+<table><tr><th>Comando</th><th>Cosa fa</th></tr>
+<tr><td><code>ollama pull qwen3.5:4b</code></td><td>Scarica un modello (o lo aggiorna)</td></tr>
+<tr><td><code>ollama list</code></td><td>Modelli scaricati e spazio occupato su disco</td></tr>
+<tr><td><code>ollama show qwen3.5:9b</code></td><td>Dettagli: dimensione, contesto, capacità (vision, thinking…)</td></tr>
+<tr><td><code>ollama rm qwen3.5:4b</code></td><td>Cancella il modello dal disco</td></tr>
+</table>
+<p>I modelli si cercano su <b>ollama.com/library</b>; la parte dopo i due punti (<code>:9b</code>, <code>:4b</code>) è la versione.</p>
+
+<h2>5. Il giro tipico</h2>
+<pre>ollama list                <span class="c"># cosa ho scaricato</span>
+ollama run qwen3.5:9b      <span class="c"># uso il 9B</span>
+/bye                       <span class="c"># esco dalla chat</span>
+ollama ps                  <span class="c"># è ancora in RAM?</span>
+ollama stop qwen3.5:9b     <span class="c"># lo tolgo per liberare memoria</span>
+ollama run qwen3.5:4b      <span class="c"># passo al 4B</span></pre>
+
+<h2>6. I modelli per il tuo Mac</h2>
+<table class="mod"><tr><th>Modello</th><th>Disco</th><th>RAM in uso</th><th>Per cosa</th></tr>
+<tr><td><b>Qwen 3.5 9B</b><br>(consigliato)</td><td>circa 6,6 GB</td><td>circa 6-8 GB</td><td>Spiegazioni, quiz, chat del tutor quando non usi Claude; modello di riserva</td></tr>
+<tr><td><b>Qwen 3.5 4B</b></td><td>circa 3 GB</td><td>circa 3-4 GB</td><td>Flashcard, Assistente, e quando hai molte app aperte</td></tr>
+<tr><td><b>Gemma 4 12B</b></td><td>di più</td><td>di più</td><td>Più qualità ma più lento: solo con le app pesanti chiuse</td></tr>
+</table>
+<div class="nota">Controlla la <b>pressione della memoria</b> in Monitoraggio Attività mentre il modello risponde: verde = va bene; giallo = chiudi qualcosa o usa il 4B; rosso = il modello è troppo grande per quello che hai aperto. Le conversazioni lunghe usano più RAM: se rallenta, apri una chat nuova.</div>
+
+<h2>7. Con la Life SuiteU</h2>
+<ul>
+<li>La Life SuiteU usa Ollama da sola: basta che l'app Ollama sia aperta. Non serve <code>ollama run</code>.</li>
+<li><b>Modello per attività</b> (Impostazioni → Intelligenza artificiale): ogni riga sceglie fornitore e modello, es. Flashcard → «Qwen 3.5 4B · locale», Dispensa PDF → Claude Code · Sonnet.</li>
+<li><b>Se il fornitore non è disponibile</b>: es. «Prima prova» Gemini Flash, «Poi prova» Qwen 3.5 9B; sotto la risposta c'è scritto chi ha risposto e perché.</li>
+<li><b>Ragiona</b>: è il <code>/set think</code> della sezione 2, per modello e attività (acceso per tutor, quiz e dispensa). Il ragionamento sta nel riquadro «Ragionamento», fuori dalla risposta.</li>
+<li><b>PDF e immagini</b>: dei PDF l'app manda il testo con i numeri di pagina; le scansioni (solo immagini) non si leggono e l'app lo dice. Le immagini solo con un modello con la visione (lo dice <code>ollama show</code>).</li>
+<li><b>Tieni il modello in memoria</b>: 5 minuti, 30 minuti o «Toglilo subito» (è il <code>--keepalive</code> della sezione 3). Il contesto si regola da solo (circa 32.000 token per il 9B su 16 GB); se non basta, la risposta dice cosa ha tolto.</li>
+<li>Per dispense PDF, esercizi difficili e fisica conviene restare su Claude (Sonnet o Opus).</li>
+</ul>
+
+<div style="break-inside: avoid"><h2>8. Se il comando «ollama» non si trova</h2>
+<p>L'installazione chiede la password del Mac (mentre la scrivi non compare niente: è normale). In alternativa, senza password:</p>
+<pre>echo 'export PATH="/Applications/Ollama.app/Contents/Resources:$PATH"' &gt;&gt; ~/.zshrc
+source ~/.zshrc
+ollama --version</pre></div>
+</body></html>

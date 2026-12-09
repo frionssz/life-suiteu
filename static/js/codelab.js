@@ -1,7 +1,7 @@
 // ============ LABORATORIO CODICE ============
 // Funzione facoltativa di un esame (courses.features.codice, es. per Programmazione o Calcolo numerico): al centro del
 // tutor un editor con i file in schede (codeedit.js, CodeMirror) e sotto la console (codecon.js), con l'input
-// interattivo. Python gira nel browser (pyworker.js, Pyodide); C e C++ sul computer dove gira la Life Suite.
+// interattivo. Python gira nel browser (pyworker.js, Pyodide); C e C++ sul computer dove gira la Life SuiteU.
 // Spento, l'esame resta identico a prima. Gemello dei laboratori circuiti e molecole: stesso modulo dell'esame, stesso
 // interruttore nel pannello del tutor, stesso posto al centro con le stesse maniglie (split.js).
 //
@@ -16,7 +16,7 @@ import { askName, folderPath } from './folders.js';
 import { splitHTML, vgripHTML, sizeBtnHTML, applySplit, applyChat } from './split.js';
 import { selettoreHTML, mostraLab, piuLab, lkLabs } from './labsel.js';
 
-export const CODE_OPTS = [['python', 'Python (gira nel browser)'], ['cpp', 'C e C++ (sul computer della Life Suite)']];
+export const CODE_OPTS = [['python', 'Python (gira nel browser)'], ['cpp', 'C e C++ (sul computer della Life SuiteU)']];
 const DEF = { abilitato: false, on: false, python: true, cpp: true, octave: false, avvertenze: false };
 
 // le impostazioni del laboratorio di un esame, sempre complete; codeOf dà null se è spento
@@ -34,7 +34,7 @@ const NO_LANG = 'Serve almeno un linguaggio: Python oppure C e C++';
 // ---------------------------------------------------------------- nel modulo dell'esame
 export function codeFormHTML(c) {
   const f = codeCfg(c), ok = codeReady();
-  const note = !ok ? 'Si potrà attivare dopo il riavvio del server della Life Suite.'
+  const note = !ok ? 'Si potrà attivare dopo il riavvio del server della Life SuiteU.'
     : `Una volta attivato, nel Tutor AI lo accendi e lo spegni dal pannello a destra.${f.abilitato && !f.on ? ' Adesso è spento: lo riaccendi da lì.' : ''}`;
   return `<div class="f full lab-form">
     <div class="lab-card code ${f.abilitato ? 'on' : ''}">
@@ -70,7 +70,7 @@ function guidaRiga(form) {
 const OS_PAG = { Darwin: 'mac', Windows: 'windows', Linux: 'linux' };
 // il compilatore trovato (il server lo cerca all'avvio; mentre cerca, la pagina chiede di nuovo)
 function compilatoreHTML() {
-  if (!qui()) return '<span class="code-stato">C e C++ si eseguono solo dal computer dove gira la Life Suite</span>';
+  if (!qui()) return '<span class="code-stato">C e C++ si eseguono solo dal computer dove gira la Life SuiteU</span>';
   const s = S.server?.code;
   if (!s) return '<span class="code-stato">Cerco il compilatore C e C++…</span>';
   const x = s.c || s.cpp, os = OS_PAG[s.os] || 'installare';
@@ -510,10 +510,10 @@ async function prepara(cid) {
     runB.disabled = r || !!RUN || remoto; stopB.disabled = !r;
     runB.classList.toggle('bloccato', noavv && !remoto);
     selLang.disabled = r; selStd.disabled = r;
-    runB.title = remoto ? 'C e C++ si eseguono solo dal computer dove gira la Life Suite (Python funziona anche da qui)'
+    runB.title = remoto ? 'C e C++ si eseguono solo dal computer dove gira la Life SuiteU (Python funziona anche da qui)'
       : noavv ? 'Prima spunta «Ho letto le avvertenze» nel riquadro del laboratorio' : RUN && !r ? 'Sta già girando un programma in un altro esame' : `Avvia (${mac ? '⌘' : 'Ctrl'}+Invio)`;
     // dal telefono o dalla rete: in console il perché, una volta per linguaggio
-    if (remoto && !L.notaRemota?.[ws.lang]) { (L.notaRemota ||= {})[ws.lang] = true; L.con.sys('C e C++ si eseguono solo dal computer dove gira la Life Suite: da qui puoi scriverli e salvarli. Python invece gira anche qui.'); }
+    if (remoto && !L.notaRemota?.[ws.lang]) { (L.notaRemota ||= {})[ws.lang] = true; L.con.sys('C e C++ si eseguono solo dal computer dove gira la Life SuiteU: da qui puoi scriverli e salvarli. Python invece gira anche qui.'); }
   };
   L.stato = (s, testo) => { L.statoEl.dataset.s = s; L.statoEl.textContent = testo; };
   L.prog = prog; L.fileAttivo = fileAttivo; L.stati = stati;
@@ -588,7 +588,7 @@ async function avvia(L) {
   const files = p.files.map(f => ({ name: f.name, text: f.text }));
   if (lang !== 'python') {
     const c = S.courses.find(x => x.id === L.cid), f = codeCfg(c);
-    if (!qui()) return toast('C e C++ si eseguono solo dal computer dove gira la Life Suite, non dal telefono o dalla rete. Python funziona anche da qui.', 'err', { ms: 7000 });
+    if (!qui()) return toast('C e C++ si eseguono solo dal computer dove gira la Life SuiteU, non dal telefono o dalla rete. Python funziona anche da qui.', 'err', { ms: 7000 });
     if (!f.avvertenze) { avvisaAvvertenze(); return; }
   }
   // gli errori della volta prima non valgono più
@@ -795,7 +795,7 @@ function finaleSrv(r, d) {
     fermato: ['Fermato.', 'Fermato'],
     occupato: ["C'è già un programma in esecuzione: fermalo prima di avviarne un altro.", 'Occupato'],
     errore: [d.msg ? 'Errore del laboratorio: ' + d.msg : "Il collegamento con il programma si è interrotto.", 'Errore'],
-    rete: ["Il collegamento con la Life Suite si è interrotto: il programma è stato fermato.", 'Interrotto'],
+    rete: ["Il collegamento con la Life SuiteU si è interrotto: il programma è stato fermato.", 'Interrotto'],
     pagina: ['La pagina non dava più segni di vita: il programma è stato fermato.', 'Fermato'],
   }[d.motivo];
   if (msg) { L.con.sys(msg[0], 'ko'); L.stato('ko', msg[1]); }

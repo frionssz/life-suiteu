@@ -1,5 +1,5 @@
 #!/bin/bash
-# Avvia la Life Suite automaticamente a ogni accesso al Mac (e la riavvia se si chiude).
+# Avvia la Life SuiteU automaticamente a ogni accesso al Mac (e la riavvia se si chiude).
 cd "$(dirname "$0")" || exit 1
 DIR="$(pwd)"
 PLIST="$HOME/Library/LaunchAgents/local.life-suite.plist"
