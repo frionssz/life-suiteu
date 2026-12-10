@@ -1,5 +1,6 @@
 // ============ widget di borsa: «Titoli» e «Grafico titolo» ============
-// I dati li chiede il server (borsa.py: Yahoo Finance, Twelve Data come riserva), mai il browser. Qui solo il disegno:
+// I dati li chiede il server (borsa.py: Twelve Data con la chiave dell'utente e, solo se acceso, Yahoo Finance), mai il
+// browser. Senza nessuna fonte il widget spiega come attivarne una (Impostazioni → Widget → Borsa). Qui solo il disegno:
 // elenco dei titoli con prezzo, variazione del giorno (verde o rosso) e una lineetta della giornata; grafico SVG fatto a
 // mano con i periodi 1G 5G 1M 6M 1A 5A e il valore sotto il dito o il mouse. Sempre l'ora dell'ultimo aggiornamento,
 // «ritardo 15 min» se i dati sono ritardati, «Mercato chiuso», e senza internet gli ultimi dati salvati con l'avviso.
@@ -10,7 +11,15 @@ import { registra, ridisegna, layout } from './widgets.js';
 
 const PERIODI = ['1G', '5G', '1M', '6M', '1A', '5A'];
 const NOME_PERIODO = { '1G': 'oggi', '5G': '5 giorni', '1M': '1 mese', '6M': '6 mesi', '1A': '1 anno', '5A': '5 anni' };
-const PREDEFINITI = ['FTSEMIB.MI', '^GSPC', 'EURUSD=X', 'BTC-EUR'];
+// le fonti accese (dalle impostazioni, senza la chiave). Yahoo è un'interfaccia non ufficiale: spenta di base. Il server
+// manda sempre true o false; senza la voce (un server non ancora riavviato, che usa sempre Yahoo) vale come accesa
+export const conYahoo = () => S.settings?.borsa?.yahoo !== false;
+const conChiave = () => !!S.settings?.borsa?.ha_chiave_twelvedata;
+export const senzaFonte = () => !conYahoo() && !conChiave();
+// i titoli di partenza: con Yahoo anche Borsa Italiana e indici; con solo Twelve Data (piano gratuito) USA, cambi e cripto
+const PREDEFINITI_YAHOO = ['FTSEMIB.MI', '^GSPC', 'EURUSD=X', 'BTC-EUR'], PREDEFINITI_TD = ['SPY', 'AAPL', 'EURUSD=X', 'BTC-EUR'];
+const predefiniti = () => (conYahoo() ? PREDEFINITI_YAHOO : PREDEFINITI_TD);
+const simboloBase = () => (conYahoo() ? 'FTSEMIB.MI' : 'SPY');
 const prezzi = new Map();     // simbolo → dati del server (prezzo, variazione, linea, aggiornato, vecchio…)
 const storici = new Map();    // "simbolo|periodo" → dati del server
 const errori = new Map();     // chiave → messaggio dell'ultimo errore
@@ -134,8 +143,17 @@ function rigaTitolo(sym, x, { grande = false } = {}) {
     <span class="bs-val"><b>${fmtPrezzo(x.prezzo, x)}${grande ? `<small> ${esc(valuta(x.valuta))}</small>` : ''}</b><span class="bs-pill">${grande ? fmtVar(x.variazione, x) + ' · ' : ''}${fmtPct(x.variazione_pct)}</span></span></div>`;
 }
 
+// nessuna fonte accesa: il widget spiega come attivarne una (niente richieste al server)
+function senzaFonteHTML(m, titolo) {
+  const head = `<div class="wg-mh"><span class="sb-ic sb-sm sb-blue" aria-hidden="true">${I.chart}</span><b>${titolo}</b></div>`;
+  return `${head}<div class="bs-nofonte"><p>${m === 's' ? 'Serve una fonte dei dati.'
+    : 'Per i dati di borsa serve una fonte: aggiungi la chiave gratuita di <b>Twelve Data</b> (twelvedata.com) in Impostazioni → Widget → Borsa.'}</p>
+    <button type="button" class="btn tint sm" data-bs-fonte>${I.gear} ${m === 's' ? 'Attiva' : 'Attiva la borsa'}</button></div>`;
+}
+
 function titoliW(m, opz) {
-  const lista = (opz.simboli?.length ? opz.simboli : PREDEFINITI).slice(0, m === 's' ? 1 : m === 'm' ? 4 : 8);
+  if (senzaFonte()) return senzaFonteHTML(m, 'Titoli');
+  const lista = (opz.simboli?.length ? opz.simboli : predefiniti()).slice(0, m === 's' ? 1 : m === 'm' ? 4 : 8);
   if (m === 's') {
     const sym = lista[0], x = prezzi.get(sym);
     const head = `<div class="wg-mh"><span class="sb-ic sb-sm sb-blue" aria-hidden="true">${I.chart}</span><b>${esc(sym)}</b></div>`;
@@ -180,7 +198,8 @@ export function graficoHTML(sym, p, key) {
 }
 
 function graficoW(m, opz, w) {
-  const sym = opz.simbolo || 'FTSEMIB.MI', p = periodoScelto.get(w.id) || opz.periodo || '1M';
+  if (senzaFonte()) return senzaFonteHTML(m, 'Grafico titolo');
+  const sym = opz.simbolo || simboloBase(), p = periodoScelto.get(w.id) || opz.periodo || '1M';
   return `<div class="bs-grafico ${m}">${graficoHTML(sym, p, w.id)}</div>`;
 }
 
@@ -220,6 +239,11 @@ function collega() {
       if (await caricaStorico(sym, per.dataset.bper)) disegna();
       return;
     }
+    if (e.target.closest('#view [data-bs-fonte]')) {
+      const { openSettings } = await import('./settings.js');
+      openSettings('widget');
+      return;
+    }
     if (e.target.closest('[data-bs-agg]')) {
       const wg = e.target.closest('.wg'), w = wg && layoutDi(wg.dataset.wid);
       if (w && await caricaPrezzi(simboliDi(w), true)) ridisegna(w.id);
@@ -231,8 +255,8 @@ function collega() {
   document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('#view [data-bsym]')) { e.preventDefault(); apriGrafico(e.target.dataset.bsym); } });
 }
 const layoutDi = id => layout().find(w => w.id === id);
-const layoutSimbolo = id => { const w = layoutDi(id); return w?.tipo === 'grafico' ? (w.opzioni?.simbolo || 'FTSEMIB.MI') : null; };
-const simboliDi = w => (w.opzioni?.simboli?.length ? w.opzioni.simboli : PREDEFINITI).slice(0, w.misura === 's' ? 1 : w.misura === 'm' ? 4 : 8);
+const layoutSimbolo = id => { const w = layoutDi(id); return w?.tipo === 'grafico' ? (w.opzioni?.simbolo || simboloBase()) : null; };
+const simboliDi = w => (w.opzioni?.simboli?.length ? w.opzioni.simboli : predefiniti()).slice(0, w.misura === 's' ? 1 : w.misura === 'm' ? 4 : 8);
 
 // un tocco su un titolo: il suo grafico in una finestra, con i periodi
 export async function apriGrafico(sym, p = '1G') {
@@ -256,13 +280,32 @@ async function cerca(el) {
       : '<div class="muted">Nessun titolo trovato. Prova con il simbolo, es. ENI.MI, AAPL, EURUSD=X, BTC-EUR</div>';
   } catch (e) { box.innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
 }
-const chiaveHTML = () => {
-  const ha = S.settings?.borsa?.ha_chiave_twelvedata;
-  return `<details class="bs-key"><summary>Fonte dei dati${ha ? ' · Twelve Data attivo come riserva' : ''}</summary>
-    <p class="muted">I dati arrivano da <b>Yahoo Finance</b> (gratis, senza chiave; Borsa Italiana con circa 15 minuti di ritardo). Se Yahoo non risponde, con una chiave gratuita di <b>Twelve Data</b> (twelvedata.com) i titoli USA, i cambi e le cripto arrivano da lì. La chiave resta sul Mac, nel database: la pagina non la vede.</p>
-    <div class="row"><input class="in grow" type="password" data-bkey-in placeholder="${ha ? '••••••••• (lascia vuoto per non cambiarla)' : 'Chiave di Twelve Data (facoltativa)'}" autocomplete="off">
-      <button type="button" class="btn ghost sm" data-bkey-save>Salva chiave</button>${ha ? '<button type="button" class="btn danger sm" data-bkey-del>Togli</button>' : ''}</div></details>`;
+// la fonte dei dati: la chiave di Twelve Data e la scelta di Yahoo Finance (spenta di base). Nelle opzioni dei widget di
+// borsa (richiusa, aperta se non c'è nessuna fonte) e in Impostazioni → Widget → Borsa (aperta)
+export const YAHOO_AVVISO = 'Interfaccia non ufficiale di Yahoo: può smettere di funzionare e non è autorizzata dai termini di Yahoo. Usala solo per uso personale.';
+const riassuntoFonte = () => {
+  const y = conYahoo(), k = conChiave();
+  return y && k ? 'Yahoo Finance, Twelve Data come riserva' : y ? 'Yahoo Finance' : k ? 'Twelve Data' : 'nessuna fonte attiva';
 };
+export const chiaveHTML = ({ aperto = false } = {}) => {
+  const ha = conChiave();
+  return `<details class="bs-key" ${aperto || senzaFonte() ? 'open' : ''}><summary>Fonte dei dati · ${riassuntoFonte()}</summary>
+    <p class="muted"><b>Twelve Data</b> (twelvedata.com): crea una chiave gratuita e scrivila qui. Piano gratuito: titoli USA, ETF, cambi e cripto (niente Borsa Italiana), 8 richieste al minuto e 800 al giorno. La chiave resta sul Mac, nel database: la pagina non la vede.</p>
+    <div class="row"><input class="in grow" type="password" data-bkey-in placeholder="${ha ? '••••••••• (lascia vuoto per non cambiarla)' : 'Chiave di Twelve Data'}" autocomplete="off">
+      <button type="button" class="btn ghost sm" data-bkey-save>Salva chiave</button>${ha ? '<button type="button" class="btn danger sm" data-bkey-del>Togli</button>' : ''}</div>
+    <label class="switch bs-yahoo"><span>Usa anche Yahoo Finance <small class="muted">(azioni italiane e indici, senza chiave)</small></span><input type="checkbox" data-byahoo ${conYahoo() ? 'checked' : ''}></label>
+    <p class="muted bs-yahoo-nota">${YAHOO_AVVISO}${conYahoo() && ha ? ' Con la chiave, Twelve Data fa da riserva quando Yahoo non risponde.' : ''}</p></details>`;
+};
+// i dati già scaricati non valgono più quando cambia la fonte: si dimenticano e la Suite si ridisegna (changed)
+function dimentica() { prezzi.clear(); storici.clear(); errori.clear(); erroriQuando.clear(); }
+async function salvaYahoo(el, on) {
+  try {
+    await saveSettings({ borsa: { yahoo: on } });
+    dimentica();
+    toast(on ? 'Yahoo Finance acceso (solo uso personale)' : 'Yahoo Finance spento');
+  } catch (e) { toast(e.message, 'err'); }
+  const k = $('.bs-key', el); if (k) k.outerHTML = chiaveHTML({ aperto: true });
+}
 // W10: una chiave scritta nel campo e non salvata andrebbe persa in silenzio quando si preme «Fatto»
 function chiaveNonSalvata(el) {
   if ($('[data-bkey-in]', el)?.value.trim()) throw new Error('Hai scritto la chiave di Twelve Data ma non l\'hai salvata: premi «Salva chiave» (o cancella il campo)');
@@ -270,23 +313,26 @@ function chiaveNonSalvata(el) {
 async function salvaChiave(el, togli) {
   const v = $('[data-bkey-in]', el)?.value.trim();
   if (!togli && !v) return toast('Scrivi la chiave', 'err');
-  if (togli && !(await confirmBox('Togliere la chiave di Twelve Data? Se Yahoo Finance non risponde non ci sarà una seconda fonte.', { ok: 'Togli la chiave' }))) return;
+  if (togli && !(await confirmBox(conYahoo() ? 'Togliere la chiave di Twelve Data? Se Yahoo Finance non risponde non ci sarà una seconda fonte.'
+    : 'Togliere la chiave di Twelve Data? Senza la chiave (e con Yahoo Finance spento) i widget di borsa non avranno dati.', { ok: 'Togli la chiave' }))) return;
   try {
     await saveSettings({ borsa: togli ? { togli_chiave: true } : { twelvedata_key: v } });
+    dimentica();
     toast(togli ? 'Chiave di Twelve Data tolta' : 'Chiave di Twelve Data salvata');
-    $('.bs-key', el).outerHTML = chiaveHTML();
+    $('.bs-key', el).outerHTML = chiaveHTML({ aperto: true });
   } catch (e) { toast(e.message, 'err'); }
 }
 
 const titoliOpz = {
   html: opz => {
-    const l = opz.simboli?.length ? opz.simboli : PREDEFINITI;
+    const l = opz.simboli?.length ? opz.simboli : predefiniti();
     return `<label class="f">I tuoi titoli <small class="muted">(Piccolo mostra il primo, Medio i primi 4, Grande fino a 8)</small></label>
       <div class="bs-sel" data-bsel>${l.map(selRow).join('')}</div>
       ${cercaHTML('Cerca un titolo: Apple, ENI.MI, FTSE MIB, EUR/USD, Bitcoin…')}${chiaveHTML()}`;
   },
   bind(el, opz) {
-    opz.simboli = [...(opz.simboli?.length ? opz.simboli : PREDEFINITI)];
+    opz.simboli = [...(opz.simboli?.length ? opz.simboli : predefiniti())];
+    bindYahoo(el);
     const ridisegnaSel = () => { $('[data-bsel]', el).innerHTML = opz.simboli.map(selRow).join('') || '<div class="muted">Nessun titolo: cercane uno qui sotto.</div>'; };
     bindCerca(el);
     el.addEventListener('click', e => {
@@ -318,14 +364,25 @@ function bindChiave(e, el) {
   if (e.target.closest('[data-bkey-save]')) salvaChiave(el, false);
   if (e.target.closest('[data-bkey-del]')) salvaChiave(el, true);
 }
+// la scelta di Yahoo: un interruttore, si salva subito
+function bindYahoo(el) {
+  el.addEventListener('change', e => { if (e.target.matches('[data-byahoo]')) salvaYahoo(el, e.target.checked); });
+}
+// Impostazioni → Widget → Borsa: lo stesso blocco, dentro [data-bfonte], collegato una volta sola al pannello
+export function bindFonte(pane) {
+  pane.addEventListener('change', e => { const b = e.target.closest('[data-bfonte]'); if (b && e.target.matches('[data-byahoo]')) salvaYahoo(b, e.target.checked); });
+  pane.addEventListener('click', e => { const b = e.target.closest('[data-bfonte]'); if (b) bindChiave(e, b); });
+  pane.addEventListener('keydown', e => { const b = e.target.closest('[data-bfonte]'); if (b && e.target.matches('[data-bkey-in]') && e.key === 'Enter') { e.preventDefault(); salvaChiave(b, false); } });
+}
 
 const graficoOpz = {
-  html: opz => `<label class="f">Titolo</label><div class="bs-sel" data-bsel>${selUno(opz.simbolo || 'FTSEMIB.MI')}</div>
+  html: opz => `<label class="f">Titolo</label><div class="bs-sel" data-bsel>${selUno(opz.simbolo || simboloBase())}</div>
     ${cercaHTML('Cerca il titolo da mostrare…')}
     <label class="f">Periodo all'apertura</label><div class="seg" data-bpdef>${PERIODI.map(q => `<button type="button" data-v="${q}" class="${q === (opz.periodo || '1M') ? 'on' : ''}">${q}</button>`).join('')}</div>${chiaveHTML()}`,
   bind(el, opz) {
-    opz.simbolo = opz.simbolo || 'FTSEMIB.MI';
+    opz.simbolo = opz.simbolo || simboloBase();
     bindCerca(el);
+    bindYahoo(el);
     el.addEventListener('click', e => {
       const pick = e.target.closest('[data-bpick]');
       if (pick) { opz.simbolo = pick.dataset.bpick; $('[data-bsel]', el).innerHTML = selUno(opz.simbolo); return; }
@@ -342,13 +399,13 @@ const selUno = s => `<div class="bs-selr"><b>${esc(s)}</b><span class="muted">${
 registra('titoli', {
   nome: 'Titoli', desc: 'Azioni, ETF, indici, cambi e cripto: prezzo e variazione del giorno', icona: I.chart, colore: 'blue',
   misure: ['s', 'm', 'l'], predefinita: 'm', cls: () => 'bs-w', render: titoliW, opzioni: titoliOpz,
-  riassunto: opz => (opz.simboli?.length ? opz.simboli : PREDEFINITI).join(' · '),
-  carica: async w => { collega(); return caricaPrezzi(simboliDi(w)); },
+  riassunto: opz => (opz.simboli?.length ? opz.simboli : predefiniti()).join(' · '),
+  carica: async w => { collega(); return senzaFonte() ? false : caricaPrezzi(simboliDi(w)); },
 });
 registra('grafico', {
   nome: 'Grafico titolo', desc: 'L\'andamento di un titolo: 1 giorno, 5 giorni, 1 mese, 6 mesi, 1 anno, 5 anni', icona: I.chart, colore: 'blue',
   misure: ['m', 'l'], predefinita: 'l', cls: () => 'bs-w', render: graficoW, opzioni: graficoOpz,
-  riassunto: opz => `${opz.simbolo || 'FTSEMIB.MI'} · ${opz.periodo || '1M'}`,
-  carica: async w => { collega(); return caricaStorico(w.opzioni?.simbolo || 'FTSEMIB.MI', periodoScelto.get(w.id) || w.opzioni?.periodo || '1M'); },
+  riassunto: opz => `${opz.simbolo || simboloBase()} · ${opz.periodo || '1M'}`,
+  carica: async w => { collega(); return senzaFonte() ? false : caricaStorico(w.opzioni?.simbolo || simboloBase(), periodoScelto.get(w.id) || w.opzioni?.periodo || '1M'); },
 });
 collega();

@@ -312,3 +312,13 @@ per Gemini, che oggi non ci sono perché le prove con il Gemini finto non ne han
       si chiude. Un titolo scritto con `[ ]` diventa con parentesi tonde.
 - [ ] **Palazzi (M12).** Cambia la foto di una stanza con una di altre proporzioni (anche una AVIF): la stanza non è stirata e compare
       l'avviso sulle postazioni rimaste dove erano.
+
+## Pubblicazione: crediti meteo e fonte di borsa (10 dicembre 2026)
+- [ ] **Meteo, credito.** Widget Meteo Grande: in alto, accanto ad «Aggiorna», la scritta piccola «Dati meteo: Open-Meteo.com»;
+      un clic apre open-meteo.com in una nuova scheda. Medio e Piccolo: passandoci sopra con il mouse compare lo stesso testo.
+      Opzioni del widget: il link e «CC BY 4.0». Sul telefono il nome di una città lunga si accorcia con «…» e la scritta resta.
+- [ ] **Borsa, chi la usava già.** Dopo il riavvio i tuoi widget Titoli e Grafico titolo mostrano i dati come prima, e in
+      Impostazioni → Widget → Borsa l'interruttore «Usa anche Yahoo Finance» è acceso.
+- [ ] **Borsa, Yahoo spento.** Spegni l'interruttore: senza chiave i widget dicono come attivare la borsa («Attiva la borsa»
+      apre la sezione giusta); con una chiave di Twelve Data AAPL e EURUSD=X arrivano, ENI.MI dice «Titolo non coperto».
+      Riaccendilo: tornano anche i titoli italiani.

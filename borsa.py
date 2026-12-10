@@ -1,10 +1,13 @@
 """Borsa per i widget «Titoli» e «Grafico titolo»: prezzi, andamento e ricerca dei titoli.
 
-Fonte principale: Yahoo Finance (interfaccia non ufficiale, senza chiave: azioni, ETF, indici, cambi, cripto, anche
-Borsa Italiana con circa 15 minuti di ritardo). Riserva facoltativa: Twelve Data, se nelle opzioni c'è la chiave
-(piano gratuito: azioni ed ETF USA, cambi, cripto; niente Borsa Italiana). Le richieste partono SOLO da qui, mai dal
-browser, e il server non fa da passacarte: accetta solo simboli e periodi validi, chiama solo i due indirizzi scritti
-qui sotto, con un tempo massimo, un tetto alla dimensione della risposta e un limite di richieste al minuto.
+Fonti: Twelve Data con la chiave dell'utente (piano gratuito: azioni ed ETF USA, cambi, cripto; niente Borsa Italiana) e,
+solo se l'utente la accende (impostazioni borsa.yahoo, spenta di base), Yahoo Finance: interfaccia NON ufficiale, senza
+chiave (azioni, ETF, indici, cambi, cripto, anche Borsa Italiana con circa 15 minuti di ritardo), non autorizzata dai
+termini di Yahoo e che può smettere di funzionare: solo per uso personale. Con Yahoo acceso si prova prima Yahoo e
+Twelve Data fa da riserva; con Yahoo spento solo Twelve Data; senza nessuna delle due il widget spiega come attivarle.
+Le richieste partono SOLO da qui, mai dal browser, e il server non fa da passacarte: accetta solo simboli e periodi
+validi, chiama solo i due indirizzi scritti qui sotto, con un tempo massimo, un tetto alla dimensione della risposta e
+un limite di richieste al minuto.
 Ogni risposta va in cache (in memoria e nella tabella borsa_cache): senza internet si mostrano gli ultimi dati salvati
 con l'avviso. La chiave di Twelve Data sta nelle impostazioni (borsa.twelvedata_key) e non arriva mai alla pagina.
 """
@@ -319,7 +322,18 @@ def _yahoo_cerca(q):
     return out[:10]
 
 
-# ---- Twelve Data (riserva, solo con la chiave)
+# ---- le fonti accese
+def yahoo_acceso():
+    """Yahoo Finance solo se l'utente l'ha acceso (Impostazioni → Widget → Borsa). Di base spento; chi lo usava già prima
+    lo trova acceso (db.migra_borsa)."""
+    return (db.get_settings().get("borsa") or {}).get("yahoo") is True
+
+
+SENZA_FONTE = ("Nessuna fonte dei dati di borsa: aggiungi la chiave gratuita di Twelve Data in Impostazioni → Widget → "
+               "Borsa (oppure accendi lì Yahoo Finance, solo per uso personale)")
+
+
+# ---- Twelve Data (con la chiave dell'utente)
 def chiave_twelve():
     return (db.get_settings().get("borsa") or {}).get("twelvedata_key") or ""
 
@@ -440,11 +454,17 @@ def _ricorda_errore(chiave, msg):
 
 
 def _con_cache(chiave, durata, yahoo, twelve, forza=False):
-    """I dati dalla cache se sono freschi; altrimenti dalla fonte (Yahoo, poi Twelve Data se c'è la chiave); se le
+    """I dati dalla cache se sono freschi; altrimenti dalla fonte (Yahoo se è acceso, poi Twelve Data se c'è la chiave); se le
     fonti non rispondono, gli ultimi dati salvati con l'avviso; se non ce ne sono, l'errore. W8: dopo un errore le fonti
     si lasciano in pace per 90 secondi (un titolo che non esiste più non consuma ogni minuto la quota di Twelve Data);
     un «Aggiorna adesso» esplicito riprova subito."""
+    con_yahoo = yahoo_acceso()
+    fonti = ([yahoo] if con_yahoo else []) + ([twelve] if chiave_twelve() else [])
+    if not fonti:                       # nessuna fonte accesa: nemmeno i dati salvati
+        raise Errore(SENZA_FONTE)
     c = _cache_leggi(chiave)
+    if c and not con_yahoo and (c[1] or {}).get("fonte") == "yahoo":
+        c = None                        # Yahoo spento: i suoi dati salvati non si mostrano più
     if c and not forza and time.time() - c[0] < durata(c[1]):
         return {**c[1], "aggiornato": int(c[0]), "vecchio": False}
     ricordato = None if forza else _errore_ricordato(chiave)
@@ -453,9 +473,7 @@ def _con_cache(chiave, durata, yahoo, twelve, forza=False):
             return {**c[1], "aggiornato": int(c[0]), "vecchio": True, "avviso": ricordato}
         raise Errore(ricordato)
     errore = None
-    for f in (yahoo, twelve):
-        if f is twelve and not chiave_twelve():
-            continue
+    for f in fonti:
         try:
             dati = f()
             _cache_scrivi(chiave, dati)
@@ -519,28 +537,36 @@ def cerca(q):
         return []
     if len(q) > 40 or not re.fullmatch(r"[\w .&'^=\-/]+", q):
         raise ValueError("Ricerca non valida")
-    c = _cache_leggi("c:" + q.lower())
+    yahoo, chiave = yahoo_acceso(), chiave_twelve()
+    if not yahoo and not chiave:
+        raise Errore(SENZA_FONTE)
+    # la cache delle ricerche è separata per fonte: con Yahoo spento non escono titoli trovati da Yahoo (e che Twelve Data
+    # non copre, come ENI.MI)
+    k = ("c:" if yahoo else "ct:") + q.lower()
+    c = _cache_leggi(k)
     if c and time.time() - c[0] < 86400:
         return c[1]
+
+    def con_twelve():
+        d = _td("symbol_search", {"symbol": q, "outputsize": 10})
+        return [{"simbolo": s, "nome": (x.get("instrument_name") or s)[:120], "tipo": x.get("instrument_type") or "",
+                 "borsa": (x.get("exchange") or "")[:60]}
+                for x in (d or {}).get("data") or [] if (s := _da_td(x)) and SIMBOLO.fullmatch(s) and _td_simbolo(s)][:10]
     try:
-        r = _yahoo_cerca(q)
+        r = _yahoo_cerca(q) if yahoo else con_twelve()
     except Errore:
         if c:
             return c[1]
-        if chiave_twelve():
-            d = _td("symbol_search", {"symbol": q, "outputsize": 10})
-            r = [{"simbolo": s, "nome": (x.get("instrument_name") or s)[:120], "tipo": x.get("instrument_type") or "",
-                  "borsa": (x.get("exchange") or "")[:60]}
-                 for x in (d or {}).get("data") or [] if (s := _da_td(x)) and SIMBOLO.fullmatch(s) and _td_simbolo(s)][:10]
-        else:
+        if not (yahoo and chiave):
             raise
-    _cache_scrivi("c:" + q.lower(), r)
+        r = con_twelve()
+    _cache_scrivi(k, r)
     return r
 
 
 def pubblico(st):
-    """Le impostazioni della borsa che vede la pagina: solo se la chiave c'è, mai la chiave."""
-    return {"ha_chiave_twelvedata": bool((st or {}).get("twelvedata_key"))}
+    """Le impostazioni della borsa che vede la pagina: se Yahoo è acceso e se la chiave c'è, mai la chiave."""
+    return {"ha_chiave_twelvedata": bool((st or {}).get("twelvedata_key")), "yahoo": (st or {}).get("yahoo") is True}
 
 
 def pulisci_impostazioni(nuove, attuali):
@@ -553,4 +579,8 @@ def pulisci_impostazioni(nuove, attuali):
         out["twelvedata_key"] = k
     if nuove.get("togli_chiave"):
         out["twelvedata_key"] = ""
-    return {"twelvedata_key": out.get("twelvedata_key") or ""}
+    if "yahoo" in nuove:
+        if not isinstance(nuove["yahoo"], bool):
+            raise ValueError("Yahoo Finance: serve sì o no")
+        out["yahoo"] = nuove["yahoo"]
+    return {"twelvedata_key": out.get("twelvedata_key") or "", "yahoo": out.get("yahoo") is True}

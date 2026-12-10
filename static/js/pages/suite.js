@@ -166,6 +166,10 @@ function ridisegnaMeteoCitta(k) {
   layout().filter(w => w.tipo === 'meteo' && w.opzioni?.citta?.lat != null && keyCitta(w.opzioni.citta) === k).forEach(w => ridisegnaWidget(w.id));
 }
 const etaDati = ms => { const m = Math.round(ms / 60000); return m < 1 ? 'pochi secondi fa' : m < 60 ? `${m} min fa` : `${Math.round(m / 60)} h fa`; };
+// Open-Meteo (dati sotto CC BY 4.0) va citato: una scritta piccola in alto nel widget Grande, il suggerimento al passaggio del mouse
+// nei più piccoli, e sempre nelle opzioni del widget
+const CREDITO_METEO = 'Dati meteo: Open-Meteo.com';
+const creditoMeteo = (cls = 'wx-cred') => `<a class="${cls}" href="https://open-meteo.com" target="_blank" rel="noopener noreferrer">${CREDITO_METEO}</a>`;
 const vecchioMeteo = w => w.error && w.current ? `<span class="wx-old" title="${esc(w.error)}">dati di ${etaDati(Date.now() - (w._ok || w._t))}</span>` : '';
 
 function meteoW(m, opz) {
@@ -178,9 +182,9 @@ function meteoW(m, opz) {
   if (!w || !w.current) return `<div class="wx-top"><div class="wx-place"><b>${esc(name)}</b>${I.pin}</div></div><div class="empty">${w && w.error ? esc(w.error) : 'Carico il meteo…'}</div>`;
   const c = w.current, [e, txt] = wmo(c.weather_code, c.is_day);
   const mins = w.daily.temperature_2m_min.slice(0, 5), maxs = w.daily.temperature_2m_max.slice(0, 5);
-  const top = `<div class="wx-top"><div class="wx-place" title="${esc(city.label || name)}"><b>${esc(name)}</b>${I.pin}</div>${m === 's' ? '' : vecchioMeteo(w)}${m === 's' ? '' : `<button class="icon-btn sm" data-wx-refresh title="Aggiorna">${I.refresh}</button>`}</div>`;
+  const top = `<div class="wx-top"><div class="wx-place" title="${esc(city.label || name)}"><b>${esc(name)}</b>${I.pin}</div>${m === 's' ? '' : vecchioMeteo(w)}${m === 'l' ? creditoMeteo() : ''}${m === 's' ? '' : `<button class="icon-btn sm" data-wx-refresh title="Aggiorna">${I.refresh}</button>`}</div>`;
   const hl = `Max ${Math.round(maxs[0])}° · Min ${Math.round(mins[0])}°`;
-  if (m === 's') return `${top}<div class="wxs-t">${Math.round(c.temperature_2m)}°</div><div class="wxs-b"><span class="ico">${e}</span><b>${txt}</b><span>${hl}</span></div>`;
+  if (m === 's') return `${top}<div class="wxs-t" title="${CREDITO_METEO}">${Math.round(c.temperature_2m)}°</div><div class="wxs-b" title="${CREDITO_METEO}"><span class="ico">${e}</span><b>${txt}</b><span>${hl}</span></div>`;
   const nowIdx = Math.max(0, w.hourly.time.findIndex(t => t >= c.time.slice(0, 13)));
   const nH = m === 'm' ? 6 : 12;
   const hours = w.hourly.time.slice(nowIdx, nowIdx + nH).map((t, k) => {
@@ -188,8 +192,8 @@ function meteoW(m, opz) {
     const pp = w.hourly.precipitation_probability[i];
     return `<div><span>${k ? t.slice(11, 13) : 'Ora'}</span><span class="e">${he}</span>${pp >= 20 ? `<span class="pp">${pp}%</span>` : ''}<b>${Math.round(w.hourly.temperature_2m[i])}°</b></div>`;
   }).join('');
-  const nowBlock = `<div class="wx-now"><div><div class="t">${Math.round(c.temperature_2m)}°</div><div class="d">${txt}</div><div class="hl">${hl}</div></div><span class="ico">${e}</span></div>`;
-  if (m === 'm') return `<div class="wxm"><div class="wxm-l">${top}${nowBlock}</div><div class="wx-sec wx-hours">${hours}</div></div>`;
+  const nowBlock = `<div class="wx-now" title="${CREDITO_METEO}"><div><div class="t">${Math.round(c.temperature_2m)}°</div><div class="d">${txt}</div><div class="hl">${hl}</div></div><span class="ico">${e}</span></div>`;
+  if (m === 'm') return `<div class="wxm" title="${CREDITO_METEO}"><div class="wxm-l">${top}${nowBlock}</div><div class="wx-sec wx-hours">${hours}</div></div>`;
   const lo = Math.min(...mins), hi = Math.max(...maxs);
   const days = w.daily.time.slice(0, 5).map((t, i) => {
     const [de] = wmo(w.daily.weather_code[i]), mn = mins[i], mx = maxs[i];
@@ -464,7 +468,8 @@ const meteoOpz = {
     <div class="wo-city" ${opz.citta ? '' : 'hidden'}>
       <div class="row"><input class="in grow" data-wcity placeholder="Cerca una città…" value="${esc(opz.citta?.name || '')}"><button type="button" class="btn dark" data-wcitygo>${I.search} Cerca</button></div>
       <div class="muted wo-cur" style="font-size:12px">${opz.citta?.label ? `Scelta: <b>${esc(opz.citta.label)}</b>` : 'Nessuna città scelta.'}</div>
-      <div class="city-res" data-wcityres></div></div>`,
+      <div class="city-res" data-wcityres></div></div>
+    <p class="muted wo-note">${creditoMeteo('wx-cred-opz')} · dati sotto licenza CC BY 4.0</p>`,
   bind(el, opz) {
     segBind(el);
     el.addEventListener('click', async e => {

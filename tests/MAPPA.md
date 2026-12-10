@@ -38,7 +38,7 @@ di `test_sicurezza.py`…). Piano e decisioni: `PIANO-PUBBLICAZIONE.md`.
 | `/api/trash[/<id>[/restore]]` | cestino: elenco, ripristino, eliminazione definitiva | ✓ | ✓ |
 | `/api/backups[/<nome>[/restore]]` | backup manuali, download, ripristino | ✓ | ✓ |
 | `GET /api/export`, `POST /api/import` | esportazione e importazione JSON (unisci/sostituisci) | ✓ | ✓ |
-| `GET /api/weather`, `GET /api/geocode` | meteo Open-Meteo (cache 15 min) | ✓ | ✓ |
+| `GET /api/weather`, `GET /api/geocode` | meteo Open-Meteo (cache 15 min; credito CC BY 4.0 nel widget: vedi «Pubblicazione: crediti meteo e fonte di borsa») | ✓ | ✓ |
 | `/api/ai/status|models|conversations|chat|generate|pdf|test` | assistente, tutor, mappe/quiz/flashcard/schede, dispense PDF | ✓ | ✓ |
 | `/api/memoria/...` | schede, sessione, voti, annulla, immagini | ✓ | ✓ |
 | `/api/code/stdin/...`, `/api/code/run[/...]`, `/api/code/status` | input di Python, C/C++ solo da localhost | ✓ | ✓ |
@@ -106,7 +106,7 @@ Stesse colonne di sopra. In **A** c'è anche dove sta la prova: `memoria` = `tes
 |---|---|
 | memoria.py | schede, ripasso FSRS, sessione, statistiche, serie, collegamenti [[…]], grafo locale |
 | palazzi.py | palazzi, stanze, postazioni, foto, immagine vivida, passeggiata e richiamo |
-| borsa.py | prezzi, andamento e ricerca dei titoli (Yahoo, riserva Twelve Data), cache, limiti |
+| borsa.py | prezzi, andamento e ricerca dei titoli (Twelve Data con la chiave; Yahoo solo se acceso, spento di base), cache, limiti |
 | static/js/memoria.js, static/js/pages/memoria.js | pagina Memoria, editor e lettore delle schede, ripasso, grafo, collegamenti, statistiche |
 | static/js/palazzi.js | elenco dei palazzi, editor a tutto schermo, passeggiata e richiamo |
 | static/js/widgets.js, widgets-modifica.js, widgets-impostazioni.js | griglia dei widget, modifica (trascina, togli, galleria), scheda Widget delle impostazioni |
@@ -125,7 +125,8 @@ Stesse colonne di sopra. In **A** c'è anche dove sta la prova: `memoria` = `tes
 | `borsa_cache` | ultimi dati di borsa scaricati (per mostrarli senza rete) | no (cache) | – | ✓ borsa |
 | `uso_giorni` | minuti al giorno con l'app usata | ✓ | – | ✓ widget |
 | impostazioni `widgets` (mac, telefono) | i due layout della Suite | ✓ | – | ✓ widget |
-| impostazioni `borsa.twelvedata_key` | chiave facoltativa di Twelve Data | no (mai) | – | ✓ borsa |
+| impostazioni `borsa.twelvedata_key` | chiave di Twelve Data | no (mai) | – | ✓ borsa |
+| impostazioni `borsa.yahoo` | Yahoo Finance acceso (spento di base; acceso da `db.migra_borsa` per chi aveva già la borsa) | no (si sceglie su ogni Mac) | – | ✓ borsa |
 | impostazioni `memoria` | nuove al giorno, ritenzione, intervallo massimo | ✓ | – | ✓ memoria, server |
 | file `data/memoria/<esame>/…`, `data/memoria/palazzi/<palazzo>/…` | immagini delle schede, foto di stanze e postazioni | **no** (l'esportazione è solo JSON: M4) | ✓ (`trash-files/memoria`) | ◐ + fase 1 (M5, M6, X4) |
 
@@ -144,7 +145,7 @@ Stesse colonne di sopra. In **A** c'è anche dove sta la prova: `memoria` = `tes
 | `GET /api/borsa/prezzi|storico|cerca` | borsa, solo lettura, simboli validi, limiti, cache | ✓ borsa | ✓ |
 | `GET/POST /api/uso` | minuti di utilizzo | ✓ widget | ✓ |
 | `GET /api/weather?lat=&lon=` | meteo di un'altra città (widget Meteo) | ✓ widget | ✓ |
-| `PUT /api/settings` (`widgets`, `borsa`, `memoria`) | layout, chiave della borsa, impostazioni del ripasso | ✓ widget, borsa, server | ✓ |
+| `PUT /api/settings` (`widgets`, `borsa`, `memoria`) | layout, chiave della borsa e scelta di Yahoo, impostazioni del ripasso | ✓ widget, borsa, server | ✓ |
 | tutte le rotte nuove da un altro sito, con un altro nome o dalla rete senza PIN | rifiutate dal controllo comune | ✓ fase 1 (`RotteNuove`) | ✓ |
 
 ## Memoria: schede e ripasso
@@ -272,3 +273,12 @@ Stesse colonne di sopra. In **A** c'è anche dove sta la prova: `memoria` = `tes
 | Catena delle riserve (Claude/Gemini → «Prima prova» → «Poi prova»), pause per fornitore, «Rifai con» | ai.py `stream`, `riserve`, server.py `ai_chat` | ✓ gemini, fornitori | – | ✓ |
 | Compatibilità con Gemini: formule, blocchi del tutor, azioni, quiz, flashcard, mappe, dispensa in PDF, cronologia | (nessun codice apposta) | ✓ gemini, UI | – | ✓ |
 | Guida «Collegare Google Gemini» in Impostazioni → Guide e nella procedura | static/docs/guida-gemini.html, strumenti/crea-guida-gemini.py | ✓ gemini, UI | – | |
+
+## Pubblicazione: crediti meteo e fonte di borsa (10 dicembre 2026)
+| Funzione | File | A | R | M |
+|---|---|---|---|---|
+| Credito di Open-Meteo (CC BY 4.0): «Dati meteo: Open-Meteo.com» con il link in alto nel Meteo Grande, suggerimento nel Medio e nel Piccolo, link e licenza nelle opzioni; i cinque giorni del Grande restano interi | js/pages/suite.js `creditoMeteo`, app.css `.wx-cred` | ✓ UI (`CreditoMeteo`) | – | ✓ |
+| Yahoo Finance come scelta, spenta di base, con l'avviso; Twelve Data come fonte con la chiave | borsa.py `yahoo_acceso`, `_con_cache`, `cerca`, `pulisci_impostazioni`, `pubblico`; db.py `DEFAULT_SETTINGS` | ✓ borsa (`5c`, `YahooComeScelta`) | – | ✓ |
+| Chi usava già la borsa (widget salvati o dati scaricati) trova Yahoo acceso, una volta sola, la chiave resta | db.py `migra_borsa` | ✓ borsa (`YahooComeScelta`) | – | |
+| Con Yahoo spento: nessuna richiesta a Yahoo, i suoi dati salvati non si mostrano, titoli di partenza coperti da Twelve Data | borsa.py, js/borsa.js `predefiniti`, `simboloBase` | ✓ borsa (`5c`) | – | |
+| Senza fonte: il widget spiega come attivarla e non chiede niente; «Attiva la borsa» apre Impostazioni → Widget → Borsa; l'interruttore accende Yahoo e i dati arrivano | js/borsa.js `senzaFonteHTML`, `chiaveHTML`, `bindFonte`; js/widgets-impostazioni.js | ✓ UI (`BorsaWidget.test_9`) | – | ✓ |

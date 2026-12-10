@@ -2479,6 +2479,7 @@ class BorsaWidget(SuiteAWidget):
         cls.f = Finto()
         cls.ambiente = {"LS_BORSA_YAHOO": cls.f.url, "LS_BORSA_TWELVE": cls.f.url}
         super().setUpClass()
+        cls.s.put("/api/settings", {"borsa": {"yahoo": True}})     # Yahoo è spento di base: queste prove usano il finto Yahoo
 
     @classmethod
     def tearDownClass(cls):
@@ -2581,7 +2582,8 @@ class BorsaWidget(SuiteAWidget):
         self.assertNotIn("Carico", riga)
 
     def test_8_chiave_di_twelve_data_non_si_perde_in_silenzio(self):
-        """W10: la chiave scritta e non salvata ferma «Fatto» con un avviso; «Togli» chiede conferma."""
+        """W10: la chiave scritta e non salvata ferma «Fatto» con un avviso; «Togli» chiede conferma. (Nelle opzioni del
+        widget: dietro, in Impostazioni → Widget → Borsa, c'è lo stesso campo.)"""
         self.f.modo = "ok"
         self.metti([{"id": "t1", "tipo": "titoli", "misura": "m", "opzioni": {"simboli": ["AAPL"]}}])
         try:
@@ -2590,28 +2592,137 @@ class BorsaWidget(SuiteAWidget):
             self.clic("[data-st=widget]")
             self.c.aspetta("document.querySelector('[data-wrow=t1] [data-wopz]')")
             self.c.valuta("document.querySelector('[data-wrow=t1] [data-wopz]').click()")
-            self.c.aspetta("document.querySelector('[data-bkey-in]')")
-            self.scrivi("[data-bkey-in]", "chiave-di-prova-12345")
+            self.c.aspetta("document.querySelector('.wo-wrap [data-bkey-in]')")
+            self.scrivi(".wo-wrap [data-bkey-in]", "chiave-di-prova-12345")
             self.c.valuta("document.querySelector('[data-wo-ok]').click()")
             self.c.aspetta("[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('non l\\'hai salvata'))", timeout=10)
-            self.assertTrue(self.c.valuta("!!document.querySelector('[data-bkey-in]')"), "la finestra si è chiusa e la chiave è andata persa")
+            self.assertTrue(self.c.valuta("!!document.querySelector('.wo-wrap [data-bkey-in]')"), "la finestra si è chiusa e la chiave è andata persa")
             self.assertFalse(self.s.get("/api/bootstrap").json["settings"]["borsa"].get("ha_chiave_twelvedata"))
             # salvata davvero: «Fatto» chiude
-            self.c.valuta("document.querySelector('[data-bkey-save]').click()")
+            self.c.valuta("document.querySelector('.wo-wrap [data-bkey-save]').click()")
             self.aspetta_api("/api/bootstrap", lambda d: d["settings"]["borsa"].get("ha_chiave_twelvedata"))
-            self.c.aspetta("!!document.querySelector('[data-bkey-del]')")
+            self.c.aspetta("!!document.querySelector('.wo-wrap [data-bkey-del]')")
             # «Togli»: prima la conferma; «Annulla» lascia la chiave
-            self.c.valuta("document.querySelector('[data-bkey-del]').click()")
+            self.c.valuta("document.querySelector('.wo-wrap [data-bkey-del]').click()")
             self.c.aspetta("[...document.querySelectorAll('.modal-wrap')].some(m => m.textContent.includes('Togliere la chiave'))")
             self.c.valuta("[...document.querySelectorAll('.modal-wrap')].find(m => m.textContent.includes('Togliere la chiave')).querySelector('[data-close]').click()")
             self.c.pompa(0.4)
             self.assertTrue(self.s.get("/api/bootstrap").json["settings"]["borsa"].get("ha_chiave_twelvedata"), "la chiave è stata tolta senza conferma")
-            self.c.valuta("document.querySelector('[data-bkey-del]').click()")
+            self.c.valuta("document.querySelector('.wo-wrap [data-bkey-del]').click()")
             self.c.aspetta("[...document.querySelectorAll('.modal-wrap')].some(m => m.textContent.includes('Togliere la chiave'))")
             self.c.valuta("[...document.querySelectorAll('.modal-wrap')].find(m => m.textContent.includes('Togliere la chiave')).querySelector('[data-ok]').click()")
             self.aspetta_api("/api/bootstrap", lambda d: not d["settings"]["borsa"].get("ha_chiave_twelvedata"))
         finally:
             self.s.put("/api/settings", {"borsa": {"togli_chiave": True}})
+
+
+    def test_9_senza_fonte_il_widget_spiega_come_attivarla(self):
+        """Pubblicazione: Yahoo spento (di base) e nessuna chiave di Twelve Data. I widget di borsa non chiedono niente e
+        spiegano come attivare la borsa; il pulsante apre Impostazioni → Widget → Borsa, dove c'è l'interruttore di Yahoo
+        (spento, con l'avviso) che accendendolo fa arrivare i dati."""
+        self.f.modo = "ok"
+        self.s.put("/api/settings", {"borsa": {"yahoo": False, "togli_chiave": True}})
+        try:
+            prima = (self.f.conta("/chart/"), self.f.conta("/quote"))
+            self.metti([{"id": "t1", "tipo": "titoli", "misura": "m", "opzioni": {"simboli": ["ENI.MI"]}},
+                        {"id": "t2", "tipo": "titoli", "misura": "s", "opzioni": {}},
+                        {"id": "g1", "tipo": "grafico", "misura": "m", "opzioni": {"simbolo": "AAPL"}}])
+            self.c.aspetta("document.querySelectorAll('#view [data-bs-fonte]').length === 3", timeout=15)
+            self.assertIn("Twelve Data", self.c.valuta("document.querySelector('.wg[data-wid=t1]').textContent"))
+            fuori = self.c.valuta("[...document.querySelectorAll('.wg')].filter(x => x.scrollHeight - x.clientHeight > 2).map(x => x.dataset.wid)")
+            self.assertEqual(fuori, [])
+            self.c.pompa(1)
+            self.assertEqual((self.f.conta("/chart/"), self.f.conta("/quote")), prima, "senza fonte il widget ha chiesto i dati")
+            # il pulsante apre la sezione Borsa delle impostazioni: Yahoo spento, con l'avviso
+            self.c.valuta("document.querySelector('.wg[data-wid=t1] [data-bs-fonte]').click()")
+            self.c.aspetta("!!document.querySelector('[data-bfonte] [data-byahoo]')", timeout=10)
+            self.assertFalse(self.c.valuta("document.querySelector('[data-bfonte] [data-byahoo]').checked"))
+            testo = self.c.valuta("document.querySelector('[data-bfonte]').textContent")
+            self.assertIn("Interfaccia non ufficiale di Yahoo: può smettere di funzionare e non è autorizzata dai termini di Yahoo. Usala solo per uso personale", testo)
+            self.assertIn("nessuna fonte attiva", testo)
+            # acceso: si salva subito, e la Suite dietro riceve i dati
+            self.c.valuta("document.querySelector('[data-bfonte] [data-byahoo]').click()")
+            self.aspetta_api("/api/bootstrap", lambda d: d["settings"]["borsa"].get("yahoo") is True)
+            self.c.aspetta("document.querySelector('[data-bfonte]').textContent.includes('Fonte dei dati · Yahoo Finance')")
+            self.c.valuta("document.querySelectorAll('.modal-wrap').forEach(m => m.remove())")
+            self.c.aspetta("!!document.querySelector('.wg[data-wid=t1] .bs-val') && !!document.querySelector('.wg[data-wid=g1] [data-bchart]')", timeout=20)
+            self.assertFalse(self.c.valuta("!!document.querySelector('#view [data-bs-fonte]')"))
+        finally:
+            self.s.put("/api/settings", {"borsa": {"yahoo": True}})
+
+
+class CreditoMeteo(SuiteAWidget):
+    """Pubblicazione: i dati di Open-Meteo (CC BY 4.0) vanno citati. Il widget Meteo Grande ha la riga «Dati meteo:
+    Open-Meteo.com» con il link (in una nuova scheda), Medio e Piccolo il suggerimento al passaggio del mouse, e le
+    opzioni del widget il link e la licenza. Il meteo è finto (nella cache del server): internet è chiuso."""
+
+    def test_1_griglia_e_misure(self):
+        pass
+
+    def test_2_scheda_widget_delle_impostazioni(self):
+        pass
+
+    def test_3_tipo_sconosciuto_saltato_e_conservato(self):
+        pass
+
+    @staticmethod
+    def meteo_finto():
+        import datetime
+        oggi = datetime.date.today()
+        ore = [f"{oggi + datetime.timedelta(days=h // 24)}T{h % 24:02d}:00" for h in range(48)]
+        giorni = [str(oggi + datetime.timedelta(days=i)) for i in range(6)]
+        adesso = datetime.datetime.now().strftime("%Y-%m-%dT%H:00")
+        return {"current": {"time": adesso, "temperature_2m": 12.3, "apparent_temperature": 11.0, "relative_humidity_2m": 60,
+                            "weather_code": 0, "wind_speed_10m": 8, "is_day": 1, "precipitation": 0},
+                "hourly": {"time": ore, "temperature_2m": [10 + h % 7 for h in range(48)], "weather_code": [1] * 48,
+                           "precipitation_probability": [10] * 48, "is_day": [1] * 48},
+                "daily": {"time": giorni, "weather_code": [0, 2, 3, 61, 0, 1], "temperature_2m_max": [15, 14, 13, 12, 16, 17],
+                          "temperature_2m_min": [5, 6, 4, 3, 7, 8], "precipitation_probability_max": [10] * 6,
+                          "sunrise": [g + "T07:30" for g in giorni], "sunset": [g + "T16:45" for g in giorni]}}
+
+    def test_credito_open_meteo(self):
+        citta = {"name": "Torino", "label": "Torino, Piemonte", "lat": 45.07, "lon": 7.69}
+        prima = self.s.get("/api/bootstrap").json["settings"]["city"]
+        self.s.put("/api/settings", {"city": citta})
+        cache = {"t": time.time(), "lat": 45.07, "lon": 7.69, "label": citta["label"], "data": self.meteo_finto()}
+        self.s.sql("INSERT OR REPLACE INTO settings (key, value) VALUES ('_weather_cache', ?)", (json.dumps(cache),))
+        try:
+            self.s.put("/api/settings", {"widgets": {"mac": [{"id": "wl", "tipo": "meteo", "misura": "l", "opzioni": {}},
+                                                             {"id": "wm", "tipo": "meteo", "misura": "m", "opzioni": {}},
+                                                             {"id": "ws", "tipo": "meteo", "misura": "s", "opzioni": {}}]}})
+            self.apri("Mac", False)
+            self.c.aspetta("!!document.querySelector('.wg[data-wid=wl] .wx-days') && !!document.querySelector('.wg[data-wid=ws] .wxs-t')", timeout=15)
+            a = self.c.valuta("""(() => { const a = document.querySelector('.wg[data-wid=wl] a.wx-cred'), r = a.getBoundingClientRect(),
+                w = a.closest('.wg').getBoundingClientRect();
+                return { t: a.textContent, h: a.getAttribute('href'), tg: a.target, rel: a.rel, dentro: r.bottom <= w.bottom + 1 && r.right <= w.right + 1 && r.height > 0 }; })()""")
+            self.assertEqual((a["t"], a["h"], a["tg"]), ("Dati meteo: Open-Meteo.com", "https://open-meteo.com", "_blank"))
+            self.assertIn("noopener", a["rel"])
+            self.assertTrue(a["dentro"], "la riga del credito esce dal widget")
+            for wid in ("wm", "ws"):
+                self.assertTrue(self.c.valuta(f"!!document.querySelector('.wg[data-wid={wid}] [title=\"Dati meteo: Open-Meteo.com\"]')"), wid)
+            fuori = self.c.valuta("[...document.querySelectorAll('.wg')].map(x => [x.dataset.wid, x.scrollHeight - x.clientHeight]).filter(x => x[1] > 2)")
+            # i cinque giorni del Grande si vedono interi (il credito non toglie loro spazio)
+            self.assertTrue(self.c.valuta("""(() => { const d = document.querySelector('.wg[data-wid=wl] .wx-days'), b = d.getBoundingClientRect();
+                return [...d.children].every(r => r.getBoundingClientRect().bottom <= b.bottom + 1); })()"""), "un giorno del Meteo Grande è tagliato")
+            self.assertEqual(fuori, [])
+            # anche sul telefono il Grande non trabocca
+            self.s.put("/api/settings", {"widgets": {"telefono": [{"id": "pl", "tipo": "meteo", "misura": "l", "opzioni": {}}]}})
+            self.apri("telefono", False)
+            self.c.aspetta("!!document.querySelector('.wg[data-wid=pl] a.wx-cred')", timeout=15)
+            self.assertLessEqual(self.c.valuta("(x => x.scrollHeight - x.clientHeight)(document.querySelector('.wg[data-wid=pl]'))"), 2)
+            # le opzioni del widget: il link e la licenza
+            self.apri("Mac", False)
+            self.clic("[data-act=settings]")
+            self.c.aspetta("document.querySelector('.set-nav')")
+            self.clic("[data-st=widget]")
+            self.c.aspetta("document.querySelector('[data-wrow=ws] [data-wopz]')")
+            self.c.valuta("document.querySelector('[data-wrow=ws] [data-wopz]').click()")
+            self.c.aspetta("!!document.querySelector('.wo-wrap a[href=\"https://open-meteo.com\"]')")
+            self.assertIn("CC BY 4.0", self.c.valuta("document.querySelector('.wo-wrap').textContent"))
+        finally:
+            self.s.sql("DELETE FROM settings WHERE key='_weather_cache'")
+            self.s.put("/api/settings", {"city": prima})
+            self.s.put("/api/settings", {"widgets": {"telefono": None}})
 
 
 class ServerSpentoNellaSuite(SuiteAWidget):
@@ -3237,7 +3348,7 @@ class TelefonoA320(ConChrome):
         cls.ambiente = {"LS_BORSA_YAHOO": cls.f.url, "LS_BORSA_TWELVE": cls.f.url}
         super().setUpClass()
         s = cls.s
-        s.put("/api/settings", {"name": "Prova"})
+        s.put("/api/settings", {"name": "Prova", "borsa": {"yahoo": True}})     # il finto Yahoo (spento di base)
         cls.a = s.post("/api/courses", {"name": "Analisi", "color": "#7b61ff"}).json
         cls.fis = s.post("/api/courses", {"name": "Fisica 1", "features": {"fisica": {"abilitato": True, "on": True}}}).json
         cls.c1 = s.post("/api/memoria/cards", {"course_id": cls.a["id"], "title": "Teorema di Fubini", "tags": "integrali, calcolo"}).json

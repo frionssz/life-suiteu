@@ -1,6 +1,7 @@
 """borsa.py e le rotte /api/borsa (widget «Titoli» e «Grafico titolo»), senza internet: un finto Yahoo e un finto
 Twelve Data su 127.0.0.1. Prezzi, storico, ricerca, cache (niente richieste ripetute), dati vecchi senza connessione
-con l'avviso, riserva Twelve Data con la chiave (mai mandata alla pagina), e sicurezza: solo simboli e periodi validi,
+con l'avviso, riserva Twelve Data con la chiave (mai mandata alla pagina), Yahoo come scelta spenta di base (accesa per
+chi la usava già), e sicurezza: solo simboli e periodi validi,
 niente passacarte verso altri indirizzi, risposta troppo grande rifiutata, limite di richieste, altri siti fuori."""
 import json, threading, time, unittest, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -137,6 +138,7 @@ class Rotte(unittest.TestCase):
     def setUpClass(cls):
         cls.f = Finto()
         cls.s = aiuti.Server(nome="borsa", ambiente={"LS_BORSA_YAHOO": cls.f.url, "LS_BORSA_TWELVE": cls.f.url})
+        cls.s.put("/api/settings", {"borsa": {"yahoo": True}})       # Yahoo è spento di base: queste prove lo usano
 
     @classmethod
     def tearDownClass(cls):
@@ -209,7 +211,7 @@ class Rotte(unittest.TestCase):
     def test_5_riserva_twelve_data_e_chiave_mai_alla_pagina(self):
         self.assertEqual(self.s.put("/api/settings", {"borsa": {"twelvedata_key": "x y"}}).stato, 400)
         r = self.s.put("/api/settings", {"borsa": {"twelvedata_key": CHIAVE}})
-        self.assertEqual(r.json["borsa"], {"ha_chiave_twelvedata": True})
+        self.assertEqual(r.json["borsa"], {"ha_chiave_twelvedata": True, "yahoo": True})
         self.f.modo = "429"                                       # Yahoo non risponde: i titoli USA da Twelve Data
         r = self.s.get("/api/borsa/prezzi?s=AAPL&aggiorna=1").json["titoli"][0]
         self.assertEqual((r["fonte"], r["prezzo"], r["variazione"]), ("twelvedata", 200.5, 0.5))
@@ -224,7 +226,7 @@ class Rotte(unittest.TestCase):
             self.assertNotIn(CHIAVE, self.s.get(p).testo, p)
         self.assertNotIn(CHIAVE, self.s.registro())
         self.s.put("/api/settings", {"borsa": {"togli_chiave": True}})
-        self.assertEqual(self.s.get("/api/bootstrap").json["settings"]["borsa"], {"ha_chiave_twelvedata": False})
+        self.assertEqual(self.s.get("/api/bootstrap").json["settings"]["borsa"], {"ha_chiave_twelvedata": False, "yahoo": True})
 
     def test_5b_orari_di_twelve_data_nel_fuso_della_borsa(self):
         """W9: gli orari di Twelve Data sono nel fuso della borsa (New York), ma si leggevano con quello del Mac: tutti i
@@ -241,6 +243,31 @@ class Rotte(unittest.TestCase):
         finally:
             self.f.modo = "ok"
             self.s.put("/api/settings", {"borsa": {"togli_chiave": True}})
+
+    def test_5c_yahoo_spento_solo_twelve_data_o_nessuna_fonte(self):
+        """Pubblicazione: Yahoo Finance è un'interfaccia non ufficiale, quindi una scelta (spenta di base). Spento, il server
+        non lo chiama mai: con la chiave tutto da Twelve Data, senza chiave un errore che spiega come attivare la borsa."""
+        try:
+            self.assertEqual(self.s.put("/api/settings", {"borsa": {"yahoo": "sì"}}).stato, 400)
+            r = self.s.put("/api/settings", {"borsa": {"yahoo": False}})
+            self.assertEqual(r.json["borsa"], {"ha_chiave_twelvedata": False, "yahoo": False})
+            self.s.get("/api/borsa/prezzi?s=ENI.MI")                  # (dati di Yahoo già salvati, se ci sono)
+            prima = (self.f.conta("/chart/"), self.f.conta("/search"), self.f.conta("/quote"))
+            # senza nessuna fonte: nessuna richiesta, il motivo con la strada per attivarla
+            x = self.s.get("/api/borsa/prezzi?s=ENI.MI,AAPL&aggiorna=1").json["titoli"]
+            self.assertTrue(all("Twelve Data" in t.get("errore", "") and "Impostazioni" in t["errore"] for t in x), x)
+            self.assertEqual(self.s.get("/api/borsa/storico?s=AAPL&periodo=1M").stato, 502)
+            self.assertIn("Twelve Data", self.s.get("/api/borsa/cerca?q=apple").json["error"])
+            # con la chiave: solo Twelve Data (Borsa Italiana non coperta, e i dati salvati da Yahoo non si mostrano più)
+            self.s.put("/api/settings", {"borsa": {"twelvedata_key": CHIAVE}})
+            r = self.s.get("/api/borsa/prezzi?s=AAPL,ENI.MI&aggiorna=1").json["titoli"]
+            self.assertEqual((r[0]["fonte"], r[0]["prezzo"]), ("twelvedata", 200.5))
+            self.assertIn("non coperto", r[1].get("errore", ""), r[1])
+            self.assertEqual(self.s.get("/api/borsa/storico?s=AAPL&periodo=1M&aggiorna=1").json["fonte"], "twelvedata")
+            self.assertEqual((self.f.conta("/chart/"), self.f.conta("/search")), prima[:2], "con Yahoo spento è stato chiamato Yahoo")
+            self.assertGreater(self.f.conta("/quote"), prima[2])
+        finally:
+            self.s.put("/api/settings", {"borsa": {"togli_chiave": True, "yahoo": True}})
 
     def test_6_sicurezza_niente_passacarte(self):
         prima = len(self.f.richieste)
@@ -325,6 +352,7 @@ class FonteLentaORotta(unittest.TestCase):
 
     def setUp(self):
         aiuti.db_nuovo("borsa-lenta")
+        db.set_setting("borsa", {"twelvedata_key": "", "yahoo": True})
         borsa.svuota_memoria()
         borsa.LIM_YAHOO, borsa.LIM_TWELVE = borsa.Limite(30, 60), borsa.Limite(8, 60)
         borsa.YAHOO = borsa.TWELVE = f"http://127.0.0.1:{self.porta}"
@@ -358,11 +386,56 @@ class FonteLentaORotta(unittest.TestCase):
         FonteLentaORotta.modo = "rinvio"
         borsa.TIMEOUT = 2
         borsa.YAHOO = "http://127.0.0.1:9"                  # Yahoo non risponde: si passa a Twelve Data, con la chiave
-        db.set_setting("borsa", {"twelvedata_key": CHIAVE})
+        db.set_setting("borsa", {"twelvedata_key": CHIAVE, "yahoo": True})
         borsa.prezzi(["AAPL"])
         rubate = [r for r in FonteLentaORotta.ricevute if "/rubato" in r]
         self.assertEqual(rubate, [], "la richiesta è stata rinviata altrove, con la chiave")
 
+
+
+class YahooComeScelta(unittest.TestCase):
+    """Pubblicazione: Yahoo Finance spento di base, ma chi lo usava già (widget di borsa nella Suite, o dati di borsa già
+    scaricati) lo trova acceso dopo l'aggiornamento, e i suoi widget continuano a funzionare. Una volta sola."""
+
+    def test_installazione_nuova_spento(self):
+        aiuti.db_nuovo("yahoo-nuova")
+        self.assertIs(db.get_settings()["borsa"]["yahoo"], False)
+        self.assertIs(db.get_raw("borsa")["yahoo"], False)
+
+    def _prima_della_scelta(self, nome):
+        """Un database come quelli di prima: la voce «borsa» senza «yahoo» (solo la chiave, o niente)."""
+        aiuti.db_nuovo(nome)
+        with db.tx():
+            db.conn().execute("DELETE FROM settings WHERE key='borsa'")
+
+    def test_chi_aveva_un_widget_di_borsa_lo_tiene_acceso(self):
+        self._prima_della_scelta("yahoo-widget")
+        db.set_setting("borsa", {"twelvedata_key": CHIAVE})
+        db.set_setting("widgets", {"mac": None, "telefono": [{"id": "g", "tipo": "grafico", "misura": "m", "opzioni": {}}]})
+        db.init()                                           # l'avvio dopo l'aggiornamento
+        self.assertEqual(db.get_raw("borsa"), {"twelvedata_key": CHIAVE, "yahoo": True}, "la chiave deve restare")
+
+    def test_chi_aveva_dati_di_borsa_lo_tiene_acceso(self):
+        self._prima_della_scelta("yahoo-cache")
+        borsa._cache_scrivi("p:ENI.MI", {"simbolo": "ENI.MI", "fonte": "yahoo"})
+        db.init()
+        self.assertIs(db.get_settings()["borsa"]["yahoo"], True)
+
+    def test_senza_borsa_resta_spento_e_la_scelta_non_si_ripete(self):
+        self._prima_della_scelta("yahoo-niente")
+        db.set_setting("widgets", {"mac": [{"id": "m", "tipo": "meteo", "misura": "l", "opzioni": {}}], "telefono": None})
+        db.init()
+        self.assertIs(db.get_settings()["borsa"]["yahoo"], False)
+        # una volta scelto (qui: spento) resta così anche se dopo arriva un widget di borsa
+        db.set_setting("widgets", {"mac": [{"id": "t", "tipo": "titoli", "misura": "m", "opzioni": {}}], "telefono": None})
+        db.init()
+        self.assertIs(db.get_settings()["borsa"]["yahoo"], False)
+
+    def test_la_chiave_non_spegne_yahoo(self):
+        st = borsa.pulisci_impostazioni({"twelvedata_key": CHIAVE}, {"twelvedata_key": "", "yahoo": True})
+        self.assertEqual(st, {"twelvedata_key": CHIAVE, "yahoo": True})
+        self.assertEqual(borsa.pulisci_impostazioni({"togli_chiave": True}, st), {"twelvedata_key": "", "yahoo": True})
+        self.assertEqual(borsa.pubblico(st), {"ha_chiave_twelvedata": True, "yahoo": True})
 
 
 class CacheLimitata(unittest.TestCase):

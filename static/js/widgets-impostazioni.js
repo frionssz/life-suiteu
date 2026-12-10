@@ -2,8 +2,10 @@
 // In alto lo schema della Suite in piccolo; «Widget attivi» si riordinano trascinando, con misura, opzioni e rimuovi;
 // «Aggiungi widget» è la galleria con le anteprime vere; «Ripristina predefinito» chiede conferma. Si può sistemare
 // il layout del Mac o quello del telefono. Ogni modifica si salva subito e la Suite dietro si aggiorna da sola.
+// In fondo «Borsa»: la fonte dei dati dei widget Titoli e Grafico titolo (chiave di Twelve Data, Yahoo Finance spento di base).
 import { S } from './store.js';
 import { $, $$, esc, I, confirmBox, toast } from './util.js';
+import { chiaveHTML, bindFonte } from './borsa.js';
 import { TIPI, NOME_MISURA, layout, layoutSalvato, misureDi, salvaLayout, aggiorna, togliConAnnulla, apriOpzioni, galleriaHTML, bindGalleria, tipoSchermo, salvabile, usabile } from './widgets.js';
 
 let kSel = null;
@@ -41,6 +43,8 @@ export function widgetPane() {
     <h4>Aggiungi widget <small class="h4-sub">scegli la misura e premi «Aggiungi widget»</small></h4>
     ${galleriaHTML(k, { scala: 0.42 })}
     <div class="row" style="margin-top:4px"><button type="button" class="btn ghost" data-wreset>${I.undo} Ripristina predefinito</button></div>
+    <h4>Borsa <small class="h4-sub">da dove arrivano i dati dei widget Titoli e Grafico titolo</small></h4>
+    <div class="wset-borsa" data-bfonte>${chiaveHTML({ aperto: true })}</div>
   </div>`;
 }
 const S_widgets = () => S.settings?.widgets;
@@ -56,6 +60,7 @@ export function montaWidgetPane(pane) {
   const ridisegna = () => { if (!$('[data-wset]', pane)) return; const y = pane.scrollTop; pane.innerHTML = widgetPane(); misuraMappa(pane); pane.scrollTop = y; };
   if (pane.dataset.wsetBound) return misuraMappa(pane);
   pane.dataset.wsetBound = '1';
+  bindFonte(pane);
   // impostazioni appena aperte: si parte dal layout del dispositivo che stai usando
   if (kSel !== tipoSchermo()) { kSel = tipoSchermo(); pane.innerHTML = widgetPane(); }
   misuraMappa(pane);

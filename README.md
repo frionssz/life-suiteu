@@ -27,7 +27,16 @@ Una web app personale per organizzare giornata, agenda e studio universitario, c
 
 Inoltre: quiz e flashcard (salvabili come schede), export in PDF, timer di studio, temi chiaro e scuro con stile delle icone Opaco o Vetro, galleria di sfondi, backup automatici giornalieri, cestino recuperabile, installabile come app (PWA).
 
-I widget si aggiungono dal telefono tenendo premuto su un punto vuoto della Suite, e dal computer in Impostazioni → Widget. I dati di borsa arrivano da un servizio esterno, chiesti solo dal server e con la cache; la chiave del servizio resta sul computer (non va mai alla pagina, nelle esportazioni né nei backup scaricati). I prezzi possono essere ritardati: servono a seguire i titoli, non a fare trading.
+I widget si aggiungono dal telefono tenendo premuto su un punto vuoto della Suite, e dal computer in Impostazioni → Widget. Meteo e borsa usano servizi esterni (vedi «Servizi esterni» qui sotto), chiesti solo dal server e con la cache. I prezzi possono essere ritardati: servono a seguire i titoli, non a fare trading.
+
+### Servizi esterni
+
+| Servizio | A cosa serve | Condizioni |
+| --- | --- | --- |
+| [Open-Meteo](https://open-meteo.com) | widget Meteo e ricerca delle città | gratuito per uso non commerciale, senza chiave; dati sotto licenza [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), citati nel widget («Dati meteo: Open-Meteo.com») |
+| [Twelve Data](https://twelvedata.com) | widget di borsa (fonte principale) | serve una chiave gratuita dell'utente, che resta solo sul computer |
+| Yahoo Finance | widget di borsa (facoltativo) | interfaccia **non ufficiale**, **spenta di base**: si accende in Impostazioni, solo per uso personale, sapendo che può smettere di funzionare e che non è autorizzata dai termini di Yahoo |
+| Claude, Gemini, Ollama | assistente e tutor | ognuno con la chiave o l'account dell'utente (vedi «Fornitori di AI») |
 
 ### Fornitori di AI
 

@@ -274,6 +274,10 @@ def init():
         migra_conversazioni()
     except Exception as e:   # un dato inatteso non deve fermare l'avvio: i messaggi restano dove sono, si riprova al prossimo
         print(f"    Cronologia delle chat non sistemata: {e}", flush=True)
+    try:
+        migra_borsa()
+    except Exception as e:
+        print(f"    Fonte della borsa non sistemata: {e}", flush=True)
 
 
 # ---------- galleria degli sfondi ----------
@@ -522,8 +526,9 @@ DEFAULT_SETTINGS = {
     "memoria": {"nuove_al_giorno": 20, "ritenzione": 0.9, "max_intervallo": 365},
     # la Suite a widget (clean_widgets): un elenco per il Mac e uno per il telefono; None = il layout predefinito
     "widgets": {"mac": None, "telefono": None},
-    # widget di borsa (borsa.py): la chiave facoltativa di Twelve Data, la riserva di Yahoo. Mai mandata alla pagina
-    "borsa": {"twelvedata_key": ""},
+    # widget di borsa (borsa.py): la chiave di Twelve Data (mai mandata alla pagina) e Yahoo Finance, interfaccia non
+    # ufficiale: spenta di base, accesa solo dall'utente (o da migra_borsa per chi la usava già)
+    "borsa": {"twelvedata_key": "", "yahoo": False},
     # Impostazioni → Studio (agenda_ai.pulisci_studio): fasce di studio per giorno (0 = lunedì), periodi liberi,
     # massimo di ore al giorno, pausa tra due impegni. Servono a calcolare gli spazi liberi per i piani di studio
     "studio": {"fasce": {"0": [["09:00", "13:00"], ["15:00", "19:00"]], "1": [["09:00", "13:00"], ["15:00", "19:00"]],
@@ -648,6 +653,24 @@ def migra_modelli():
     tutor = {"model": _alias_modello(vecchio or "opus") or AI_PREDEFINITI["tutor"][0],
              "effort": raw.get("effort") if raw.get("effort") in AI_SFORZI else "medium"}
     set_setting("ai", {**raw, "tasks": {"tutor": tutor}})
+
+
+def migra_borsa():
+    """Yahoo Finance è diventato una scelta, spenta di base. Chi lo usava già (un widget Titoli o Grafico titolo salvato
+    nella Suite, o dati di borsa già scaricati) lo trova acceso, così i suoi widget continuano a funzionare. Una volta
+    sola: dopo, la voce «yahoo» c'è e decide l'utente."""
+    raw = get_raw("borsa")
+    if isinstance(raw, dict) and "yahoo" in raw:
+        return
+    wid = get_raw("widgets")
+    widget_borsa = isinstance(wid, dict) and any(
+        isinstance(w, dict) and w.get("tipo") in ("titoli", "grafico")
+        for lista in wid.values() if isinstance(lista, list) for w in lista)
+    try:
+        con_cache = conn().execute("SELECT 1 FROM borsa_cache LIMIT 1").fetchone() is not None
+    except sqlite3.Error:
+        con_cache = False
+    set_setting("borsa", {**(raw if isinstance(raw, dict) else {}), "yahoo": bool(widget_borsa or con_cache)})
 
 
 def get_settings():
