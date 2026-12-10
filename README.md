@@ -79,6 +79,13 @@ Per C e C++ il server accetta l'esecuzione solo dal computer stesso e dalla pagi
 
 ## Avvio
 
+Scarica il progetto con **Code → Download ZIP** su GitHub, oppure:
+
+```bash
+git clone https://github.com/frionssz/life-suiteu.git
+cd life-suiteu
+```
+
 ### Su Mac
 
 1. Doppio clic su `avvia.command`. La prima volta crea l'ambiente Python e installa le dipendenze
