@@ -1,5 +1,5 @@
 // Laboratorio fisica, controllo 2: i problemi trovati rileggendo le scene (F1–F10 di tests/RAPPORTO-2.md), ognuno
-// ricalcolato con la soluzione esatta. Le prove ancora [BUG] mostrano un problema aperto.
+// ricalcolato con la soluzione esatta. Una prova rossa qui mostra una regressione.
 import { prova, vero, vicino, uguale } from './prova.js';
 import { catalogo, sceltaDiBase, leggiBlocco, confronta } from '/js/fisica/blocco.js';
 import { simula } from '/js/fisica/scene/index.js';
@@ -83,7 +83,7 @@ prova('blocchi a contatto lanciati all\'indietro: energia dissipata dal cammino 
   }
 });
 
-prova('[BUG] vista 3D: cambiando i parametri le geometrie della scena di prima vengono liberate (la memoria non cresce)', async () => {
+prova('vista 3D: cambiando i parametri le geometrie della scena di prima vengono liberate (la memoria non cresce)', async () => {
   const THREE = await import('three');
   const { creaVista3d } = await import('/js/fisica/vista3d.js');
   const { SCENE3D } = await import('/js/fisica/disegni3d.js');

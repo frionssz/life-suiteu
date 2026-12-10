@@ -57,6 +57,7 @@ const GEO = {
   cap: new THREE.CylinderGeometry(0.3, 0.3, 0.04, 14), smd: new THREE.BoxGeometry(1.6, 0.05, 0.62),
   joint: new THREE.SphereGeometry(0.28, 10, 8),
 };
+const CONDIVISI = new Set([...Object.values(MAT), ...Object.values(GEO)]);   // quello che le schede si riusano: mai da liberare
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const mesh = (geo, mat, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); return m; };
 // un cilindro dal punto a al punto b (reofori)
@@ -440,6 +441,9 @@ export function createViewer(host, { onPick = () => {}, onToggle = () => {} } = 
     if (selBox) { stage.scene.remove(selBox); selBox.geometry.dispose(); selBox = null; }
   };
   const stage = createStage(host, {
+    // togliendo la scheda si liberano tutte le geometrie, i materiali e le texture, tranne quelli condivisi (L8): i reofori
+    // creano una geometria nuova a ogni scheda, e senza questo la memoria della scheda grafica cresce a ogni circuito
+    libera: r => !(r === glowTex || CONDIVISI.has(r) || [...bandMats.values()].includes(r)),
     // toccare un componente (senza trascinare): seleziona, oppure apre/chiude interruttori e ingressi
     onClick(e) {
       const uid = partAt(e), it = uid && board.items.get(uid);

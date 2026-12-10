@@ -91,7 +91,7 @@ class Migrazione(unittest.TestCase):
     def test_importazione_pulisce_le_scelte(self):
         self.avvia({"provider": "claude_code"})
         db.import_all({"app": "life-suite", "settings": {"ai": {"tasks": {"quiz": {"model": "opus", "effort": "zzz"}, "x": {}},
-                                                                    "provider": "ollama"}}}, "merge")
+                                                                    "provider": "ollama"}}}, "replace")   # «Unisci» tiene le impostazioni che ci sono (D7)
         a = db.get_settings()["ai"]
         self.assertEqual(a["tasks"], {"quiz": {"model": "opus"}})
         self.assertEqual(a["provider"], "claude_code")

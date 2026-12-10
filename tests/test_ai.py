@@ -1,7 +1,7 @@
 """ai.py: lettura dei JSON dell'AI, formule con le barre, prompt di assistente e tutor, fornitori.
 Nessuna chiamata vera: Claude Code è il «claude» finto di aiuti.py, Ollama un piccolo server locale finto,
 l'API Anthropic un client finto."""
-import base64, http.server, json, os, threading, time, unittest
+import base64, http.server, json, os, sys, threading, time, unittest
 
 import aiuti
 import ai
@@ -42,7 +42,7 @@ class ExtractJson(unittest.TestCase):
         self.assertEqual(ai.extract_json(r'{"q": "lui disse \"ciao\" è"}')["q"], 'lui disse "ciao" è')
 
     def test_codice_dentro_il_json(self):
-        """[BUG] un quiz di programmazione con un blocco ``` dentro una stringa non si legge (e costa 2 richieste)."""
+        """un quiz di programmazione con un blocco ``` dentro una stringa non si legge (e costa 2 richieste)."""
         testo = '```json\n{"questions": [{"q": "Cosa stampa?\\n```c\\nprintf(\\"%d\\", 1);\\n```", "answer": 0}]}\n```'
         self.assertEqual(ai.extract_json(testo)["questions"][0]["answer"], 0)
 
@@ -274,7 +274,7 @@ class Prompt(unittest.TestCase):
             ai.course_context("nonesiste")
 
     def test_data_esame_rovinata_non_blocca_il_tutor(self):
-        """[BUG basso] una data d'esame non valida (es. da un'importazione) rende inutilizzabile il tutor di quell'esame."""
+        """una data d'esame non valida (es. da un'importazione) rende inutilizzabile il tutor di quell'esame."""
         db.update("courses", self.c["id"], {"exam_date": "20/01/2027"})
         ai.course_context(self.c["id"])
 
@@ -359,8 +359,45 @@ class ClaudeCodeFinto(unittest.TestCase):
         with self.assertRaises(ai.AIError):
             list(ai.stream_claude_code("S", [], "x", (), {}))
 
+    def test_prompt_di_sistema_enorme_non_supera_il_limite_degli_argomenti(self):
+        """B12: il prompt di sistema negli argomenti ha un tetto (macOS: circa 1 MB in tutto); il resto va nella richiesta."""
+        sistema = "\n".join(f"riga {i}: è così" for i in range(120_000))        # più di 1 MB
+        self.assertGreater(len(sistema.encode()), 1_000_000)
+        list(ai.stream_claude_code(sistema, [], "domanda", (), {}))
+        c = self.chiamate()[-1]
+        argv = c["argv"]
+        nell_argv = argv[argv.index("--system-prompt") + 1]
+        self.assertLessEqual(len(nell_argv.encode()), ai.SYSTEM_ARGV_MAX)
+        self.assertTrue(sistema.startswith(nell_argv))
+        self.assertIn("riga 119999: è così", c["prompt"], "il resto del prompt di sistema deve arrivare lo stesso")
+        intestazione = "Seguito delle istruzioni di sistema (fanno parte delle istruzioni che hai già, valgono allo stesso modo):\n"
+        self.assertTrue(c["prompt"].startswith(intestazione + sistema[len(nell_argv):] + "\n\n"), "niente deve andare perso")
+        piccolo, resto = ai.dividi_system("breve")
+        self.assertEqual((piccolo, resto), ("breve", ""))
+        testa, resto = ai.dividi_system("é" * 1000, massimo=101)       # niente carattere spezzato a metà
+        self.assertEqual(testa + resto, "é" * 1000)
+
+    def _claude_che_esce_subito(self, messaggio):
+        """Un «claude» che non legge la richiesta e si chiude (opzione rifiutata, prompt troppo lungo)."""
+        p = os.path.join(self.dir, "claude-chiuso")
+        with open(p, "w") as f:
+            py = os.path.realpath(sys.executable)     # lo shebang non sopporta gli spazi (come in aiuti.crea_finto_claude)
+            f.write(f"#!{py if ' ' not in py else '/usr/bin/env python3'}\nimport sys\n" + (f"sys.stderr.write({messaggio!r})\n" if messaggio else "") + "sys.exit(2)\n")
+        os.chmod(p, 0o755)
+        ai.claude_bin = lambda: p
+
+    def test_claude_che_esce_subito_da_un_errore_chiaro(self):
+        """A5: la scrittura del prompt su un claude già chiuso dava BrokenPipeError (la chat restava vuota, senza errore)."""
+        self._claude_che_esce_subito("opzione non riconosciuta")
+        grande = "x" * (4 * 1024 * 1024)
+        with self.assertRaisesRegex(ai.AIError, "opzione non riconosciuta"):
+            list(ai.stream_claude_code("S", [], grande, (), {}))
+        self._claude_che_esce_subito("")
+        with self.assertRaisesRegex(ai.AIError, "troppo lunga"):
+            list(ai.stream_claude_code("S", [], grande, (), {}))
+
     def test_interrompere_chiude_claude(self):
-        """[BUG] se la pagina si chiude (o premi Ferma) il processo «claude» resta acceso e il server aspetta fino a 30 s."""
+        """se la pagina si chiude (o premi Ferma) il processo «claude» resta acceso e il server aspetta fino a 30 s."""
         self.rispondi("!!LENTO" + "y" * 400)        # 10 pezzi, uno al secondo
         g = ai.stream_claude_code("S", [], "x", (), {})
         next(g)
@@ -494,6 +531,28 @@ class AnthropicFinto(unittest.TestCase):
         self.assertIn("testo degli appunti", blocchi[2]["text"])
         self.assertIn("Non ho potuto allegare: d.zip", blocchi[-1]["text"])
 
+
+    def test_tetto_totale_degli_allegati(self):
+        """B12: PDF e immagini insieme non superano il tetto (la richiesta all'API ha un limite di 32 MB): i file in più si dicono."""
+        c = db.insert("courses", {"name": "tetto"})
+        d = os.path.join(db.UPLOADS, c["id"])
+        os.makedirs(d, exist_ok=True)
+        mats = []
+        for nome in ("uno.pdf", "due.pdf", "tre.pdf"):
+            with open(os.path.join(d, nome), "wb") as f:
+                f.write(b"%PDF-" + b"x" * 55)           # 60 byte
+            mats.append(db.insert("materials", {"course_id": c["id"], "title": nome, "filename": nome, "stored": f"{c['id']}/{nome}",
+                                                "mime": "application/pdf", "size": 60}))
+        vecchio, ai.ANTHROPIC_TETTO_ALLEGATI = ai.ANTHROPIC_TETTO_ALLEGATI, 100
+        try:
+            list(ai.stream_anthropic("S", [], "domanda", mats, {"api_model": "claude-opus-5-5"}, ""))
+        finally:
+            ai.ANTHROPIC_TETTO_ALLEGATI = vecchio
+        blocchi = self.kwargs[-1]["messages"][-1]["content"]
+        self.assertEqual([b["type"] for b in blocchi].count("document"), 1)
+        self.assertIn("due.pdf", blocchi[-1]["text"])
+        self.assertIn("tre.pdf", blocchi[-1]["text"])
+        self.assertNotIn("uno.pdf", blocchi[-1]["text"])
 
     def test_modello_che_rifiuta_lo_sforzo_si_riprova_senza(self):
         self.rifiuta_effort = True

@@ -657,11 +657,103 @@ def get_settings():
             v = json.loads(r["value"])
         except Exception:
             continue
-        if isinstance(s.get(r["key"]), dict) and isinstance(v, dict):
+        d = s.get(r["key"])
+        if isinstance(d, dict) and isinstance(v, dict):
             s[r["key"]].update(v)
+        elif r["key"] in DEFAULT_SETTINGS and d is not None and type(d) is not type(v):
+            continue   # un valore del tipo sbagliato (da un vecchio file): vale quello di base, l'app non si blocca (S3)
         else:
             s[r["key"]] = v
     return s
+
+
+# ---- le impostazioni generali (S3): dalla pagina (PUT /settings) e dalle importazioni arrivano solo con i tipi giusti.
+# Un tipo sbagliato (es. «autolock_min»: "x") rendeva inutilizzabile l'app con il PIN: ogni richiesta dava errore
+def _testo(v, n, campo):
+    if not isinstance(v, str):
+        raise ValueError(f"{campo}: serve un testo")
+    return v.strip()[:n]
+
+
+def _numero(v, campo, lo, hi, intero=False):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v in (float("inf"), float("-inf")):
+        raise ValueError(f"{campo}: serve un numero")
+    if intero:
+        v = int(v)
+    return min(hi, max(lo, v))
+
+
+def cambia_categorie(cambio):
+    """U10: rinominando o togliendo una categoria, gli eventi e gli obiettivi che la usavano passano a quella nuova (altrimenti
+    restano orfani e al primo salvataggio finiscono nella prima categoria). `cambio` = {nome vecchio: nome nuovo}.
+    Da chiamare dentro `tx()`. Restituisce quante righe sono cambiate."""
+    if not isinstance(cambio, dict) or len(cambio) > 100:
+        raise ValueError("Cambio di categorie non valido")
+    n = 0
+    ts = now_iso()
+    for vecchia, nuova in cambio.items():
+        if not (isinstance(vecchia, str) and isinstance(nuova, str) and nuova.strip() and len(vecchia) <= 60 and len(nuova) <= 60):
+            raise ValueError("Cambio di categorie non valido")
+        if vecchia == nuova:
+            continue
+        for tab in ("events", "goals"):
+            n += conn().execute(f"UPDATE {tab} SET category=?, updated_at=? WHERE category=?", (nuova, ts, vecchia)).rowcount
+    return n
+
+
+def clean_general(key, v, cur=None):
+    """Controlla e ripulisce una delle impostazioni generali (name, city, theme, categories, security).
+    cur = il valore attuale (per security: si cambia una voce alla volta). ValueError se il tipo è sbagliato."""
+    if key == "name":
+        return _testo(v, 80, "Nome")
+    if key == "city":
+        if not isinstance(v, dict):
+            raise ValueError("Città non valida")
+        out = {"name": _testo(v.get("name") or "", 120, "Città"), "label": _testo(v.get("label") or "", 200, "Città")}
+        for k, lim in (("lat", 90), ("lon", 180)):
+            x = v.get(k)
+            out[k] = None if x is None else _numero(x, "Coordinate", -lim, lim)
+            if x is not None and abs(x) > lim:
+                raise ValueError("Coordinate non valide")
+        return out
+    if key == "theme":
+        if not isinstance(v, dict):
+            raise ValueError("Tema non valido")
+        out = {}
+        for k, x in list(v.items())[:40]:
+            if not isinstance(k, str) or len(k) > 40:
+                continue
+            if isinstance(x, str):
+                out[k] = x[:300]
+            elif isinstance(x, (bool, int, float)) and x == x and x not in (float("inf"), float("-inf")):
+                out[k] = x
+            elif x is None:
+                out[k] = None
+        return out
+    if key == "categories":
+        if not isinstance(v, list):
+            raise ValueError("Categorie non valide")
+        out = []
+        # solo i tipi: un nome vuoto o doppio resta (la pagina salva a ogni tasto mentre rinomini una categoria)
+        for c in v[:100]:
+            if not isinstance(c, dict) or not isinstance(c.get("name"), str):
+                continue
+            col = c.get("color")
+            out.append({"name": c["name"][:60], "color": col.strip()[:30] if isinstance(col, str) and col.strip() else "#94a3b8"})
+        if not out:
+            raise ValueError("Serve almeno una categoria")
+        return out
+    if key == "security":
+        if not isinstance(v, dict):
+            raise ValueError("Impostazioni di sicurezza non valide")
+        base = cur if isinstance(cur, dict) else DEFAULT_SETTINGS["security"]
+        out = {"autolock_min": base.get("autolock_min", 15), "lan": base.get("lan") is True}
+        if "autolock_min" in v:
+            out["autolock_min"] = _numero(v["autolock_min"], "Blocco automatico", 0, 1440, intero=True)
+        if "lan" in v:
+            out["lan"] = v["lan"] is True
+        return out
+    raise ValueError("Impostazione sconosciuta")
 
 
 def set_setting(key, value):
@@ -1076,6 +1168,7 @@ def mem_path(rel, trash=False):
     full = os.path.normpath(os.path.join(base, str(rel or "")))
     if not rel or not full.startswith(base + os.sep):
         raise ValueError("Percorso non valido")
+    inside(base, rel)   # anche con i collegamenti simbolici risolti resta dentro la cartella (X6)
     return full
 
 
@@ -1236,23 +1329,27 @@ def replace_stored(mid, stored, size, mime=None, sha=None, filename=None):
     """Il materiale mid prende il file già scritto in data/uploads/<stored> (nuova versione o «Sostituisci» al
     caricamento). La versione di prima va nel cestino come «versione» e si può ripristinare (torna come file a parte,
     fuori dalle cartelle). Restituisce (materiale aggiornato, id nel cestino o None)."""
-    m = get_row("materials", mid)
-    if not m:
-        raise KeyError("Materiale non trovato")
-    tid, old = None, m.get("stored")
-    if old and _move_file(UPLOADS, TRASH_FILES, old):
-        t = time.localtime()
-        label = f"{m.get('title') or m.get('filename')} (versione del {t.tm_mday} {_MESI[t.tm_mon - 1]}, {t.tm_hour:02d}:{t.tm_min:02d})"
-        ver = {**m, "id": new_id(), "title": label, "stored": old, "folder_id": None, "source_key": None}
-        with tx():
-            tid = _trash_insert(conn(), "versione", mid, label, {"rows": [{"table": "materials", "data": ver}],
-                                                                    "relink": [], "chats": [], "files": [old]})
-    upd = {"stored": stored, "size": size, "sha256": sha}
-    if mime:
-        upd["mime"] = mime
-    if filename:
-        upd["filename"] = filename
-    return update("materials", mid, upd), tid
+    # L13: tutto sotto il blocco delle scritture (annidabile): due salvataggi contemporanei dello stesso programma prima
+    # leggevano lo stesso file «di prima» e una versione andava persa; ora il secondo trova il file del primo e lo manda
+    # nel cestino come versione
+    with WRITE_LOCK:
+        m = get_row("materials", mid)
+        if not m:
+            raise KeyError("Materiale non trovato")
+        tid, old = None, m.get("stored")
+        if old and _move_file(UPLOADS, TRASH_FILES, old):
+            t = time.localtime()
+            label = f"{m.get('title') or m.get('filename')} (versione del {t.tm_mday} {_MESI[t.tm_mon - 1]}, {t.tm_hour:02d}:{t.tm_min:02d})"
+            ver = {**m, "id": new_id(), "title": label, "stored": old, "folder_id": None, "source_key": None}
+            with tx():
+                tid = _trash_insert(conn(), "versione", mid, label, {"rows": [{"table": "materials", "data": ver}],
+                                                                        "relink": [], "chats": [], "files": [old]})
+        upd = {"stored": stored, "size": size, "sha256": sha}
+        if mime:
+            upd["mime"] = mime
+        if filename:
+            upd["filename"] = filename
+        return update("materials", mid, upd), tid
 
 
 # ---------- impronte dei file (doppioni al caricamento) ----------
@@ -1594,9 +1691,68 @@ def clean_deleted(days=KEEP_DELETED_DAYS):
     return n
 
 
+def _file_delle_righe_vive(c):
+    """I file che le righe di adesso dicono di avere: (percorso dove devono stare, dove si cerca nel cestino, relativo a
+    trash-files). Materiali, immagini e foto della Memoria, allegati della chat, sfondi. Percorsi non validi: saltati."""
+    def dove(tipo, rel):
+        try:
+            if tipo == "up":
+                return upload_path(rel), rel
+            if tipo == "mem":
+                return mem_path(rel), "memoria/" + rel
+            if tipo == "all":
+                return allegato_path(rel), "allegati/" + rel
+            nome = os.path.basename(str(rel or ""))
+            return (bg_path(nome), "backgrounds/" + nome) if nome else None
+        except ValueError:
+            return None
+    voci = [("up", r[0]) for r in c.execute("SELECT stored FROM materials WHERE stored IS NOT NULL AND stored<>''")]
+    voci += [("all", r[0]) for r in c.execute("SELECT stored FROM chat_files WHERE stored IS NOT NULL AND stored<>''")]
+    voci += [("bg", r[0]) for r in c.execute("SELECT stored FROM backgrounds WHERE stored IS NOT NULL AND stored<>''")]
+    for (table, col), (prefisso, *_r) in FILE_MEMORIA.items():
+        for r in c.execute(f"SELECT {col} FROM {table} WHERE {col} IS NOT NULL AND {col} LIKE ?", (prefisso + "%",)):
+            if len(str(r[0])) > len(prefisso):
+                voci.append(("mem", str(r[0])[len(prefisso):]))
+    for tipo, rel in voci:
+        d = dove(tipo, rel)
+        if d:
+            yield d
+
+
+def recupera_file_mancanti(anche_eliminati=True):
+    """D5/D6: per ogni riga viva il cui file non c'è, lo rimette a posto da data/trash-files (e, se serve, da
+    trash-files/.eliminati/<data>, dal giorno più recente). Serve dopo il ripristino di un backup (le righe tornano, i file
+    erano stati eliminati nel frattempo) e prima di «Elimina definitivamente» (un file che una riga viva usa non deve
+    sparire dal suo posto). Restituisce (file rimessi a posto, file che non si trovano da nessuna parte)."""
+    base_el = os.path.join(TRASH_FILES, ELIMINATI)
+    giorni = []
+    if anche_eliminati and os.path.isdir(base_el):
+        giorni = sorted((d for d in os.listdir(base_el) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d)), reverse=True)
+    basi = [TRASH_FILES] + [os.path.join(base_el, g) for g in giorni]
+    rimessi = mancanti = 0
+    for live, rel in list(_file_delle_righe_vive(conn())):
+        if os.path.isfile(live):
+            continue
+        for base in basi:
+            try:
+                src = inside(base, rel)
+            except ValueError:
+                break
+            if os.path.isfile(src):
+                os.makedirs(os.path.dirname(live), exist_ok=True)
+                shutil.move(src, live)
+                rimessi += 1
+                break
+        else:
+            mancanti += 1
+    return rimessi, mancanti
+
+
 def purge_trash(tid=None):
     """Eliminazione definitiva: solo quando svuoti il cestino tu. Le righe escono dal database (restano nei backup);
-    i file restano ancora 30 giorni in trash-files/.eliminati (vedi _keep_deleted)."""
+    i file restano ancora 30 giorni in trash-files/.eliminati (vedi _keep_deleted). Un file che una riga viva usa (es. un
+    materiale tornato con un'importazione mentre il suo file era nel cestino) non si elimina: torna al suo posto (D6)."""
+    recupera_file_mancanti(anche_eliminati=False)
     rows = conn().execute("SELECT * FROM trash" + (" WHERE id=?" if tid else ""), (tid,) if tid else ()).fetchall()
     for r in rows:
         p = json.loads(r["payload"])
@@ -1953,8 +2109,10 @@ def _read_backup(path):
         raise ValueError("Il backup è vuoto o rovinato: non è stato ripristinato niente") from None
 
 
-def restore_backup(name):
+def restore_backup(name, esito=None):
     """Riporta il database allo stato del backup. Prima salva lo stato attuale, e mantiene PIN, sessioni e chiavi AI.
+    Poi rimette a posto i file che le righe tornate indicano e che nel frattempo erano stati eliminati (D5): da
+    trash-files e da trash-files/.eliminati. Se esito è un dizionario, ci scrive file_rimessi e file_mancanti.
     Il backup viene letto e controllato prima del backup di sicurezza, così la pulizia dei backup vecchi non può
     cancellare proprio il file da ripristinare (al suo posto prima veniva copiato un database vuoto)."""
     path = backup_path(name)
@@ -1976,6 +2134,9 @@ def restore_backup(name):
                 conn().execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, json.dumps(v, ensure_ascii=False)))
         conn().execute("DELETE FROM sessions")
         conn().executemany("INSERT INTO sessions VALUES (?,?,?)", sessions)
+    rimessi, mancanti = recupera_file_mancanti()
+    if esito is not None:
+        esito.update({"file_rimessi": rimessi, "file_mancanti": mancanti})
     return safety
 
 
@@ -1988,6 +2149,57 @@ def _immagine_scheda_libera(c, r):
     except (ValueError, TypeError):
         return False
     return c.execute("SELECT 1 FROM cards WHERE image=? AND id<>? LIMIT 1", (r["image"], str(r["id"]))).fetchone() is None
+
+
+# «Unisci» (D7): vince il più recente. Una riga che qui non c'è si aggiunge; una che c'è già si sostituisce solo se quella
+# del file ha una data di modifica più recente (a parità o senza data resta la tua). I registri non cambiano mai: si
+# aggiunge solo quello che manca (così l'ordine delle valutazioni resta quello di prima)
+SOLO_AGGIUNTE = ("card_reviews", "card_links")
+
+
+def _esito_unione(c, table, r):
+    """«aggiunti», «aggiornati» o «tenuti»: cosa succede alla riga r del file con «Unisci»."""
+    cur = c.execute(f"SELECT updated_at FROM {table} WHERE id=?", (str(r["id"]),)).fetchone()
+    if cur is None:
+        return "aggiunti"
+    if table in SOLO_AGGIUNTE:
+        return "tenuti"
+    nuovo = r.get("updated_at")
+    if isinstance(nuovo, str) and nuovo[:19] > (cur["updated_at"] or "")[:19]:
+        return "aggiornati"
+    return "tenuti"
+
+
+def _unisci_giorno(c, r):
+    """Il diario di un giorno con «Unisci»: un giorno che manca si aggiunge; in uno che c'è si riempiono solo i campi
+    ancora vuoti, senza cambiare quelli scritti qui."""
+    vuoto = lambda v: v is None or v == ""
+    cur = c.execute("SELECT * FROM daylog WHERE date=?", (r["date"],)).fetchone()
+    if cur is None:
+        set_daylog(r["date"], r)
+        return "aggiunti"
+    da_dare = {k: r[k] for k in ("mood", "energy", "focus", "note") if k in r and vuoto(cur[k]) and not vuoto(r[k])}
+    if da_dare:
+        set_daylog(r["date"], da_dare)
+        return "aggiornati"
+    return "tenuti"
+
+
+def _categorie_mancanti(viste, del_file):
+    """Gli eventi importati con «Unisci» portano la loro categoria: se qui non esiste si aggiunge all'elenco (con il
+    colore del file, se c'è), altrimenti quegli eventi resterebbero senza colore e senza filtro."""
+    attuali = get_settings()["categories"]
+    nomi = {x.get("name") for x in attuali if isinstance(x, dict)}
+    colori = {x.get("name"): x.get("color") for x in del_file or [] if isinstance(x, dict) and isinstance(x.get("name"), str)}
+    nuove = []
+    for n in dict.fromkeys(viste):
+        if n not in nomi:
+            nuove.append({"name": n, "color": colori.get(n) or "#94a3b8"})
+    if nuove:
+        try:
+            set_setting("categories", clean_general("categories", [*attuali, *nuove]))
+        except ValueError:
+            pass
 
 
 def import_all(data, mode="merge"):
@@ -2006,6 +2218,8 @@ def import_all(data, mode="merge"):
             # l'utilizzo si sostituisce solo se il file lo contiene: un'esportazione di prima non lo cancella
             if isinstance(data.get("uso"), list):
                 c.execute("DELETE FROM uso_giorni")
+        unione = {"aggiunti": 0, "aggiornati": 0, "tenuti": 0}    # il riepilogo di «Unisci» (D7)
+        cat_viste = []                                              # le categorie degli eventi che entrano
         for t in EXPORT_TABLES:
             rows = data.get(t) or []
             for r in rows:
@@ -2019,11 +2233,21 @@ def import_all(data, mode="merge"):
                     # eliminando la scheda importata il file dell'altra finirebbe nel cestino
                     if t == "cards" and r.get("image") and not _immagine_scheda_libera(c, r):
                         r = {**r, "image": ""}
+                    if mode != "replace":
+                        esito = _esito_unione(c, t, r)
+                        unione[esito] += 1
+                        if esito == "tenuti":
+                            continue
+                        if t == "events" and isinstance(r.get("category"), str) and r["category"]:
+                            cat_viste.append(r["category"])
                     insert(t, r, rid=str(r["id"]), keep_ts=True)
             counts[t] = len(rows)
         for r in data.get("daylog") or []:
             if isinstance(r, dict) and r.get("date"):
-                set_daylog(r["date"], r)
+                if mode == "replace":
+                    set_daylog(r["date"], r)
+                else:
+                    unione[_unisci_giorno(c, r)] += 1
         _uso_importa(c, data.get("uso"))
         # i messaggi: con «Sostituisci» tutti; con «Unisci» solo quelli delle conversazioni nuove (un file di prima
         # della cronologia, senza conversazioni, con «Unisci» non porta messaggi, come prima)
@@ -2035,31 +2259,42 @@ def import_all(data, mode="merge"):
         for r in msgs:
             cid = r.get("conversation_id")
             cid = cid if isinstance(cid, str) and ID_RE.fullmatch(cid) and conv_get(cid) else None
-            c.execute("INSERT INTO chats (scope, role, content, created_at, conversation_id, model, attachments) VALUES (?,?,?,?,?,?,?)",
+            c.execute("INSERT INTO chats (scope, role, content, created_at, conversation_id, model, attachments, thinking) VALUES (?,?,?,?,?,?,?,?)",
                       (r["scope"], r["role"], str(r.get("content", "")), r.get("created_at") or now_iso(), cid,
-                       str(r["model"])[:60] if r.get("model") else None, _att_json(r.get("attachments"))))
+                       str(r["model"])[:60] if r.get("model") else None, _att_json(r.get("attachments")),
+                       str(r["thinking"])[:PENSIERO_MAX] if r.get("thinking") else None))
         # un file di prima della cronologia: i suoi messaggi diventano una conversazione per scope
         migra_conversazioni(fai_backup=False)
         st = data.get("settings") or {}
+        if not isinstance(st, dict):
+            st = {}
+        # «Unisci»: delle impostazioni arrivano solo le voci che qui non ci sono ancora; quelle che hai già restano
+        # (prima tornavano tutte a quelle del file). «Sostituisci» le prende tutte
+        nuova = lambda k: mode == "replace" or get_raw(k) is None
         for k in ("name", "city", "theme", "categories", "security"):
-            if k in st:
+            if k in st and nuova(k):
                 v = st[k]
                 if k == "security" and isinstance(v, dict):
                     # «Accesso dalla rete» non arriva da un file: resta com'è su questo Mac
                     v = {**v, "lan": get_settings()["security"].get("lan") is True}
-                set_setting(k, v)
-        if isinstance(st.get("widgets"), dict):
+                try:
+                    set_setting(k, clean_general(k, v, get_settings().get(k)))
+                except ValueError:
+                    pass   # un valore del tipo sbagliato non entra: resta quello di prima (S3)
+        if mode != "replace":
+            _categorie_mancanti(cat_viste, st.get("categories"))
+        if isinstance(st.get("widgets"), dict) and nuova("widgets"):
             try:
                 set_setting("widgets", clean_widgets(st["widgets"]))
             except ValueError:
                 pass
-        if isinstance(st.get("studio"), dict):
+        if isinstance(st.get("studio"), dict) and nuova("studio"):
             import agenda_ai
             set_setting("studio", agenda_ai.pulisci_studio(st["studio"]))
-        if isinstance(st.get("memoria"), dict):
+        if isinstance(st.get("memoria"), dict) and nuova("memoria"):
             import memoria
             set_setting("memoria", memoria.clean_settings(st["memoria"]))
-        if isinstance(st.get("ai"), dict):
+        if isinstance(st.get("ai"), dict) and nuova("ai"):
             ai = get_settings()["ai"]
             # né la chiave né dove mandare i dati (fornitore, indirizzo di Ollama): quelli si scelgono solo qui
             ai.update({k: v for k, v in st["ai"].items() if k not in ("api_key", "has_api_key", "provider", "ollama_url", "tasks",
@@ -2070,4 +2305,6 @@ def import_all(data, mode="merge"):
                 ai["tasks"] = {t: {k: v for k, v in x.items() if k != "provider"}
                                for t, x in clean_ai_tasks(st["ai"]["tasks"]).items() if x.get("provider") not in ("ollama", "gemini")}
             set_setting("ai", ai)
+    if mode != "replace":
+        counts.update(unione)
     return counts

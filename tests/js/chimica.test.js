@@ -2,6 +2,7 @@
 import { prova, uguale, vicino, vero, lancia } from './prova.js';
 import { analizza, leggiFormula, hill } from '/js/chem.js';
 import { LIBRERIA } from '/js/molib.js';
+import { moleculeFile, readMoleculeFile } from '/js/molecule.js';
 
 const LIB = Object.fromEntries(LIBRERIA.map(e => [e.k, e]));
 const mol = k => { const { k: _, g, dove, ...m } = LIB[k]; return analizza(JSON.stringify(m)); };
@@ -102,4 +103,19 @@ prova('molecola grande e densa non blocca la pagina', () => {
   const t = performance.now();
   try { M(atomi, legami); } catch { }
   vero(performance.now() - t < 2000, `analisi durata ${Math.round(performance.now() - t)} ms`);
+});
+
+prova('file .molecola.svg: una molecola valida si riapre, una che non torna dà un errore chiaro (L9)', async () => {
+  const { k: _k, g: _g, dove: _d, ...acqua } = LIB['acqua'];
+  const svg = await moleculeFile(JSON.stringify(acqua)).text();
+  const ok = readMoleculeFile(svg);
+  vero(ok.m.an.ok, 'la molecola salvata doveva riaprirsi');
+  uguale(ok.m.an.formula, 'H2O');
+  vicino(ok.m.an.massa.valore, 18.015, 0.012, 'massa');
+  for (const rotta of ['Xx2Q7', '{"atomi": [{"id": "C", "el": "C", "h": 5}], "legami": []}',
+    '{"atomi": [{"id": "C1", "el": "C", "h": 4}, {"id": "C2", "el": "C", "h": 4}], "legami": [["C1", "C2", 2]]}']) {
+    const guasto = svg.replace(/(<metadata id="ls-molecola">)[\s\S]*?(<\/metadata>)/, (_, a, b) => a + rotta.replace(/&/g, '&amp;').replace(/</g, '&lt;') + b);
+    const e = lancia(() => readMoleculeFile(guasto), null, `«${rotta}»: doveva dare un errore`);
+    vero(e.message && e.message.length > 5, `messaggio vuoto per «${rotta}»`);
+  }
 });

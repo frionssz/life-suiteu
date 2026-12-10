@@ -22,6 +22,7 @@ const CMP = {
 };
 
 function tokenize(src) {
+  if (String(src).length > 600) throw new Error('espressione troppo lunga');   // B11 (e niente parentesi annidate all'infinito)
   const s = String(src).replace(/π/g, 'pi').replace(/[·×]/g, '*').replace(/[−–]/g, '-').replace(/\*\*/g, '^')
     .replace(/√/g, 'sqrt').replace(/≤/g, '<=').replace(/≥/g, '>=').replace(/≠/g, '!=');
   const toks = [];
@@ -89,7 +90,7 @@ export function compile(src, vars = []) {
     if (op('|')) { p++; const a = add(); expect('|'); return e => Math.abs(a(e)); }
     if (k.k === 'id') {
       p++;
-      if (FN[k.v] && op('(')) {
+      if (Object.hasOwn(FN, k.v) && op('(')) {
         p++; const args = [];
         if (!op(')')) { args.push(or()); while (op(',')) { p++; args.push(or()); } }
         expect(')');
@@ -97,7 +98,7 @@ export function compile(src, vars = []) {
         return args.length === 1 ? (a => e => f(a(e)))(args[0]) : e => f(...args.map(a => a(e)));
       }
       if (vars.includes(k.v)) return e => e[k.v];
-      if (k.v in CONST) { const c = CONST[k.v]; return () => c; }
+      if (Object.hasOwn(CONST, k.v)) { const c = CONST[k.v]; return () => c; }
       throw new Error(`non conosco "${k.v}" in "${src}"`);
     }
     throw new Error(`simbolo inatteso "${k.v}" in "${src}"`);
@@ -110,6 +111,11 @@ export function compile(src, vars = []) {
 
 // ---------------------------------------------------------------- aiuti per i dati
 const arr = v => (Array.isArray(v) ? v : v ? [v] : []);
+// B11: un blocco scritto dall'AI non può chiedere centinaia di griglie da 260×260 o di curve: ogni gruppo ha il suo tetto
+// (oltre, il resto si ignora). I tetti sono larghi per un uso normale
+const TETTO = { funzioni: 30, parametriche: 30, curve: 30, regioni: 8, implicite: 12, livelli: 6, valori: 24, superfici: 8,
+                vettori: 100, segmenti: 100, rette: 60, punti: 500 };
+const tanti = (v, gruppo) => arr(v).slice(0, TETTO[gruppo]);
 const num = v => (typeof v === 'number' ? v : compile(String(v))({}));
 const rng = (r, d) => {
   if (!Array.isArray(r) || r.length !== 2) return d;
@@ -143,7 +149,7 @@ function baseLayout(s, th) {
 }
 
 // ---------------------------------------------------------------- grafici 2D
-function fig2d(s, th) {
+export function fig2d(s, th) {
   const data = [], ann = [], shapes = [], seen = { x: [], y: [] };
   let ci = 0;
   const col = o => okColor(o.colore) || PAL[ci++ % PAL.length];
@@ -152,31 +158,31 @@ function fig2d(s, th) {
   let X = rng(s.x, null), Y = rng(s.y, null);
 
   // curve parametriche, punti, vettori e segmenti non dipendono dal riquadro: servono anche a sceglierlo
-  for (const o of arr(s.parametriche)) {
+  for (const o of tanti(s.parametriche, 'parametriche')) {
     const fx = compile(o.x, ['t']), fy = compile(o.y, ['t']), T = rng(o.t, [0, 2 * Math.PI]), c = col(o);
     const ts = lin(T[0], T[1], 900), xs = ts.map(t => fin(fx({ t }))), ys = ts.map(t => fin(fy({ t })));
     seen.x.push(...xs.filter(v => v != null)); seen.y.push(...ys.filter(v => v != null));
     data.push({ type: 'scatter', mode: 'lines', x: xs, y: ys, name: o.nome || 'curva', line: { color: c, width: 2.6, dash: o.tratteggiato ? 'dash' : 'solid' } });
   }
-  for (const o of arr(s.segmenti)) {
+  for (const o of tanti(s.segmenti, 'segmenti')) {
     const a = arr(o.da).map(num), b = arr(o.a).map(num), c = col(o);
     seen.x.push(a[0], b[0]); seen.y.push(a[1], b[1]);
     data.push({ type: 'scatter', mode: 'lines', x: [a[0], b[0]], y: [a[1], b[1]], name: o.nome || '', showlegend: !!o.nome, line: { color: c, width: 2, dash: o.tratteggiato === false ? 'solid' : o.tratteggiato ? 'dash' : 'solid' }, hoverinfo: 'skip' });
   }
-  for (const o of arr(s.vettori)) {
+  for (const o of tanti(s.vettori, 'vettori')) {
     const a = o.da ? arr(o.da).map(num) : [0, 0], b = arr(o.a).map(num), c = col(o);
     seen.x.push(a[0], b[0]); seen.y.push(a[1], b[1]);
     ann.push({ x: b[0], y: b[1], ax: a[0], ay: a[1], xref: 'x', yref: 'y', axref: 'x', ayref: 'y', showarrow: true, arrowhead: 3, arrowsize: 1.2, arrowwidth: 2.4, arrowcolor: c, text: '' });
     if (o.nome) ann.push({ x: b[0], y: b[1], xref: 'x', yref: 'y', text: `<b>${esc(o.nome)}</b>`, showarrow: false, xshift: 12, yshift: 10, font: { color: c, size: 13 } });
   }
-  const pts = arr(s.punti).map(o => ({ x: num(o.x), y: num(o.y), nome: o.nome || '', c: okColor(o.colore) }));
+  const pts = tanti(s.punti, 'punti').map(o => ({ x: num(o.x), y: num(o.y), nome: o.nome || '', c: okColor(o.colore) }));
   for (const q of pts) { seen.x.push(q.x); seen.y.push(q.y); }
 
   // riquadro: quello indicato, altrimenti dai dati
   const span = (vals, pad) => { const v = vals.filter(Number.isFinite); if (!v.length) return null; let a = Math.min(...v, 0), b = Math.max(...v, 0); if (b - a < 1e-9) { a -= 1; b += 1; } const d = (b - a) * pad; return [a - d, b + d]; };
   if (!X) X = arr(s.funzioni).length || !seen.x.length ? [-5, 5] : span(seen.x, 0.15);
 
-  for (const o of arr(s.funzioni)) {
+  for (const o of tanti(s.funzioni, 'funzioni')) {
     const f = compile(o.f, ['x']), c = col(o), xs = lin(X[0], X[1], 900);
     const ys = xs.map(x => fin(f({ x })));
     fnTraces.push(ys);
@@ -205,7 +211,7 @@ function fig2d(s, th) {
     const xs = lin(X[0], X[1], n), ys = lin(Y[0], Y[1], n);
     return { xs, ys, z: ys.map(y => xs.map(x => f(x, y))) };
   };
-  for (const o of arr(s.regioni)) {
+  for (const o of tanti(s.regioni, 'regioni')) {
     const cond = compile(o.condizione || o.f, ['x', 'y']), c = col(o);
     const g = grid(260, (x, y) => (cond({ x, y }) ? 1 : 0));
     data.unshift(
@@ -214,18 +220,18 @@ function fig2d(s, th) {
       { type: 'scatter', x: [null], y: [null], mode: 'markers', marker: { symbol: 'square', size: 13, color: rgba(c, 0.45), line: { color: c, width: 1 } }, name: o.nome || 'regione' },
     );
   }
-  for (const o of arr(s.implicite)) {
+  for (const o of tanti(s.implicite, 'implicite')) {
     const f = compile(o.f, ['x', 'y']), c = col(o), g = grid(240, (x, y) => fin(f({ x, y })));
     data.push({ type: 'contour', x: g.xs, y: g.ys, z: g.z, autocontour: false, contours: { start: 0, end: 0, size: 1, coloring: 'lines' }, colorscale: [[0, c], [1, c]], line: { width: 2.6, dash: o.tratteggiato ? 'dash' : 'solid' }, showscale: false, hoverinfo: 'skip', name: o.nome || `${o.f} = 0`, showlegend: true });
   }
-  for (const o of arr(s.livelli)) {
+  for (const o of tanti(s.livelli, 'livelli')) {
     const f = compile(o.f, ['x', 'y']), c = col(o), g = grid(220, (x, y) => fin(f({ x, y })));
-    const vals = arr(o.valori).map(num).filter(Number.isFinite);
+    const vals = tanti(o.valori, 'valori').map(num).filter(Number.isFinite);
     const lab = { showlabels: true, labelfont: { size: 11, color: th.ink } };
     if (vals.length) vals.forEach((v, i) => data.push({ type: 'contour', x: g.xs, y: g.ys, z: g.z, autocontour: false, contours: { start: v, end: v, size: 1, coloring: 'lines', ...lab }, colorscale: [[0, PAL[(ci + i) % PAL.length]], [1, PAL[(ci + i) % PAL.length]]], line: { width: 2 }, showscale: false, name: `${o.nome || 'f'} = ${v}`, showlegend: true, hoverinfo: 'skip' }));
     else data.push({ type: 'contour', x: g.xs, y: g.ys, z: g.z, ncontours: 12, contours: { coloring: 'lines', ...lab }, colorscale: [[0, mixWhite(c, 0.6)], [1, c]], line: { width: 1.8 }, showscale: false, name: o.nome || 'curve di livello', showlegend: true, hoverinfo: 'skip' });
   }
-  for (const o of arr(s.rette)) {
+  for (const o of tanti(s.rette, 'rette')) {
     const c = col(o), line = { color: c, width: 1.8, dash: o.tratteggiato === false ? 'solid' : 'dash' };
     if (o.x != null) shapes.push({ type: 'line', xref: 'x', yref: 'paper', x0: num(o.x), x1: num(o.x), y0: 0, y1: 1, line });
     if (o.y != null) shapes.push({ type: 'line', xref: 'paper', yref: 'y', x0: 0, x1: 1, y0: num(o.y), y1: num(o.y), line });
@@ -242,35 +248,35 @@ function fig2d(s, th) {
 }
 
 // ---------------------------------------------------------------- grafici 3D
-function fig3d(s, th) {
+export function fig3d(s, th) {
   const data = [], X = rng(s.x, [-3, 3]), Y = rng(s.y, X), Z = rng(s.z, null), ax = arr(s.assi);
   let ci = 0;
   const col = o => okColor(o.colore) || PAL[ci++ % PAL.length];
   const clipZ = v => (v == null || !Z ? v : v < Z[0] - 1e-9 || v > Z[1] + 1e-9 ? null : v);
 
-  for (const o of arr(s.superfici)) {
+  for (const o of tanti(s.superfici, 'superfici')) {
     const f = compile(o.z || o.f, ['x', 'y']), dove = o.dove ? compile(o.dove, ['x', 'y']) : null, c = col(o);
     const xs = lin(X[0], X[1], 80), ys = lin(Y[0], Y[1], 80);
     const z = ys.map(y => xs.map(x => (dove && !dove({ x, y }) ? null : clipZ(fin(f({ x, y }))))));
     data.push({ type: 'surface', x: xs, y: ys, z, colorscale: [[0, mixWhite(c, 0.65)], [1, c]], showscale: false, opacity: o.opacita ?? 0.92, name: o.nome || `z = ${o.z || o.f}`, showlegend: true, contours: { z: { show: true, usecolormap: true, highlightcolor: '#ffffff', project: { z: false } } } });
   }
-  for (const o of arr(s.parametriche)) {
+  for (const o of tanti(s.parametriche, 'parametriche')) {
     const fx = compile(o.x, ['u', 'v']), fy = compile(o.y, ['u', 'v']), fz = compile(o.z, ['u', 'v']), c = col(o);
     const us = lin(...rng(o.u, [0, 2 * Math.PI]), 70), vs = lin(...rng(o.v, [0, Math.PI]), 70);
     const P = vs.map(v => us.map(u => [fin(fx({ u, v })), fin(fy({ u, v })), fin(fz({ u, v }))]));
     data.push({ type: 'surface', x: P.map(r => r.map(q => q[0])), y: P.map(r => r.map(q => q[1])), z: P.map(r => r.map(q => q[2])), colorscale: [[0, mixWhite(c, 0.65)], [1, c]], showscale: false, opacity: o.opacita ?? 0.9, name: o.nome || 'superficie', showlegend: true });
   }
-  for (const o of arr(s.curve)) {
+  for (const o of tanti(s.curve, 'curve')) {
     const fx = compile(o.x, ['t']), fy = compile(o.y, ['t']), fz = compile(o.z, ['t']), c = col(o), ts = lin(...rng(o.t, [0, 2 * Math.PI]), 600);
     data.push({ type: 'scatter3d', mode: 'lines', x: ts.map(t => fin(fx({ t }))), y: ts.map(t => fin(fy({ t }))), z: ts.map(t => fin(fz({ t }))), line: { color: c, width: 6 }, name: o.nome || 'curva' });
   }
-  for (const o of arr(s.vettori)) {
+  for (const o of tanti(s.vettori, 'vettori')) {
     const a = o.da ? arr(o.da).map(num) : [0, 0, 0], b = arr(o.a).map(num), c = col(o), d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     const len = Math.hypot(...d) || 1;
     data.push({ type: 'scatter3d', mode: 'lines', x: [a[0], b[0]], y: [a[1], b[1]], z: [a[2], b[2]], line: { color: c, width: 7 }, name: o.nome || 'vettore', showlegend: !!o.nome });
     data.push({ type: 'cone', x: [b[0]], y: [b[1]], z: [b[2]], u: [d[0] / len], v: [d[1] / len], w: [d[2] / len], anchor: 'tip', sizemode: 'absolute', sizeref: Math.max(0.12, len * 0.14), colorscale: [[0, c], [1, c]], showscale: false, hoverinfo: 'skip' });
   }
-  const pts = arr(s.punti);
+  const pts = tanti(s.punti, 'punti');
   if (pts.length) data.push({ type: 'scatter3d', mode: 'markers+text', x: pts.map(q => num(q.x)), y: pts.map(q => num(q.y)), z: pts.map(q => num(q.z)), text: pts.map(q => esc(q.nome || '')), marker: { size: 5, color: pts.map(q => okColor(q.colore) || th.ink) }, textfont: { color: th.ink }, showlegend: false });
 
   const axis = (t, r) => ({ title: { text: esc(t) }, range: r || undefined, gridcolor: th.grid, zerolinecolor: th.axis, backgroundcolor: 'rgba(0,0,0,0)', showbackground: false, color: th.ink });
@@ -312,6 +318,19 @@ const sizer = new ResizeObserver(list => list.forEach(({ target: el }) => {
   clearTimeout(el._rt);
   el._rt = setTimeout(() => { if (el.isConnected && el.offsetWidth && el._fullLayout) window.Plotly?.Plots.resize(el).catch(() => { }); }, 80);
 }));
+// I grafici di Plotly tengono dati, contesti WebGL (il 3D) e ascoltatori finché non si chiama purge (A8). Quelli ancora
+// vivi sono qui: si liberano a mano (releasePlots(box) prima di svuotare una chat) e, in ogni caso, quelli tolti dalla pagina
+// si liberano quando ne nasce uno nuovo
+const plotAttivi = new Set();
+function liberaPlot(el) {
+  plotAttivi.delete(el);
+  clearTimeout(el._rt);
+  try { sizer.unobserve(el); } catch { }
+  try { window.Plotly?.purge(el); } catch { }
+}
+export function releasePlots(root = null) {
+  for (const el of [...plotAttivi]) if (root ? root.contains(el) : !el.isConnected) liberaPlot(el);
+}
 // e segue la modalità chiara/scura: i grafici già disegnati cambiano colori dei testi e della griglia
 new MutationObserver(() => document.querySelectorAll('figure.viz').forEach(b => b._retheme?.()))
   .observe(document.documentElement, { attributes: true, attributeFilter: ['data-mode'] });
@@ -320,6 +339,7 @@ const toolbar = o => `<div class="viz-bar"><button type="button" class="btn ghos
 
 async function drawPlot(box, code, o) {
   const spec = parseSpec(code);
+  releasePlots();   // quelli di messaggi già tolti dalla pagina
   const build = light => (spec.tipo === '3d' ? fig3d : fig2d)(spec, theme(light));
   const fig = build(false); // prima i calcoli: gli errori nelle formule escono subito
   const P = await loadPlotly();
@@ -328,6 +348,7 @@ async function drawPlot(box, code, o) {
   await P.newPlot(el, fig.data, fig.layout, CONFIG);
   el._mode = document.documentElement.dataset.mode;
   sizer.observe(el);
+  plotAttivi.add(el);
   box._retheme = () => {
     const m = document.documentElement.dataset.mode;
     if (m === el._mode || !el.isConnected) return;

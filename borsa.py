@@ -123,16 +123,39 @@ def _cache_leggi(chiave):
     return v
 
 
+CACHE_MAX = 500          # X8: le ultime 500 voci (prima ogni ricerca diversa restava per sempre, in memoria e nel database)
+_scritture_cache = 0
+
+
+def pota_cache():
+    """Tiene solo le ultime CACHE_MAX voci (le più recenti) in memoria e nella tabella."""
+    with _mem_lock:
+        if len(_mem) > CACHE_MAX:
+            for k in sorted(_mem, key=lambda k: _mem[k][0])[:len(_mem) - CACHE_MAX]:
+                del _mem[k]
+    try:
+        with db.tx():
+            db.conn().execute("DELETE FROM borsa_cache WHERE chiave NOT IN "
+                              "(SELECT chiave FROM borsa_cache ORDER BY aggiornato DESC LIMIT ?)", (CACHE_MAX,))
+    except Exception:
+        pass
+
+
 def _cache_scrivi(chiave, dati):
+    global _scritture_cache
     v = (time.time(), dati)
     with _mem_lock:
         _mem[chiave] = v
+        _scritture_cache += 1
+        pota = _scritture_cache % 25 == 0
     try:
         with db.tx():
             db.conn().execute("INSERT OR REPLACE INTO borsa_cache (chiave, aggiornato, dati) VALUES (?,?,?)",
                               (chiave, v[0], json.dumps(dati, ensure_ascii=False)))
     except Exception:
         pass
+    if pota:                                   # ogni 25 scritture: il costo della pulizia resta trascurabile
+        pota_cache()
 
 
 def svuota_memoria():

@@ -44,7 +44,7 @@ function generale() {
     <div class="muted" style="font-size:12px">${s.city?.label ? `Attuale: <b>${esc(s.city.label)}</b>` : 'Nessuna città impostata.'}</div>
     <div class="city-res" id="s-cityres"></div>
     <h4>Categorie degli eventi</h4>
-    <div class="list" id="s-cats">${(s.categories || []).map((c, i) => `<div class="cat-row" data-i="${i}"><input type="color" value="${esc(safeColor(c.color))}" data-cc><input class="in" value="${esc(c.name)}" data-cn><button class="x-btn" data-cdel title="Rimuovi">${I.trash}</button></div>`).join('')}</div>
+    <div class="list" id="s-cats">${(s.categories || []).map((c, i) => `<div class="cat-row" data-i="${i}" data-orig="${esc(c.name)}"><input type="color" value="${esc(safeColor(c.color))}" data-cc><input class="in" value="${esc(c.name)}" data-cn><button class="x-btn" data-cdel title="Rimuovi">${I.trash}</button></div>`).join('')}</div>
     <button class="btn ghost sm" id="s-catadd" style="align-self:flex-start">${I.plus} Aggiungi categoria</button>`;
 }
 
@@ -213,7 +213,8 @@ function sicurezza() {
       ${s.pin_set ? `<label class="f full">PIN attuale<input class="in" type="password" inputmode="numeric" pattern="\\d{4,8}" id="s-pcur" required></label>` : ''}
       <label class="f">${s.pin_set ? 'Nuovo PIN' : 'Scegli un PIN'} (4-8 cifre)<input class="in" type="password" inputmode="numeric" pattern="\\d{4,8}" id="s-pnew" ${s.pin_set ? '' : 'required'}></label>
       <label class="f">Ripeti il PIN<input class="in" type="password" inputmode="numeric" id="s-pnew2"></label>
-      <div class="row full"><button class="btn accent">${s.pin_set ? 'Cambia PIN' : 'Attiva il PIN'}</button>${s.pin_set ? `<button type="button" class="btn danger" id="s-pindel">Rimuovi PIN</button>` : ''}</div>
+      <div class="row full"><button class="btn accent">${s.pin_set ? 'Cambia PIN' : 'Attiva il PIN'}</button>${s.pin_set && S.server?.local ? `<button type="button" class="btn danger" id="s-pindel">Rimuovi PIN</button>` : ''}</div>
+      ${s.pin_set && !S.server?.local ? '<p class="muted" style="font-size:12px">Il PIN si può togliere solo dal Mac dove gira la Life SuiteU.</p>' : ''}
     </form>
     <label class="f">Blocco automatico dopo inattività<select class="in" id="s-autolock" style="max-width:260px">${[[0, 'Mai'], [5, '5 minuti'], [10, '10 minuti'], [15, '15 minuti'], [30, '30 minuti'], [60, '1 ora']].map(([v, l]) => `<option value="${v}" ${+s.security.autolock_min === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <h4>Accesso da altri dispositivi</h4>
@@ -324,7 +325,16 @@ export function openSettings(tab = 'generale') {
 
   const saveTheme = debounce(() => saveSettings({ theme: S.settings.theme }), 400);
   const setTheme = patch => { Object.assign(S.settings.theme, patch); applyTheme(); saveTheme(); };
-  const saveCats = debounce(() => saveSettings({ categories: S.settings.categories }), 500);
+  // U10: rinominando una categoria, gli eventi e gli obiettivi che la usavano la seguono (prima restavano orfani)
+  const saveCats = debounce(async () => {
+    const cambio = {};
+    $$('.cat-row', pane).forEach(r => { const c = S.settings.categories[+r.dataset.i]; if (c && r.dataset.orig !== c.name) cambio[r.dataset.orig] = c.name; });
+    try {
+      await saveSettings({ categories: S.settings.categories, ...(Object.keys(cambio).length ? { categorie_cambio: cambio } : {}) });
+      $$('.cat-row', pane).forEach(r => { const c = S.settings.categories[+r.dataset.i]; if (c) r.dataset.orig = c.name; });
+      if (Object.keys(cambio).length) await loadAll();
+    } catch (e) { toast(`Non salvato: ${e.message}`, 'err'); }
+  }, 500);
   const saveName = debounce(() => saveSettings({ name: S.settings.name }), 500);
 
   pane.addEventListener('input', e => {
@@ -417,9 +427,21 @@ export function openSettings(tab = 'generale') {
     if (el.closest('#s-citygo')) searchCity();
     const cr = el.closest('[data-city]');
     if (cr) { const c = JSON.parse(cr.dataset.city); await saveSettings({ city: c }); S.weather = null; changed('city'); toast('Città impostata: ' + c.label); show('generale'); }
-    if (el.closest('#s-catadd')) { S.settings.categories.push({ name: 'Nuova categoria', color: '#888888' }); await saveSettings({ categories: S.settings.categories }); show('generale'); }
+    if (el.closest('#s-catadd')) { await saveCats.flush(); S.settings.categories.push({ name: 'Nuova categoria', color: '#888888' }); await saveSettings({ categories: S.settings.categories }); show('generale'); }
     const cd = el.closest('[data-cdel]');
-    if (cd) { if (S.settings.categories.length <= 1) return toast('Serve almeno una categoria', 'err'); S.settings.categories.splice(+cd.closest('.cat-row').dataset.i, 1); await saveSettings({ categories: S.settings.categories }); show('generale'); }
+    if (cd) {
+      await saveCats.flush();      // un nome appena cambiato si salva prima, così non rimette la categoria tolta
+      if (S.settings.categories.length <= 1) return toast('Serve almeno una categoria', 'err');
+      const i = +cd.closest('.cat-row').dataset.i, tolta = S.settings.categories[i].name;
+      const resto = S.settings.categories.filter((_, k) => k !== i), verso = resto[0].name;
+      const usati = S.events.filter(x => x.category === tolta).length + S.goals.filter(x => x.category === tolta).length;
+      if (usati && !await confirmBox(`<b>${esc(tolta)}</b> è usata da ${usati} ${usati === 1 ? 'evento od obiettivo' : 'tra eventi e obiettivi'}: passeranno a <b>${esc(verso)}</b>. Togliere la categoria?`, { ok: 'Togli' })) return;
+      try {
+        await saveSettings({ categories: resto, ...(usati ? { categorie_cambio: { [tolta]: verso } } : {}) });
+        if (usati) await loadAll();
+      } catch (err) { return toast(`Categoria non tolta: ${err.message}`, 'err'); }
+      show('generale');
+    }
     if (el.closest('#s-tasks-reset')) { await saveSettings({ ai: { tasks: {} } }); await loadModels(true); syncModelUI(); showTasks(pane); toast('Modelli predefiniti ripristinati'); return; }
     // Gemini: «Prova la chiave» (quella incollata, che si salva solo se funziona, o quella salvata) e «Rimuovi la chiave»
     if (el.closest('#s-gtest')) {
@@ -451,6 +473,8 @@ export function openSettings(tab = 'generale') {
     }
     if (el.closest('#s-pindel')) {
       const cur = $('#s-pcur').value; if (!cur) return toast('Inserisci il PIN attuale', 'err');
+      // U11: senza PIN la Life SuiteU si apre solo da questo Mac; dagli altri dispositivi non si entra più
+      if (!await confirmBox('Togliere il PIN? La Life SuiteU si aprirà senza codice da questo Mac, e dagli altri dispositivi (telefono, tablet) non si potrà più entrare finché non ne imposti uno nuovo.', { ok: 'Togli il PIN' })) return;
       try { await api('auth/pin', { method: 'POST', body: { current: cur, new: '' } }); S.settings.pin_set = false; changed('security'); toast('PIN rimosso'); show('sicurezza'); } catch (err) { toast(err.message, 'err'); }
     }
     if (el.closest('#s-imp')) $('#s-impfile').click();
@@ -466,7 +490,7 @@ export function openSettings(tab = 'generale') {
     if (el.closest('#s-bknow')) { try { await api('backups', { method: 'POST' }); toast('Backup creato ✓'); loadBackups(); } catch (err) { toast(err.message, 'err'); } return; }
     const br = el.closest('[data-bkrestore]');
     if (br && await confirmBox(`Riportare tutti i dati allo stato di questo backup? Prima viene salvata automaticamente una copia della situazione attuale, quindi potrai sempre tornare indietro. PIN e impostazioni AI restano quelli attuali.`, { ok: 'Ripristina il backup', danger: false })) {
-      try { await api(`backups/${encodeURIComponent(br.dataset.bkrestore)}/restore`, { method: 'POST' }); await loadAll(); applyTheme(); toast('Backup ripristinato ✓'); loadBackups(); loadTrash(); }
+      try { const r = await api(`backups/${encodeURIComponent(br.dataset.bkrestore)}/restore`, { method: 'POST' }); await loadAll(); applyTheme(); toast(r?.file_mancanti ? `Backup ripristinato ✓ (${r.file_mancanti} file non si trovano più: vanno ricaricati)` : 'Backup ripristinato ✓'); loadBackups(); loadTrash(); }
       catch (err) { toast(err.message, 'err'); }
     }
   });
@@ -511,7 +535,10 @@ export function openSettings(tab = 'generale') {
         const r = zip ? await api(`import?mode=${b.dataset.impmode}`, { method: 'POST', raw: file, headers: { 'Content-Type': 'application/zip' } })
           : await api('import', { method: 'POST', body: { data, mode: b.dataset.impmode } });
         await loadAll(); applyTheme();
-        toast(`Importazione completata ✓${r?.counts?.immagini ? ` (${r.counts.immagini} immagini)` : ''}`); box.innerHTML = '';
+        const k = r?.counts || {};
+        // «Unisci»: vince il più recente, e il riepilogo dice cosa è successo (D7)
+        const unione = b.dataset.impmode === 'merge' && 'aggiunti' in k ? `: ${k.aggiunti} aggiunti, ${k.aggiornati} aggiornati perché più recenti nel file, ${k.tenuti} tenuti come erano` : '';
+        toast(`Importazione completata ✓${unione}${k.immagini ? ` (${k.immagini} immagini)` : ''}`); box.innerHTML = '';
       } catch (err) { toast(err.message, 'err'); }
       finally { delete box.dataset.busy; }
     };

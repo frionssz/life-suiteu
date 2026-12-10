@@ -874,6 +874,19 @@ function mna(spec, st, out) {
     return;
   }
   const Vn = n => (n === ref ? 0 : x[idx.get(n)]);
+  // retroazione positiva (L7): con l'operazionale ideale i conti tornano lo stesso, ma quella soluzione è instabile e
+  // nel circuito vero l'uscita satura. Si guarda il segno dell'anello: si fissa l'uscita a 1 V, si spengono i
+  // generatori e si misura V+ − V−; se è positivo, un'uscita più alta spinge ancora più in alto
+  for (const [k, c] of branch.entries()) {
+    if (c.tipo !== 'OP') continue;
+    const o = ix(c.nodi[2]), p = ix(c.nodi[0]), m = ix(c.nodi[1]);
+    if (o < 0) continue;
+    const A2 = A.map(r => Float64Array.from(r)), b2 = new Float64Array(N);
+    A2[nn + k].fill(0); A2[nn + k][o] = 1; b2[nn + k] = 1;
+    const y = solve(A2, b2);
+    if (y && (p >= 0 ? y[p] : 0) - (m >= 0 ? y[m] : 0) > 1e-9)
+      out.warn.push(`${c.id}: la retroazione è positiva (dall'uscita all'ingresso +): il valore calcolato qui è instabile, nel circuito vero l'uscita va in saturazione.`);
+  }
   if (nets.some(n => !floating.has(n) && Math.abs(Vn(n)) > 1e7)) { out.err = 'i valori vengono fuori scala: controlla i generatori di corrente e i collegamenti'; return; }
   nets.forEach(n => out.V.set(n, floating.has(n) ? NaN : Vn(n)));
   for (const c of comps) {

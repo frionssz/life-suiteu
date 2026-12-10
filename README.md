@@ -1,5 +1,7 @@
 # Life SuiteU
 
+Di **Pierfrancesco Frioni**, studente di ingegneria al Politecnico di Torino.
+
 Una web app personale per organizzare giornata, agenda e studio universitario, con un assistente AI integrato. Gira **interamente in locale** sul tuo computer: niente account, niente server su internet, i dati restano sul tuo disco.
 
 ## Cosa fa
@@ -102,9 +104,18 @@ Dagli altri dispositivi della rete di casa si accede solo dopo aver impostato un
 
 Le chiavi (API Anthropic, Gemini, servizio di borsa) restano solo nel database sul computer: non vengono mai mandate alla pagina, non sono nelle esportazioni né nei backup scaricati, e le richieste ai servizi esterni partono solo dal server. Quello che chiedi all'AI va al fornitore scelto (Anthropic o Google), oppure resta sul computer con Ollama: la tabella dei fornitori qui sopra dice dove. Le cancellazioni passano dal cestino dell'app.
 
+## Sicurezza
+
+- Il server ascolta solo sul computer; dalla rete di casa si entra solo con il PIN, e le richieste che arrivano da altri siti aperti nel browser vengono rifiutate.
+- Il Python del Laboratorio codice gira in una sandbox separata (iframe isolato): un programma non può usare la sessione dell'app né chiamare le sue API.
+- C e C++ girano con limiti di tempo, memoria, output e disco, e su macOS dentro `sandbox-exec`.
+- Le chiavi restano solo sul computer. Con l'accesso dalla rete il PIN viaggia su http: usalo solo sul Wi‑Fi di casa.
+
+Cosa protegge e cosa no, e come segnalare un problema: [`SECURITY.md`](SECURITY.md).
+
 ## Prove automatiche
 
-`strumenti/prova-tutto.command` (doppio clic, oppure da Terminale) lancia tutte le prove in `tests/` su una copia con dati finti (porta 8799, cartella temporanea): non tocca i dati veri e non usa l'AI vera (al posto di Claude Code, Ollama e Gemini ci sono dei finti che imitano risposte ed errori). Con `--veloce` salta le prove dell'interfaccia in Chrome. I problemi noti ancora aperti sono in `tests/RAPPORTO.md` e `tests/RAPPORTO-2.md`; i controlli da fare a mano in `tests/CONTROLLI-A-MANO.md`.
+`strumenti/prova-tutto.command` (doppio clic, oppure da Terminale) lancia tutte le prove in `tests/` su una copia con dati finti (porta 8799, cartella temporanea): non tocca i dati veri e non usa l'AI vera (al posto di Claude Code, Ollama e Gemini ci sono dei finti che imitano risposte ed errori). Con `--veloce` salta le prove dell'interfaccia in Chrome. Gli esiti dei due controlli completi del codice sono in `tests/RAPPORTO.md` e `tests/RAPPORTO-2.md` (tutti i punti corretti, tranne pochi lasciati con il motivo); i controlli da fare a mano in `tests/CONTROLLI-A-MANO.md`.
 
 ## Struttura
 

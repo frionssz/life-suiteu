@@ -254,6 +254,9 @@ export function initTimer() {
   if (started) return;
   started = true;
   if (st.status === 'run' && st.end <= Date.now()) finish(true);
+  // U12: dopo una ricarica il browser tiene muto l'audio finché non c'è un gesto: il primo tocco o tasto lo sblocca,
+  // così il suono di fine timer parte anche se il timer era stato avviato prima della ricarica
+  for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, unlockAudio, { once: true, capture: true, passive: true });
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-tm-open]'); if (!b) return;
     if (pop) return closePop();

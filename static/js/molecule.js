@@ -463,7 +463,10 @@ export function readMoleculeFile(svgText) {
   const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml');
   const meta = doc.getElementById('ls-molecola')?.textContent;
   if (!meta) throw new Error('questo file non contiene la descrizione di una molecola');
-  return { code: meta, m: prepara(meta) };
+  const m = prepara(meta);
+  // una molecola che non torna (formula o legami sbagliati, file modificato a mano) si dice, invece di aprire una finestra vuota (L9)
+  if (!m.an.ok) throw new MolError(m.an.errori?.[0]?.testo || 'la molecola descritta nel file non torna');
+  return { code: meta, m };
 }
 
 // ---------------------------------------------------------------- nella chat

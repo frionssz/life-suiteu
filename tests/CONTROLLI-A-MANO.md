@@ -17,6 +17,18 @@ Alla fine chiudi con Ctrl+C e cancella `/tmp/ls-prova`.
 Spunta ogni riga quando l'hai provata. Le righe con «(bug Xn)» rimandano al problema in `RAPPORTO.md`; quelle della
 sezione 8 (secondo controllo) a `RAPPORTO-2.md`.
 
+## Pubblicazione, fase 1 (9 dicembre 2026): sicurezza
+- [ ] **Safari sull'iPhone e sul Mac** (L1): Laboratorio codice con Python, un programma con `input()`, uno con numpy e un
+      grafico di matplotlib, poi Salva. Tutto come prima. Il primo Avvia può scaricare di nuovo Pyodide (~10 MB).
+- [ ] (L1) Un programma con `import js` e `js.fetch("/api/export")`: errore, nessun dato scaricato.
+- [ ] (S8) Con PIN e blocco automatico a 1 minuto, sul telefono: lascia la Suite aperta e ferma per 2 minuti → compare il PIN.
+      Passa a un'altra app: nell'anteprima delle app la Life SuiteU è coperta (niente dati). Tornando entro il minuto si
+      scopre senza PIN.
+- [ ] (U11) Dal telefono, Impostazioni → PIN e sicurezza: «Rimuovi PIN» non c'è, c'è la nota «solo dal Mac». Dal Mac c'è e
+      chiede conferma.
+- [ ] (S4) Dopo il riavvio del 9/12 ogni dispositivo chiede il PIN una volta (cookie con il nome nuovo), poi resta sbloccato.
+- [ ] (S7) Il visore dei PDF e delle immagini nei materiali si apre come prima.
+
 ## 0. Dopo le correzioni del 2 dicembre (da fare per primi, sulla Life SuiteU vera dove non serve la copia)
 - [ ] **Safari sull'iPhone** (C1, S6): Impostazioni → PIN e sicurezza → accendi «Accesso dalla rete», riavvia la Life
       Suite (doppio clic su `avvio-automatico-attiva.command`), poi dal telefono: sblocco con il PIN, una nuova attività,
@@ -257,3 +269,46 @@ per Gemini, che oggi non ci sono perché le prove con il Gemini finto non ne han
 - [ ] «Dispensa PDF» con Gemini: la dispensa si scrive e «Crea il PDF» la salva tra i materiali.
 - [ ] Impostazioni → Guide → «Collegare Google Gemini» si apre; nella procedura in 3 passi «Guida completa» apre la
       stessa guida.
+
+## Pubblicazione, fase 3 (9 dicembre 2026): laboratori e prestazioni — sulla copia di prova o sulla vera, a occhio
+- [ ] **Laboratorio codice (L3).** Scrivi qualcosa nell'editor senza salvare, poi in «I miei programmi» (o nei materiali) apri un
+      altro programma: compare «ha modifiche non salvate… Aprirlo lo stesso?». «Annulla» lascia tutto com'era; «Apri e scarta»
+      apre l'altro. Se invece hai appena salvato (o non hai cambiato niente) si apre senza domande.
+- [ ] **Circuiti (L7).** Un operazionale con l'uscita collegata all'ingresso **+** (retroazione positiva, per esempio un trigger di
+      Schmitt): sotto lo schema compare l'avviso «la retroazione è positiva… l'uscita va in saturazione». Gli amplificatori
+      invertente e non invertente non mostrano nessun avviso nuovo.
+- [ ] **Circuiti 3D (L8).** Cambia più volte circuito con la scheda 3D aperta: la memoria della scheda grafica non cresce
+      (Chrome → Gestione attività, o semplicemente nessun rallentamento dopo molti cambi).
+- [ ] **Molecole (L9).** Apri dai materiali un `.molecola.svg` che hai modificato a mano per renderlo sbagliato: compare un messaggio
+      d'errore chiaro invece di una finestra vuota.
+- [ ] **Fisica (F12).** Con una scena animata, apri un'altra pagina della Suite e torna: l'animazione non gira di nascosto (la CPU
+      del Mac resta bassa) e riparte quando la scena si vede.
+- [ ] **Tutor (A8).** Una risposta lunga con formule: scorre fluida mentre arriva e alla fine è completa. Un grafico `grafico` nella
+      chat resta nitido dopo aver cambiato tema chiaro/scuro; svuotando la chat o cambiando conversazione non resta niente.
+- [ ] **Memoria (I14).** In «Mostra altre» le righe nuove compaiono in fondo senza che l'elenco salti in alto; i palazzi compaiono
+      subito tornando sulla pagina, e dopo averne creato uno l'elenco è aggiornato.
+
+## Pubblicazione, fase 4 (10 dicembre 2026): interfaccia e telefono — a occhio, meglio sull'iPhone vero
+- [ ] **Telefono, campi (U8).** Su iPhone tocca un campo qualsiasi (nuova attività, modulo dell'evento, impostazioni, filtri): la
+      pagina **non** si ingrandisce da sola.
+- [ ] **Telefono, finestre (U9).** Apri il modulo di un evento con la tastiera aperta e con la barra di Safari visibile: il pulsante
+      «Crea evento» / «Salva» resta sempre raggiungibile (il corpo scorre, il piè no). Nessun angolo sotto la tacca o la barra.
+- [ ] **Ridisegno (U4).** Scrivi metà di una nuova attività, poi tocca il menu «Materia» e aspetta più di un minuto: il testo resta.
+- [ ] **Focus e umore (U6).** Scrivi il focus della giornata e subito tocca un'icona dell'umore: ricarica la pagina, ci sono tutti e due.
+- [ ] **Errori (U7).** Con il server spento (o in Impostazioni → Dati un'azione che non può riuscire) un pulsante che non va dà un
+      messaggio rosso in italiano, mai silenzio.
+- [ ] **Categorie (U10).** Impostazioni → Generale: rinomina una categoria che hai usato per qualche evento e apri l'Agenda: gli
+      eventi hanno il nuovo nome, con lo stesso colore. Toglila: compare la conferma con il numero di eventi e la categoria di arrivo.
+- [ ] **Timer (U12).** Avvia il timer, ricarica la pagina, tocca la pagina una volta: alla fine suona. Dal telefono via rete
+      (http) non c'è notifica, il suono sì.
+- [ ] **Eventi a mezzanotte (U13).** Nuovo evento con inizio 23:30: la fine proposta è 23:59 e compare l'avviso; 22:00–01:00 è
+      rifiutato con la spiegazione.
+- [ ] **Meteo (I6, W12).** Due widget Meteo con la stessa città: si caricano tutti e due. «Aggiorna» più volte di fila non martella il
+      server; a rete spenta restano i dati di prima con «dati di N min fa».
+- [ ] **Borsa (I11).** Un grafico di un titolo senza dati in quel periodo (es. 1G a mercato chiuso, o un simbolo nuovo) dice «Nessun
+      dato per questo periodo».
+- [ ] **Contrasto (I10).** Tema scuro, un esame giallo: la sigla bianca sul badge del ripasso si legge bene.
+- [ ] **Schede (M11).** Una scheda con titolo «È la legge di Ohm» e un'altra con `[[è la legge di ohm]]` nel testo: il collegamento
+      si chiude. Un titolo scritto con `[ ]` diventa con parentesi tonde.
+- [ ] **Palazzi (M12).** Cambia la foto di una stanza con una di altre proporzioni (anche una AVIF): la stanza non è stirata e compare
+      l'avviso sulle postazioni rimaste dove erano.

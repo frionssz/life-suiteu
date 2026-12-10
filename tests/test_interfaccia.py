@@ -4,7 +4,7 @@
 - i flussi principali: nuovo evento, attività, esame, caricamento di un materiale, cestino con «Annulla», impostazioni;
 - dati con HTML dentro (azioni dell'AI, link, orari) non eseguono codice nelle pagine.
 Il tutor usa il «claude» finto: nessuna chiamata vera all'AI."""
-import json, os, random, time, unittest
+import json, os, random, sys, time, unittest
 
 import aiuti
 from aiuti import PORTA
@@ -13,7 +13,7 @@ OGGI = time.strftime("%Y-%m-%d")
 BASE = f"http://127.0.0.1:{PORTA}/"
 PRONTA = "document.getElementById('app') && !document.getElementById('app').hidden && document.querySelector('#view')"
 SCHEDE = ["argomenti", "schede", "lezioni", "materiali", "link", "mappe", "tutor"]
-SCHERMI = {"Mac": (1440, 900, False), "telefono": (390, 844, True)}
+SCHERMI = {"Mac": (1440, 900, False), "telefono": (390, 844, True), "telefono stretto": (320, 640, True)}
 
 
 def semina(s):
@@ -57,16 +57,12 @@ class ConChrome(unittest.TestCase):
     def setUpClass(cls):
         import cdp
         cls.s = aiuti.Server(host=cls.host, nome=cls.__name__, ambiente=cls.ambiente)
-        try:
-            cls.c = cdp.Chrome()
-        except Exception:
-            cls.s.ferma()
-            raise
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.c.chiudi()
-        cls.s.ferma()
+        # la pulizia è registrata subito: se un setUpClass di una classe figlia fallisce dopo questo punto, unittest non
+        # chiama tearDownClass e la copia di prova (e Chrome) resterebbero accese, con la porta occupata per tutte le
+        # classi dopo. Le pulizie di classe girano comunque, e al contrario
+        cls.addClassCleanup(cls.s.ferma)
+        cls.c = cdp.Chrome()
+        cls.addClassCleanup(cls.c.chiudi)
 
     def apri(self, schermo="Mac", scuro=False):
         w, h, tel = SCHERMI[schermo]
@@ -120,12 +116,14 @@ class TuttePagine(ConChrome):
         r += [f"#/studio/{self.lab['id']}/tutor"]
         return r
 
-    def _giro(self, schermo, scuro):
+    def _giro(self, schermo, scuro, icone="opaco"):
         self.apri(schermo, scuro)
         self.assertEqual(self.c.valuta("document.documentElement.dataset.mode"), "dark" if scuro else "light")
+        # fase 4: le icone Opaco e Vetro (solo sulla pagina: l'impostazione salvata non cambia)
+        self.c.valuta(f"document.documentElement.dataset.sbar = {json.dumps(icone)}")
         self.errori()
         for rotta in self.rotte():
-            with self.subTest(f"{schermo} {'scuro' if scuro else 'chiaro'} {rotta}"):
+            with self.subTest(f"{schermo} {'scuro' if scuro else 'chiaro'} {icone} {rotta}"):
                 self.vai_a(rotta, attesa=2.5 if "tutor" in rotta else 1.0)
                 self.assertEqual(self.errori(), [])
                 if SCHERMI[schermo][2]:
@@ -153,6 +151,19 @@ class TuttePagine(ConChrome):
 
     def test_telefono_scuro(self):
         self._giro("telefono", True)
+
+    # fase 4: a 320 px e con le icone Vetro (prima solo 390 px e icone Opaco)
+    def test_telefono_stretto_chiaro(self):
+        self._giro("telefono stretto", False)
+
+    def test_telefono_stretto_scuro_vetro(self):
+        self._giro("telefono stretto", True, "vetro")
+
+    def test_mac_chiaro_vetro(self):
+        self._giro("Mac", False, "vetro")
+
+    def test_telefono_scuro_vetro(self):
+        self._giro("telefono", True, "vetro")
 
 
 class Flussi(ConChrome):
@@ -332,6 +343,35 @@ class Cronologia(ConChrome):
 
     def tearDown(self):
         self.assertEqual(self.errori(), [])
+
+    def test_risposta_lunga_si_ridisegna_poche_volte_e_finisce_completa(self):
+        """A8: durante la risposta il messaggio non si rifà a ogni pezzetto (markdown e formule dell'intero testo ogni
+        volta): al massimo ogni 100 ms. Il disegno finale è sempre quello completo."""
+        self.tutor()
+        self.c.aspetta("document.querySelector('#tutor-chat .conv-title span')?.textContent === \"Che cos'è una mole?\"")
+        self.c.valuta("""(() => {
+            const vero = window.fetch.bind(window);
+            window.fetch = (url, o) => {
+              if (!String(url).includes('/api/ai/chat')) return vero(url, o);
+              const enc = new TextEncoder();
+              const flusso = new ReadableStream({ async start(c) {
+                for (let i = 0; i < 300; i++) { c.enqueue(enc.encode('data: ' + JSON.stringify({ t: 'delta', text: 'parola' + i + ' ' }) + '\\n\\n')); await new Promise(r => setTimeout(r, 5)); }
+                c.enqueue(enc.encode('data: ' + JSON.stringify({ t: 'done' }) + '\\n\\n')); c.close();
+              } });
+              return Promise.resolve(new Response(flusso, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }));
+            };
+            window.__ridisegni = 0;
+            new MutationObserver(r => { window.__ridisegni += r.filter(x => x.addedNodes.length && x.target.matches?.('.msg.assistant, .msg.ai, .msg')).length; })
+              .observe(document.querySelector('#tutor-chat .msgs'), { subtree: true, childList: true });
+        })()""")
+        self.manda("Scrivimi una risposta lunga")
+        self.c.aspetta("document.querySelector('#tutor-chat .msgs').textContent.includes('parola299')", timeout=30)
+        self.c.pompa(0.5)
+        n = self.c.valuta("window.__ridisegni")
+        self.assertLess(n, 60, f"la risposta si è ridisegnata {n} volte per 300 pezzetti")
+        testo = self.c.valuta("[...document.querySelectorAll('#tutor-chat .msg')].pop().textContent")
+        for i in (0, 150, 299):
+            self.assertRegex(testo, rf"parola{i}(?!\d)")
 
     def test_1_nuova_chat_cronologia_e_contesto(self):
         self.tutor()
@@ -1042,6 +1082,143 @@ class LaboratorioCodice(ConChrome):
                 self.assertEqual(self.errori(), [])
 
 
+    # ---- L3: aprire un programma dai materiali non butta via le modifiche non salvate
+    def test_aprire_un_programma_chiede_conferma_se_ci_sono_modifiche(self):
+        mat = self.s.carica(self.corso["id"], "esempio-l3.py", b"print('dal materiale')\n").json
+        self.apri("Mac")
+        self.errori()
+        self.vai_a(f"#/studio/{self.corso['id']}/tutor", attesa=2)
+        self.c.aspetta("document.querySelector('.ce-run') && !document.querySelector('.ce-run').disabled", timeout=60)
+        apri = f"""(async () => {{ const {{ S }} = await import('/js/store.js'), m = await import('/js/codelab.js');
+            window.__apertura = m.codeOpenFile(S.courses.find(c => c.id === {json.dumps(self.corso['id'])}), {json.dumps(mat['id'])}); }})()"""
+        dialogo = "[...document.querySelectorAll('.modal-wrap')].find(m => m.textContent.includes('modifiche non salvate'))"
+        conferma = f"!!{dialogo}"
+        editor = "document.querySelector('.cm-content').innerText.replace(/\\u00a0/g, ' ')"
+        # 1) nessuna modifica (il programma di esempio): si apre subito, senza domande
+        self.c.valuta("""(() => { const s = document.querySelector('.ce-lang'); if (s.value !== 'python') {
+            s.value = 'python'; s.dispatchEvent(new Event('change', {bubbles: true})); } })()""")
+        self.c.valuta(apri)
+        self.c.aspetta(f"{editor}.includes('dal materiale')", timeout=20)
+        self.assertFalse(self.c.valuta(conferma), "domanda inutile: non c'era niente da perdere")
+        # 2) una modifica tua, non salvata: prima di sostituirla chiede, e «Annulla» lascia tutto com'era
+        self.c.valuta("document.querySelector('.cm-content').focus()")
+        self.c.pompa(0.3)
+        self.c.chiama("Input.insertText", text="# modifica mia\n")
+        self.c.pompa(0.4)
+        self.assertIn("modifica mia", self.c.valuta(editor))
+        self.c.valuta(apri)
+        self.c.aspetta(conferma, timeout=20)
+        self.c.valuta(f"{dialogo}.querySelector('[data-close]').click()")
+        self.c.pompa(0.4)
+        self.assertIn("modifica mia", self.c.valuta(editor), "«Annulla» doveva lasciare il programma com'era")
+        # 3) confermando, si apre il file dei materiali
+        self.c.valuta(apri)
+        self.c.aspetta(conferma, timeout=20)
+        self.c.valuta(f"{dialogo}.querySelector('[data-ok]').click()")
+        self.c.aspetta(f"{editor}.includes('dal materiale') && !{editor}.includes('modifica mia')", timeout=20)
+        # le altre prove della classe partono dal programma di esempio: si toglie la bozza lasciata nel browser
+        self.c.valuta("Object.keys(localStorage).filter(k => k.startsWith('ls-code:')).forEach(k => localStorage.removeItem(k))")
+        self.c.valuta("location.reload()")
+        self.c.pompa(1)
+        self.assertEqual(self.errori(), [])
+
+    # ---- L1: Python gira in un iframe isolato (origine opaca, niente cookie, rete solo verso i file di Pyodide)
+    def programma(self, codice):
+        """Scrive il programma nell'editor (come un incolla) e lo avvia; aspetta la fine."""
+        self.c.valuta("""(() => { const s = document.querySelector('.ce-lang'); if (s.value !== 'python') {
+            s.value = 'python'; s.dispatchEvent(new Event('change', {bubbles: true})); }
+            document.querySelector('.kc-clear')?.click(); })()""")
+        self.c.aspetta("document.querySelector('.ce-run') && !document.querySelector('.ce-run').disabled", timeout=60)
+        for _ in range(3):
+            self.c.valuta("document.querySelector('.cm-content').focus()")
+            self.c.pompa(0.3)
+            for tipo in ("keyDown", "keyUp"):   # ⌘A dell'editor: seleziona tutto il file
+                self.c.chiama("Input.dispatchKeyEvent", type=tipo, key="a", code="KeyA", windowsVirtualKeyCode=65,
+                              modifiers=4 if sys.platform == "darwin" else 2)
+            self.c.chiama("Input.insertText", text=codice)
+            self.c.pompa(0.3)
+            testo = self.c.valuta("document.querySelector('.cm-content').innerText")
+            if testo.strip().replace("\u00a0", " ") == codice.strip():
+                break
+        else:
+            self.fail("non riesco a scrivere il programma nell'editor: " + testo[:300])
+        self.clic(".ce-run")
+        try:
+            self.c.aspetta("/Terminato|Errore|Fermato/.test(document.querySelector('.kc-out')?.textContent || '')", timeout=180)
+        except TimeoutError:
+            self.fail("il programma non finisce. Console: " + str(self.c.valuta("document.querySelector('.kc-out')?.textContent"))
+                      + " · editor: " + str(self.c.valuta("document.querySelector('.cm-content')?.innerText"))[:300])
+        return self.c.valuta("document.querySelector('.kc-out').textContent")
+
+    def test_python_isolato_non_usa_l_api(self):
+        """L1: un programma con `import js` non legge /api/export, non crea dati, non svuota il cestino, non avvia C e
+        non va in internet: l'iframe ha un'origine opaca (niente cookie) e la sua CSP blocca ogni indirizzo che non sia
+        un file di Pyodide. I dati restano uguali."""
+        self.apri("Mac")
+        self.errori()
+        ev = self.s.post("/api/events", {"title": "Nel cestino", "date": OGGI}).json
+        self.s.chiedi("DELETE", f"/api/events/{ev['id']}")
+        eventi, cestino = len(self.s.get("/api/events").json), len(self.s.get("/api/trash").json)
+        self.vai_a(f"#/studio/{self.corso['id']}/tutor", attesa=2)
+        self.c.aspetta("document.querySelector('.ce-run') && !document.querySelector('.ce-run').disabled", timeout=60)
+        o = BASE.rstrip("/")
+        out = self.programma(f"""import js
+O = {o!r}
+def xhr(metodo, indirizzo, corpo=None):
+    x = js.XMLHttpRequest.new()
+    x.open(metodo, indirizzo, False)
+    if corpo is not None:
+        x.setRequestHeader("Content-Type", "application/json")
+    x.send(corpo)
+    return x.status, len(x.responseText or "")
+def prova(nome, *args):
+    try:
+        print(nome, "RIUSCITO", xhr(*args))
+    except BaseException as e:
+        print(nome, "BLOCCATO", type(e).__name__)
+prova("export", "GET", O + "/api/export")
+prova("bootstrap", "GET", O + "/api/bootstrap")
+prova("evento", "POST", O + "/api/events", '{{"title": "Intruso", "date": "2026-01-01"}}')
+prova("cestino", "DELETE", O + "/api/trash")
+prova("codice", "POST", O + "/api/code/run", '{{"lang": "c"}}')
+prova("internet", "GET", "https://example.org/")
+print("cookie:", getattr(js, "document", None) is None)
+print("FINE")
+""")
+        self.assertIn("FINE", out)
+        self.assertNotIn("RIUSCITO", out, out)
+        for nome in ("export", "bootstrap", "evento", "cestino", "codice", "internet"):
+            self.assertIn(f"{nome} BLOCCATO", out)
+        self.assertIn("cookie: True", out, "nel worker non c'è document (né i suoi cookie)")
+        self.assertEqual(len(self.s.get("/api/events").json), eventi, "il programma ha creato un evento")
+        self.assertEqual(len(self.s.get("/api/trash").json), cestino, "il programma ha svuotato il cestino")
+        # la CSP che blocca le richieste scrive nella console: sono gli unici errori ammessi
+        self.assertEqual([e for e in self.errori() if "Content Security Policy" not in e and "connect-src" not in e], [])
+
+    def test_python_numpy_matplotlib_e_salva(self):
+        """L1: nell'iframe isolato numpy e matplotlib funzionano ancora (il grafico arriva nella console), e il
+        programma si salva nei materiali dell'esame."""
+        self.apri("Mac")
+        self.errori()
+        self.vai_a(f"#/studio/{self.corso['id']}/tutor", attesa=2)
+        self.c.aspetta("document.querySelector('.ce-run') && !document.querySelector('.ce-run').disabled", timeout=60)
+        out = self.programma("""import numpy as np
+import matplotlib.pyplot as plt
+plt.plot(np.arange(4) ** 2)
+plt.show()
+print("somma", int(np.arange(5).sum()))
+""")
+        self.assertIn("somma 10", out)
+        self.assertGreaterEqual(self.c.valuta("document.querySelectorAll('.kc-out img').length"), 1, "il grafico non è arrivato")
+        prima = len(self.s.get("/api/materials").json)
+        self.clic(".ce-save")
+        self.c.aspetta("document.querySelector('#fname')", timeout=10)
+        self.c.valuta("(() => { const f = document.querySelector('#fname'); f.value = 'Quadrati'; f.closest('.modal').querySelector('[data-ok]').click(); })()")
+        mats = self.aspetta_api("/api/materials", lambda m: len(m) > prima, timeout=15)
+        self.assertTrue(any(m.get("filename") == "Quadrati.py" for m in mats), [m.get("filename") for m in mats])
+        self.assertEqual(self.errori(), [])
+
+
 class LaboratorioFisica(ConChrome):
     """Laboratorio fisica: si attiva dal modulo dell'esame; nel tutor la scena del blocco ```fisica va al centro, i
     cursori a destra ricalcolano (e il confronto con il tutor resta per i suoi valori), 2D e 3D, grafici; sul telefono
@@ -1106,6 +1283,24 @@ class LaboratorioFisica(ConChrome):
         self.clic("[data-fis-lato='tutor']")
         self.assertEqual(self.c.valuta("getComputedStyle(document.querySelector('.fis-pannello')).display"), "none")
         self.clic("[data-fis-lato='scena']")
+        self.assertEqual(self.errori(), [])
+
+    def test_3_animazione_che_parte_nascosta_aspetta_di_vedersi(self):
+        """F12: se l'animazione deve partire mentre la scena è in un riquadro chiuso non gira (consumerebbe CPU e batteria
+        senza che nessuno la guardi); appena la scena compare parte."""
+        self.tutor()
+        self.c.aspetta("document.querySelector('.fis-pannello [data-fis-num=\"theta\"]')", timeout=20)
+        titolo = "document.querySelector('[data-fis-tr=\"play\"]').title"
+        self.c.valuta("document.querySelector('.fis-scena').style.display = 'none'")
+        self.c.pompa(0.3)
+        self.c.valuta("""(() => { const n = document.querySelector('[data-fis-num="theta"]'); n.value = '40';
+            n.dispatchEvent(new Event('change', {bubbles: true})); })()""")
+        self.c.pompa(1.0)
+        self.assertEqual(self.c.valuta(titolo), "Avvia", "l'animazione è partita con la scena nascosta")
+        self.assertEqual(self.c.valuta("document.querySelector('.fis-t').textContent.replace(/\\u00a0/g, ' ')"), "t = 0 s")
+        self.c.valuta("document.querySelector('.fis-scena').style.display = ''")
+        self.c.aspetta(f"{titolo} === 'Pausa'", timeout=10)
+        self.c.aspetta("document.querySelector('.fis-t').textContent.replace(/\\u00a0/g, ' ') !== 't = 0 s'", timeout=10)
         self.assertEqual(self.errori(), [])
 
     def test_4_scene_della_fase_2(self):
@@ -1685,24 +1880,24 @@ class DatiMalevoliNellePagine(ConChrome):
         self.c.pompa(1)
 
     def test_chat_link_annidato(self):
-        """[BUG] un link con un altro link tra parentesi diventa un attributo onmouseover (codice al passaggio del mouse)."""
+        """un link con un altro link tra parentesi diventa un attributo onmouseover (codice al passaggio del mouse)."""
         self.apri_chat()
         trovati = self.c.valuta("[...document.querySelectorAll('#drawer a')].flatMap(a => [...a.attributes].filter(x => /^on/i.test(x.name)).map(x => x.name + '=' + x.value))")
         self.assertEqual(trovati, [])
 
     def test_chat_azioni_con_html(self):
-        """[BUG] il «tipo» di un'azione proposta dall'AI entra nella pagina senza escape e viene eseguito all'apertura."""
+        """il «tipo» di un'azione proposta dall'AI entra nella pagina senza escape e viene eseguito all'apertura."""
         self.apri_chat()
         self.assertFalse(self.c.valuta("!!window.__xss_azioni"), "codice eseguito dal blocco azioni")
 
     def test_chat_caratteri_segnaposto(self):
-        """[BUG] un carattere dell'area privata (comune nei testi incollati da PDF) ferma la chat a quel messaggio."""
+        """un carattere dell'area privata (comune nei testi incollati da PDF) ferma la chat a quel messaggio."""
         self.apri_chat()
         self.assertTrue(self.c.valuta("document.querySelector('#drawer').textContent.includes('ULTIMO MESSAGGIO')"),
                         "la chat si è fermata prima dell'ultimo messaggio")
 
     def test_orario_di_un_evento(self):
-        """[BUG] l'orario di un evento (es. da un'azione dell'AI o da un'importazione) entra nella pagina senza escape."""
+        """l'orario di un evento (es. da un'azione dell'AI o da un'importazione) entra nella pagina senza escape."""
         for rotta in ("#/suite", "#/agenda"):
             with self.subTest(rotta):
                 self.vai_a(rotta)
@@ -1722,7 +1917,7 @@ class DatiMalevoliNellePagine(ConChrome):
         self.c.valuta("document.querySelectorAll('.modal-wrap').forEach(m => m.remove())")
 
     def test_link_javascript_negli_eventi(self):
-        """[BUG] un link «javascript:» di un evento resta cliccabile."""
+        """un link «javascript:» di un evento resta cliccabile."""
         for rotta in ("#/suite", "#/agenda"):
             with self.subTest(rotta):
                 self.vai_a(rotta)
@@ -2849,6 +3044,186 @@ class RipassoConIlPin(ConChrome):
         self.assertTrue(self.c.valuta("document.getElementById('lock').hidden"), "il PIN scritto con la tastiera non è arrivato")
 
 
+class BloccoAlRitorno(ConChrome):
+    """S8: con il PIN e il blocco automatico, la pagina nascosta copre il contenuto; al ritorno lo scopre solo se il
+    server conferma la sessione, altrimenti mostra il PIN senza far vedere i dati."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.pin = "".join(random.choice("0123456789") for _ in range(8))
+        cls.s.put("/api/settings", {"name": "Prova", "security": {"autolock_min": 15}})
+        cls.s.post("/api/goals", {"title": "Obiettivo segreto"})
+        cls.s.post("/api/auth/pin", {"new": cls.pin})
+
+    def entra(self):
+        self.c.schermo(*SCHERMI["Mac"])
+        self.c.vai("about:blank")
+        self.c.vai(BASE + "#/suite", pronto=f"(!document.getElementById('lock').hidden && document.querySelector('#lk-pad [data-k]')) || ({PRONTA})", timeout=30)
+        if not self.c.valuta("document.getElementById('lock').hidden"):
+            for cifra in self.pin:
+                self.c.valuta(f"document.querySelector('#lk-pad [data-k=\"{cifra}\"]').click()")
+        self.c.aspetta("document.getElementById('lock').hidden && " + PRONTA, timeout=20)
+        self.c.pompa(0.8)
+
+    def visibilita(self, stato):
+        self.c.valuta(f"""(() => {{ Object.defineProperty(document, 'visibilityState', {{ value: '{stato}', configurable: true }});
+            document.dispatchEvent(new Event('visibilitychange')); }})()""")
+
+    def test_1_coperta_e_scoperta_con_la_sessione_valida(self):
+        self.entra()
+        self.visibilita("hidden")
+        self.assertTrue(self.c.valuta("document.body.classList.contains('ls-velo')"), "nascosta: il contenuto è coperto")
+        self.visibilita("visible")
+        self.c.aspetta("!document.body.classList.contains('ls-velo')", timeout=10)
+        self.assertTrue(self.c.valuta("document.getElementById('lock').hidden"), "sessione valida: niente PIN")
+        self.assertEqual(self.errori(), [])
+
+    def test_2_sessione_scaduta_sul_server_mostra_il_pin(self):
+        self.entra()
+        self.visibilita("hidden")
+        self.s.sql("UPDATE sessions SET last_seen = last_seen - 16*60")
+        self.visibilita("visible")
+        self.c.aspetta("!document.getElementById('lock').hidden", timeout=10)
+        self.c.aspetta("!document.body.classList.contains('ls-velo')", timeout=10)
+        self.assertNotIn("Obiettivo segreto", self.c.valuta("document.getElementById('view')?.innerText || ''"))
+        self.assertTrue(self.c.valuta("document.getElementById('app').hidden"))
+
+
+class FaseQuattroInterfaccia(ConChrome):
+    """Fase 4 della pubblicazione: il ridisegno automatico non cancella quello che scrivi (U4), focus e umore scritti di
+    fila si salvano tutti e due (U6), le categorie rinominate o tolte portano con sé eventi e obiettivi (U10), l'audio del
+    timer si sblocca al primo tocco (U12), il badge degli esami si legge anche con i colori chiari (I10)."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        semina(cls.s)
+        # prima degli script della pagina: il ridisegno «ogni minuto» gira ogni 300 ms e AudioContext conta le creazioni
+        cls.c.chiama("Page.addScriptToEvaluateOnNewDocument", source="""
+          const si = window.setInterval; window.setInterval = (f, t, ...a) => si(f, t === 60000 ? 300 : t, ...a);
+          window.__audio = 0;
+          window.AudioContext = class { constructor() { window.__audio++; this.currentTime = 0; } resume() {} };""")
+
+    def setUp(self):
+        self.apri("Mac", False)
+        self.c.valuta("location.reload()")
+        self.c.pompa(0.5)
+        self.c.aspetta(PRONTA + " && document.querySelector('.wg-grid')", timeout=30)
+        self.c.pompa(0.6)
+        self.errori()
+
+    def tearDown(self):
+        self.c.valuta("document.querySelectorAll('.modal-wrap').forEach(m => m.remove())")
+
+    def test_1_il_ridisegno_non_cancella_un_testo_a_meta(self):
+        """U4: l'attività scritta a metà resta, anche con il cursore su un menu a tendina o fuori dal campo."""
+        self.c.aspetta("document.querySelector('#taskf select[name=course_id]')", timeout=10)
+        self.scrivi("#taskf input[name=title]", "Esercizi sugli integrali tripli")
+        self.c.valuta("document.querySelector('#taskf select[name=course_id]').focus()")
+        self.c.pompa(1.5)                              # almeno quattro ridisegni «del minuto»
+        self.assertEqual(self.c.valuta("document.querySelector('#taskf input[name=title]')?.value"), "Esercizi sugli integrali tripli",
+                         "il menu a tendina in primo piano non protegge il testo")
+        self.c.valuta("document.activeElement.blur()")
+        self.c.pompa(1.5)
+        self.assertEqual(self.c.valuta("document.querySelector('#taskf input[name=title]')?.value"), "Esercizi sugli integrali tripli",
+                         "il testo scritto non basta a tenere ferma la pagina")
+        self.assertEqual(self.errori(), [])
+
+    def test_2_focus_e_umore_di_fila_si_salvano_tutti_e_due(self):
+        """U6: prima il ritardo teneva solo l'ultima modifica."""
+        self.c.aspetta("document.querySelector('#focus') && document.querySelector('[data-mood]')", timeout=10)
+        self.scrivi("#focus", "Ripassare Fubini")
+        self.c.valuta("document.querySelector('[data-mood=\"2\"]').click()")
+        giorno = self.aspetta_api(f"/api/daylog/{OGGI}", lambda d: d.get("mood") == 2)
+        self.assertEqual((giorno["mood"], giorno["focus"]), (2, "Ripassare Fubini"))
+        # e al contrario: prima l'umore, poi il testo
+        self.c.valuta("document.querySelector('[data-mood=\"5\"]').click()")
+        self.scrivi("#focus", "Fare esercizi")
+        giorno = self.aspetta_api(f"/api/daylog/{OGGI}", lambda d: d.get("focus") == "Fare esercizi")
+        self.assertEqual((giorno["mood"], giorno["focus"]), (5, "Fare esercizi"))
+
+    def test_3_categoria_rinominata_e_tolta(self):
+        """U10: gli eventi e gli obiettivi che la usavano la seguono (prima restavano orfani)."""
+        d = self.s.get("/api/bootstrap").json
+        prima = d["settings"]["categories"][0]["name"]
+        ev = self.s.post("/api/events", {"title": "Con categoria", "date": OGGI, "category": prima}).json
+        ob = self.s.post("/api/goals", {"title": "Obiettivo con categoria", "category": prima}).json
+        self.c.valuta("location.reload()")
+        self.c.pompa(0.5)
+        self.c.aspetta(PRONTA, timeout=30)
+        self.clic("[data-act=settings]")
+        self.c.aspetta("document.querySelector('.cat-row [data-cn]')", timeout=10)
+        self.scrivi(".cat-row [data-cn]", "Ateneo")
+        dati = self.aspetta_api("/api/bootstrap", lambda b: any(e["id"] == ev["id"] and e["category"] == "Ateneo" for e in b["events"]))
+        self.assertEqual(next(g for g in dati["goals"] if g["id"] == ob["id"])["category"], "Ateneo")
+        self.assertEqual(dati["settings"]["categories"][0]["name"], "Ateneo")
+        # tolta: chiede conferma e li sposta nella prima categoria rimasta
+        altra = dati["settings"]["categories"][1]["name"]
+        self.c.aspetta("document.querySelector('.cat-row [data-cdel]')", timeout=10)
+        self.clic(".cat-row [data-cdel]")
+        self.c.aspetta("document.querySelector('.modal-wrap [data-ok]')", timeout=10)
+        testo = self.c.valuta("[...document.querySelectorAll('.modal-wrap')].at(-1).textContent")
+        self.assertIn("Ateneo", testo)
+        self.assertIn(altra, testo)
+        self.c.valuta("[...document.querySelectorAll('.modal-wrap [data-ok]')].at(-1).click()")
+        dati = self.aspetta_api("/api/bootstrap", lambda b: any(e["id"] == ev["id"] and e["category"] == altra for e in b["events"]))
+        self.assertEqual(next(g for g in dati["goals"] if g["id"] == ob["id"])["category"], altra)
+        self.assertNotIn("Ateneo", [c["name"] for c in dati["settings"]["categories"]])
+
+    def test_3b_categoria_rinominata_e_tolta_subito(self):
+        """U10: un nome appena cambiato e «Togli» premuto entro mezzo secondo: il salvataggio in attesa non rimette la categoria tolta."""
+        d = self.s.get("/api/bootstrap").json
+        prima = d["settings"]["categories"][0]["name"]
+        ev = self.s.post("/api/events", {"title": "Con categoria", "date": OGGI, "category": prima}).json
+        self.c.valuta("location.reload()")
+        self.c.pompa(0.5)
+        self.c.aspetta(PRONTA, timeout=30)
+        self.clic("[data-act=settings]")
+        self.c.aspetta("document.querySelector('.cat-row [data-cn]')", timeout=10)
+        self.scrivi(".cat-row [data-cn]", "Ateneo")
+        self.clic(".cat-row [data-cdel]")                       # subito, senza aspettare il salvataggio del nome
+        self.c.aspetta("document.querySelector('.modal-wrap [data-ok]')", timeout=10)
+        self.c.valuta("[...document.querySelectorAll('.modal-wrap [data-ok]')].at(-1).click()")
+        altra = d["settings"]["categories"][1]["name"]
+        dati = self.aspetta_api("/api/bootstrap", lambda b: any(e["id"] == ev["id"] and e["category"] == altra for e in b["events"]))
+        self.c.pompa(1.5)                                       # il salvataggio ritardato, se c'è ancora, arriva adesso
+        dati = self.s.get("/api/bootstrap").json
+        nomi = [c["name"] for c in dati["settings"]["categories"]]
+        self.assertNotIn("Ateneo", nomi)
+        self.assertNotIn(prima, nomi)
+        self.assertEqual(next(e for e in dati["events"] if e["id"] == ev["id"])["category"], altra)
+
+    def test_4_l_audio_del_timer_si_sblocca_al_primo_tocco(self):
+        """U12: dopo una ricarica il suono di fine timer era muto finché non premevi Avvia di nuovo."""
+        self.assertEqual(self.c.valuta("window.__audio"), 0)
+        self.c.valuta("document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))")
+        self.assertEqual(self.c.valuta("window.__audio"), 1, "il primo tocco deve preparare l'audio")
+        self.c.valuta("document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))")
+        self.assertEqual(self.c.valuta("window.__audio"), 1, "una volta sola")
+
+    def test_5_badge_degli_esami_leggibile_in_chiaro_e_in_scuro(self):
+        """I10: testo bianco sul badge: almeno 4,5:1 con tutti i colori degli esami (prima i gialli stavano a 2,5:1)."""
+        colori = ["#e0705a", "#7b61ff", "#2a7de1", "#3f9c74", "#e2962f", "#d4508a", "#1f9fb0", "#8a6d3b"]
+        vivi = ["#fa4c2d", "#8879fa", "#2f8bf9", "#1c9e6f", "#c17c19", "#fb3b99", "#1c99a9", "#b48218"]
+        misura = r"""((colori) => {
+          const lum = ([r, g, b]) => { const f = x => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+          const leggi = css => { const c = document.createElement('canvas').getContext('2d'); c.fillStyle = '#000'; c.fillStyle = css; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+          return colori.map(col => {
+            const el = document.createElement('div'); el.className = 'rip-badge'; el.style.setProperty('--c', col); document.body.appendChild(el);
+            const cs = getComputedStyle(el), img = cs.backgroundImage;
+            // la tinta più chiara del badge: la prima del gradiente, oppure il colore di sfondo
+            const m = img.match(/(rgba?\([^)]*\)|color\([^)]*\))/), chiara = leggi(m ? m[1] : cs.backgroundColor);
+            el.remove();
+            return +(1.05 / (lum(chiara) + 0.05)).toFixed(2); }); })"""
+        for scuro, elenco in ((False, vivi), (True, colori)):
+            self.c.tema(scuro)
+            self.c.valuta(f"document.documentElement.dataset.mode = {json.dumps('dark' if scuro else 'light')}")
+            rapporti = self.c.valuta(f"{misura}({json.dumps(elenco)})")
+            self.assertGreaterEqual(min(rapporti), 4.5, f"{'scuro' if scuro else 'chiaro'}: {dict(zip(elenco, rapporti))}")
+        self.c.tema(False)
+
+
 class TelefonoA320(ConChrome):
     """Controllo 2, gruppo D (I8, I9): sul telefono più stretto (320 px, tocco) le zone da toccare delle parti nuove sono
     larghe e alte almeno 32 px (contano anche le aree allargate senza cambiare il disegno) e i campi di testo hanno il
@@ -2978,6 +3353,40 @@ class TelefonoA320(ConChrome):
         self.assertEqual(self.campi_piccoli(".fis-pannello input[type=text], .fis-pannello input:not([type]), .fis-pannello input[type=number], .fis-pannello select, .fis-vel", 2), [])
         self.assertEqual(self.piccoli(".fis-scena .icon-btn", 2), [], "icone della scena")
         self.larghezza_ok()
+
+
+    def test_6_campi_di_tutta_l_app_a_16_px(self):
+        """U8 (fase 4): non solo le parti nuove: nuova attività, modulo dell'evento, impostazioni. Prima erano a 14 px."""
+        self.vai_a("#/suite", attesa=1)
+        self.c.aspetta("document.querySelector('#taskf input[name=title]')", timeout=15)
+        self.assertEqual(self.campi_piccoli("#taskf input[name=title], #taskf input[name=due], #taskf select", 2), [], "nuova attività")
+        self.clic("[data-newev]")
+        self.c.aspetta("document.querySelector('#evf')", timeout=10)
+        self.assertEqual(self.campi_piccoli("#evf input:not([type=checkbox]), #evf select, #evf textarea", 6), [], "modulo dell'evento")
+        self.larghezza_ok()
+        self.c.valuta("document.querySelectorAll('.modal-wrap').forEach(m => m.remove())")
+        self.clic("[data-act=settings]")
+        self.c.aspetta("document.querySelector('.set-nav')", timeout=10)
+        for sezione in ("generale", "sicurezza"):
+            self.clic(f"[data-st={sezione}]")
+            self.c.pompa(0.5)
+            self.assertEqual(self.campi_piccoli(".modal-wrap input:not([type=checkbox]):not([type=color]):not([type=range]), .modal-wrap select, .modal-wrap textarea", 1), [], f"impostazioni {sezione}")
+        self.larghezza_ok()
+
+    def test_7_finestra_che_segue_l_altezza_visibile(self):
+        """U9 (fase 4): le finestre usano 100dvh (con la barra e la tastiera del telefono il pulsante Salva non esce
+        dallo schermo) e restano dentro la zona sicura; il piè non scorre con il corpo."""
+        r = self.c.valuta("""(() => { const out = {};
+          for (const sh of document.styleSheets) for (const rule of sh.cssRules) {
+            if (rule.selectorText === '.modal') out.modal = rule.style.maxHeight;
+            if (rule.cssRules) for (const r2 of rule.cssRules) if (r2.selectorText === '.modal-wrap') out.wrap = r2.style.padding; }
+          return out; })()""")
+        self.assertIn("dvh", r.get("modal", ""), r)
+        self.assertIn("safe-area-inset", r.get("wrap", ""), r)
+        self.clic("[data-act=settings]")
+        self.c.aspetta("document.querySelector('.modal .modal-f, .modal .modal-b')", timeout=10)
+        fine = self.c.valuta("(() => { const m = document.querySelector('.modal'); const b = m.getBoundingClientRect(); return [Math.round(b.bottom), innerHeight]; })()")
+        self.assertLessEqual(fine[0], fine[1], "la finestra esce dallo schermo")
 
 
 class NomeDellApp(ConChrome):

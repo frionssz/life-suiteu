@@ -223,10 +223,16 @@ def clean_card(data, old=None):
                  ("source_ref", 64)):
         if k in data or not old:
             out[k] = _text(data.get(k), n) or None
-    # «[[» e «]]» in un titolo romperebbero i collegamenti scritti [[Titolo]]
-    title = _text(get("title"), 200).replace("[[", "[").replace("]]", "]")
+    # M11: «[» e «]» in un titolo romperebbero i collegamenti scritti [[Titolo]] (il collegamento non si chiude): nei titoli
+    # nuovi o cambiati diventano parentesi tonde e gli spazi doppi uno solo. I titoli che esistono già non si riscrivono:
+    # i collegamenti li trovano lo stesso (`resolve` confronta con `_key`)
+    nuovo_titolo = bool(not old or ("title" in data and _text(data.get("title"), 200) != (old.get("title") or "")))
+    title = _text(get("title"), 200)
     if not title and kind == "domanda":
-        title = _plain(get("front"))[:120].replace("[[", "[").replace("]]", "]")
+        title = _plain(get("front"))[:120]
+        nuovo_titolo = True
+    if nuovo_titolo:
+        title = re.sub(r"\s+", " ", title.replace("[", "(").replace("]", ")")).strip()
     if not title:
         raise ValueError("Dai un titolo alla scheda")
     out["title"] = title
@@ -610,7 +616,14 @@ def resolve(title, course_id=None):
         return None
     r = db.conn().execute("SELECT id, course_id, title FROM cards WHERE title = ? COLLATE NOCASE "
                           "ORDER BY (course_id = ?) DESC, created_at, id LIMIT 1", (t, course_id or "")).fetchone()
-    return dict(r) if r else None
+    if r:
+        return dict(r)
+    # M11: SQLite non confronta le maiuscole accentate (È ≠ è) e non toglie gli spazi doppi: se non c'è una corrispondenza
+    # diretta si confrontano i titoli con `_key`, come fa la pagina
+    k = _key(t)
+    trovate = [dict(x) for x in db.conn().execute("SELECT id, course_id, title FROM cards ORDER BY created_at, id")
+               if _key(x["title"]) == k]
+    return next((x for x in trovate if x["course_id"] == (course_id or "")), trovate[0] if trovate else None)
 
 
 def _like(s):
@@ -639,17 +652,22 @@ def sync_mentions(*titles):
     ids = set()
     ts = [re.sub(r"\s+", " ", str(t or "")).strip() for t in titles]
     ts = [t for t in dict.fromkeys(ts) if t]
-    if len(ts) > 20:
-        chiavi = {_key(t) for t in ts}
+    chiavi = {_key(t) for t in ts}
+    if len(ts) > 20 or any(not t.isascii() for t in ts):
+        # tanti titoli, o lettere accentate (il LIKE di SQLite non confronta È con è): si leggono le schede con [[ e si
+        # confrontano con `_key`
         q = " OR ".join(f"{f} LIKE '%[[%'" for f in TEXT_FIELDS)
         for r in db.conn().execute(f"SELECT id, {','.join(TEXT_FIELDS)} FROM cards WHERE {q}"):
             if chiavi & {_key(x) for x in wiki_titles(dict(r))}:
                 ids.add(r["id"])
     else:
         for t in ts:
-            like = _like("[[" + t + "]]")
+            # gli spazi del titolo valgono «qualsiasi spazio» (il testo può averne due), poi si controlla con `_key`
+            like = "%[[%" + "%".join(_like(w)[1:-1] for w in t.split()) + "%]]%"
             q = " OR ".join(f"{f} LIKE ? ESCAPE '\\'" for f in TEXT_FIELDS)
-            ids |= {r[0] for r in db.conn().execute(f"SELECT id FROM cards WHERE {q}", [like] * len(TEXT_FIELDS))}
+            for r in db.conn().execute(f"SELECT id, {','.join(TEXT_FIELDS)} FROM cards WHERE {q}", [like] * len(TEXT_FIELDS)):
+                if chiavi & {_key(x) for x in wiki_titles(dict(r))}:
+                    ids.add(r["id"])
     for i in ids:
         sync_links(i)
 

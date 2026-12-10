@@ -1,6 +1,6 @@
 """coderun.py: controlli dei file, limiti, passacarte dell'input di Python, esecuzioni C vere nella sandbox
 (programma normale, errore di compilazione, programma che aspetta input, limiti di tempo, CPU, output, Ferma)."""
-import glob, os, subprocess, tempfile, threading, time, unittest
+import glob, os, subprocess, sys, tempfile, threading, time, unittest
 
 import aiuti
 import coderun
@@ -49,26 +49,51 @@ class Controlli(unittest.TestCase):
 
 class InputDiPython(unittest.TestCase):
     def test_passacarte(self):
-        rid = "prova-input-0001"
+        rid = coderun.stdin_open()
         coderun.stdin_send(rid, {"t": "line", "s": "prima"})
         coderun.stdin_send(rid, {"t": "line", "s": "x" * 100000})
         coderun.stdin_send(rid, {"t": "eof"})
         self.assertEqual(coderun.stdin_wait(rid), {"t": "line", "s": "prima"})
         self.assertEqual(len(coderun.stdin_wait(rid)["s"]), coderun.MAX_LINE)
         self.assertEqual(coderun.stdin_wait(rid), {"t": "eof"})
-        coderun.stdin_send(rid, {"t": "end"})
         vecchio, coderun.POLL = coderun.POLL, 0.2
         try:
-            self.assertEqual(coderun.stdin_wait("prova-input-0002"), {"t": "again"})
+            self.assertEqual(coderun.stdin_wait(rid), {"t": "again"})
         finally:
             coderun.POLL = vecchio
+        coderun.stdin_send(rid, {"t": "end"})
+        self.assertEqual(coderun.stdin_wait(rid), {"t": "eof"}, "canale chiuso: fine dell'input")
 
     def test_id_e_comandi_non_validi(self):
         for rid in ("corto", "../../../etc", "a" * 65, "", None):
             with self.assertRaises(ValueError):
                 coderun.stdin_send(rid, {"t": "line"})
         with self.assertRaises(ValueError):
-            coderun.stdin_send("prova-input-0003", {"t": "rm -rf"})
+            coderun.stdin_send(coderun.stdin_open(), {"t": "rm -rf"})
+
+    def test_canale_solo_se_aperto_dalla_pagina(self):
+        """L1: l'id lo sceglie il server (segreto, casuale); un id inventato non apre niente e non legge niente."""
+        a, b = coderun.stdin_open(), coderun.stdin_open()
+        self.assertNotEqual(a, b)
+        self.assertRegex(a, coderun.RUN_ID)
+        with self.assertRaises(LookupError):
+            coderun.stdin_send("inventato-dal-programma-01", {"t": "line", "s": "x"})
+        self.assertEqual(coderun.stdin_wait("inventato-dal-programma-01"), {"t": "eof"})
+        self.assertNotIn("inventato-dal-programma-01", coderun._canali)
+
+    def test_limiti_di_canali_e_righe(self):
+        """B7: al massimo MAX_CANALI canali (si chiude il più vecchio) e MAX_CODA righe in attesa per canale."""
+        ids = [coderun.stdin_open() for _ in range(coderun.MAX_CANALI + 5)]
+        self.assertLessEqual(len(coderun._canali), coderun.MAX_CANALI)
+        self.assertNotIn(ids[0], coderun._canali, "il canale più vecchio è stato chiuso")
+        self.assertIn(ids[-1], coderun._canali)
+        rid = ids[-1]
+        for i in range(coderun.MAX_CODA):
+            coderun.stdin_send(rid, {"t": "line", "s": str(i)})
+        with self.assertRaises(ValueError):
+            coderun.stdin_send(rid, {"t": "line", "s": "una di troppo"})
+        for r in ids:
+            coderun.stdin_send(r, {"t": "end"})
 
 
 COMP = coderun.rileva().get("c")
@@ -196,7 +221,7 @@ int main(void){{
         self.assertEqual(glob.glob(os.path.join(os.path.realpath(tempfile.gettempdir()), coderun.PREFISSO + "*")), [])
 
     def test_nessun_processo_resta_acceso(self):
-        """[BUG] un programma che si stacca (fork + setsid + exec) resta acceso dopo la fine e dopo Ferma."""
+        """un programma che si stacca (fork + setsid + exec) resta acceso dopo la fine e dopo Ferma."""
         src = ('#include <unistd.h>\nint main(void){ if (!fork()) { setsid(); if (!fork()) '
                'execl("/bin/sleep", "sleep", "47.123", (char*)0); _exit(0); } sleep(1); return 0; }')
         try:
@@ -238,6 +263,49 @@ int main(void){{
         self.assertIn("open negato", out)
 
     @unittest.skipUnless(coderun.sandbox_ok(), "senza sandbox di macOS")
+    def test_cpu_dei_figli_conta(self):
+        """L12: il limite di CPU vale per tutti i processi della corsa insieme. Quattro figli che calcolano: prima
+        ognuno aveva il suo limite (e il server guardava solo il primo processo), quindi giravano per 4 volte il tempo."""
+        # il processo principale aspetta e basta: calcolano solo i figli (prima il server non li vedeva)
+        src = ('#include <unistd.h>\n#include <sys/wait.h>\nint main(void){ for (int i = 0; i < 4; i++) if (!fork()) {'
+               ' volatile unsigned long x = 0; for (;;) x++; } while (wait(0) > 0) ; return 0; }')
+        t0 = time.monotonic()
+        e = uscita(esegui(src, lim={"cpu_s": 2}))
+        self.assertEqual(e["motivo"], "cpu")
+        self.assertLess(time.monotonic() - t0, 6, "fermato quando la CPU di tutti insieme supera il limite")
+
+    def test_cartella_temporanea_con_un_tetto(self):
+        """L12: tanti file piccoli (sotto il limite per file) non riempiono il disco: oltre MAX_TMP_FILE file il
+        programma si ferma con «disco»."""
+        src = ('#include <stdio.h>\n#include <unistd.h>\nint main(void){ char n[32]; for (int i = 0; i < 100000; i++) {'
+               ' snprintf(n, sizeof n, "f%d.txt", i); FILE *f = fopen(n, "w"); if (f) { fputs("x", f); fclose(f); }'
+               ' if (i % 500 == 0) usleep(200000); } return 0; }')
+        e = uscita(esegui(src))
+        self.assertEqual(e["motivo"], "disco")
+
+    def test_output_contato_anche_se_la_pagina_e_lenta(self):
+        """L11: se la pagina legge piano, il server non accumula l'output in memoria (coda limitata) e il limite
+        dell'output scatta lo stesso."""
+        src = '#include <stdio.h>\nint main(void){ for (;;) fputs("0123456789012345678901234567890123456789\\n", stdout); }'
+        massimo = [0]
+
+        def durante(o, ev):
+            if o["t"] == "out":
+                time.sleep(0.002)   # una pagina lenta
+            massimo[0] = max(massimo[0], sum(len(x.get("s", "")) for x in ev if x["t"] == "out"))
+        e = uscita(esegui(src, lim={"out_mb": 1}, durante=durante))
+        self.assertEqual(e["motivo"], "output")
+
+    def test_output_del_compilatore_con_un_tetto(self):
+        """L11: un errore ripetuto migliaia di volte non manda alla pagina megabyte di messaggi."""
+        src = "int main(void){\n" + "  x0 = 1;\n" * 40000 + "}\n"
+        ev = esegui(src)
+        cc = testo(ev, "cc")
+        self.assertLess(len(cc.encode()), coderun.MAX_CC + 200_000)
+        self.assertEqual(uscita(ev)["motivo"], "compilazione")
+
+
+
     def test_modalita_studio_dice_ancora_la_riga(self):
         """L4: con gli altri programmi bloccati, gli errori della modalità studio indicano ancora file e riga."""
         if not (coderun.rileva().get("c") or {}).get("sanitizer"):
@@ -249,3 +317,28 @@ int main(void){{
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PulisciOrfani(unittest.TestCase):
+    """B7: all'avvio si chiudono solo i programmi rimasti da prima (eseguibile in una cartella del laboratorio di questa
+    porta, partiti prima del server), non un processo qualsiasi con quel testo nella riga di comando."""
+
+    def test_non_tocca_chi_ha_solo_il_nome_nella_riga_di_comando(self):
+        base = os.path.join(os.path.realpath(tempfile.gettempdir()), coderun.PREFISSO + "finto")
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", base])
+        try:
+            time.sleep(0.3)
+            vecchio, coderun.AVVIO = coderun.AVVIO, time.time() + 3600   # anche «partito prima del server»
+            try:
+                coderun.pulisci_orfani()
+            finally:
+                coderun.AVVIO = vecchio
+            self.assertIsNone(p.poll(), "un processo che non esegue un file del laboratorio è stato chiuso")
+        finally:
+            p.kill()
+            p.wait()
+
+    def test_secondi_di_vita(self):
+        self.assertEqual(coderun._secondi_di_vita("01:02"), 62)
+        self.assertEqual(coderun._secondi_di_vita("03:01:02"), 3 * 3600 + 62)
+        self.assertEqual(coderun._secondi_di_vita("2-03:01:02"), 2 * 86400 + 3 * 3600 + 62)

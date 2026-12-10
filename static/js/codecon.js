@@ -6,6 +6,7 @@
 import { esc, I } from './util.js';
 
 const MAX_RIGHE = 6000;   // oltre, le righe più vecchie lasciano il posto alle nuove
+const MAX_RIGA_COLLEGAMENTI = 2000;   // una riga più lunga non si cerca: le espressioni regolari rallentano (L5)
 
 // dove punta una riga della console: { file, riga, col, da, a } (da/a = la parte da rendere cliccabile) oppure null
 const PATTERN = [
@@ -23,6 +24,7 @@ const PATTERN = [
 const base = p => p.split(/[\\/]/).pop();
 
 export function trovaPosto(testo, files, principale) {
+  if (testo.length > MAX_RIGA_COLLEGAMENTI) return null;
   for (const [re, f] of PATTERN) {
     const m = re.exec(testo);
     if (!m) continue;

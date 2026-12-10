@@ -1,6 +1,6 @@
 // ============ form: eventi, obiettivi, corsi ============
 import { S, db, catColor, courseColor, shownColor } from './store.js';
-import { $, $$, esc, safeUrl, I, modal, toast, today, confirmBox, toMin, parse, GIORNI, MESI, guardForm, unaVolta } from './util.js';
+import { $, $$, esc, safeUrl, I, modal, toast, today, confirmBox, toMin, parse, GIORNI, MESI, guardForm, unaVolta, sicuro } from './util.js';
 import { linkKind, hostOf, cpill, prio } from './components.js';
 import { labFormHTML, bindLabForm, labFormValue } from './lab.js';
 import { molFormHTML, bindMolForm, molFormValue } from './mollab.js';
@@ -17,6 +17,12 @@ function linkRow(l = {}) {
   return `<div class="row lrow">${linkIcon(l)}<input class="in grow" data-lt placeholder="Titolo (es. Aula virtuale Meet, Slide PDF)" value="${esc(l.title || '')}" style="flex:1">
     <input class="in grow" data-lu placeholder="https://…" value="${esc(l.url || '')}" style="flex:2">
     <button type="button" class="x-btn" data-rmlink title="Rimuovi">${I.x}</button></div>`;
+}
+
+// U13 · la fine proposta è un'ora dopo l'inizio, ma non oltre le 23:59 (prima 23:30 dava «23:30 → 23:30»)
+export function fineSuggerita(inizio) {
+  const t = toMin(inizio) + 60, tagliata = t > 23 * 60 + 59, m = tagliata ? 23 * 60 + 59 : t;
+  return { fine: `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`, tagliata };
 }
 
 export function eventForm(ev = null, preset = {}) {
@@ -48,7 +54,9 @@ export function eventForm(ev = null, preset = {}) {
   f.all_day.onchange = syncAllDay; syncAllDay();
   f.start.onchange = () => {
     if (f.start.value && (!f.end.value || toMin(f.end.value) <= toMin(f.start.value))) {
-      const t = toMin(f.start.value) + 60; f.end.value = `${String(Math.min(23, Math.floor(t / 60))).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+      const { fine, tagliata } = fineSuggerita(f.start.value);
+      f.end.value = fine;
+      if (tagliata) toast('Un evento non passa la mezzanotte: la fine è alle 23:59. Per uno a cavallo di due giorni creane due', '', { ms: 5000 });
     }
   };
   $('#addlink', m.el).onclick = () => { $('#lrows', m.el).insertAdjacentHTML('beforeend', linkRow()); $$('#lrows [data-lu]', m.el).pop().focus(); };
@@ -69,7 +77,7 @@ export function eventForm(ev = null, preset = {}) {
   const save = unaVolta(async () => {
     if (!f.reportValidity()) return;
     const data = collect();
-    if (data.start && data.end && toMin(data.end) < toMin(data.start)) return toast('La fine è prima dell\'inizio', 'err');
+    if (data.start && data.end && toMin(data.end) < toMin(data.start)) return toast('La fine è prima dell\'inizio: un evento non passa la mezzanotte (fine al massimo 23:59). Per uno a cavallo di due giorni creane due', 'err', { ms: 5000 });
     try {
       if (isEdit) await db.set('events', ev.id, data); else await db.add('events', data);
       m.close(); toast(isEdit ? 'Evento aggiornato' : 'Evento creato ✓');
@@ -78,9 +86,9 @@ export function eventForm(ev = null, preset = {}) {
   f.addEventListener('submit', x => { x.preventDefault(); save(); });
   $('[data-save]', m.el).onclick = save;
   if (isEdit) {
-    $('[data-del]', m.el).onclick = async () => {
+    $('[data-del]', m.el).onclick = sicuro(async () => {
       await db.del('events', ev.id, { label: 'Evento eliminato' }); m.close();
-    };
+    });
     $('[data-dup]', m.el).onclick = unaVolta(async () => { const d = collect(); await db.add('events', { ...d, title: d.title + ' (copia)' }); m.close(); toast('Evento duplicato'); }, $('[data-dup]', m.el));
   }
   guardForm(m);
@@ -113,9 +121,9 @@ export function eventView(ev) {
     footer: `<button class="btn danger left" data-del title="Sposta nel cestino">${I.trash}</button><button class="btn ghost" data-edit>${I.edit} Modifica</button>
       <button class="btn ${ev.done ? 'ghost' : 'accent'}" data-done>${ev.done ? 'Segna come da fare' : `${I.check} Segna come fatto`}</button>`,
   });
-  $('[data-done]', m.el).onclick = async () => { await db.set('events', ev.id, { done: !ev.done }); m.close(); toast(ev.done ? 'Evento rimesso tra quelli da fare' : 'Fatto ✓ · spostato nei completati'); };
+  $('[data-done]', m.el).onclick = sicuro(async () => { await db.set('events', ev.id, { done: !ev.done }); m.close(); toast(ev.done ? 'Evento rimesso tra quelli da fare' : 'Fatto ✓ · spostato nei completati'); });
   $('[data-edit]', m.el).onclick = () => { m.close(); eventForm(S.events.find(x => x.id === ev.id)); };
-  $('[data-del]', m.el).onclick = async () => { m.close(); await db.del('events', ev.id, { label: 'Evento eliminato' }); };
+  $('[data-del]', m.el).onclick = sicuro(async () => { m.close(); await db.del('events', ev.id, { label: 'Evento eliminato' }); });
   return m;
 }
 
@@ -144,9 +152,9 @@ export function goalForm(g = null) {
   }, $('[data-save]', m.el));
   f.addEventListener('submit', x => { x.preventDefault(); save(); });
   $('[data-save]', m.el).onclick = save;
-  if (isEdit) $('[data-del]', m.el).onclick = async () => {
+  if (isEdit) $('[data-del]', m.el).onclick = sicuro(async () => {
     await db.del('goals', g.id, { label: 'Obiettivo eliminato' }); m.close();
-  };
+  });
   guardForm(m);
 }
 
@@ -198,10 +206,10 @@ export function courseForm(c = null, onSaved) {
   }, $('[data-save]', m.el));
   f.addEventListener('submit', x => { x.preventDefault(); save(); });
   $('[data-save]', m.el).onclick = save;
-  if (isEdit) $('[data-del]', m.el).onclick = async () => {
+  if (isEdit) $('[data-del]', m.el).onclick = sicuro(async () => {
     if (!await confirmBox(`Eliminare <b>${esc(c.name)}</b>? Finirà nel cestino insieme ai suoi argomenti, materiali, link, mappe e alla conversazione con il tutor. Potrai ripristinarlo da Impostazioni → Dati e backup.`, { ok: 'Sposta nel cestino' })) return;
     await db.del('courses', c.id, { label: 'Esame eliminato' }); m.close(); location.hash = '#/studio';
-  };
+  });
   guardForm(m);
 }
 

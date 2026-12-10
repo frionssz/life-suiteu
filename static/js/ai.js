@@ -1,11 +1,12 @@
 // ============ AI: chat riutilizzabile + pannello assistente ============
 import { S, api, db, changed, onChange, saveSettings, convAperte } from './store.js';
 import { $, esc, I, md, toast, today, fmtShort, debounce, modal, confirmBox } from './util.js';
-import { hydrate } from './visual.js';
+import { hydrate, releasePlots } from './visual.js';
 import { splitDoc, docHTML, makePdf, fillDocRead } from './dispensa.js';
 import { MAX_ALLEGATI, prepara, carica, anteprimeHTML, allegatiMsgHTML, apriAllegato, salvaNeiMateriali } from './allegati.js';
 
 export const PROVIDER_LABEL = { claude_code: 'Claude Code · piano Pro', anthropic: 'API Anthropic', ollama: 'Ollama (locale)', gemini: 'Google Gemini' };
+const RIDISEGNO_MS = 100;   // la risposta in arrivo si ridisegna al massimo ogni tanto (A8)
 const ACT_RE = /```azioni\s*([\s\S]*?)```/;
 
 // le azioni proposte dall'AI vengono controllate prima di mostrarle: solo i quattro tipi conosciuti, titolo di testo,
@@ -508,6 +509,7 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
     sel.addEventListener('click', () => { const t = sel._txt, raw = sel._msg?._raw || ''; hide(); getSelection()?.removeAllRanges(); saveCard({ text: t, context: raw }); });
   }
   const renderAll = () => {
+    releasePlots(box);
     box.innerHTML = '';
     if (!history.length && empty) box.innerHTML = `<div class="empty">${empty}</div>`;
     history.forEach(h => bubble(h.role, h.content, '', h.model, h.attachments, h.thinking));
@@ -604,7 +606,7 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
     const scelta = opts.model || (task && pick[task]) || modello; if (task) delete pick[task];
     aggiornaMenu();
     let usato = '';
-    if (!history.length) box.innerHTML = '';
+    if (!history.length) { releasePlots(box); box.innerHTML = ''; }
     history.push({ role: 'user', content: text, attachments: caricati }); bubble('user', text, '', '', caricati);
     const out = bubble('assistant', ''); out.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>'; scrollEnd();
     let acc = '', fine = false, rifai = null, pensato = '', avviso = '';
@@ -614,10 +616,26 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
       const h = acc ? assistantHTML(acc, { live: true, courseId }).html : '';
       out.innerHTML = think(!acc) + (h || '<span class="typing"><i></i><i></i><i></i></span>' + avviso);
     };
+    // A8: a ogni pezzetto di risposta si rifacevano markdown e formule dell'intero testo (centinaia di volte in una risposta
+    // lunga). Ora al massimo ogni 100 ms; quello che manca lo disegna il timer, e il disegno finale (a risposta finita o
+    // interrotta) è sempre quello completo: prima di farlo si annulla il timer, così non può sovrascriverlo
+    let ultimoDisegno = 0, timerDisegno = 0;
+    const disegnaSpesso = () => {
+      timerDisegno = 0;
+      const near = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+      ultimoDisegno = performance.now(); disegnaLive(); if (near) scrollEnd();
+    };
+    const richiediDisegno = () => {
+      if (timerDisegno) return;
+      const attesa = ultimoDisegno + RIDISEGNO_MS - performance.now();
+      if (attesa <= 0) disegnaSpesso(); else timerDisegno = setTimeout(disegnaSpesso, attesa);
+    };
+    const fermaDisegno = () => { clearTimeout(timerDisegno); timerDisegno = 0; };
     // la risposta arrivata solo in parte (errore dell'AI a metà, connessione caduta): si vede quello che c'è, con una nota.
     // Se era Claude a non essere più disponibile, «Rifai con il modello locale» rimanda la stessa domanda al modello di riserva
     const domanda = text;
     const parziale = nota => {
+      fermaDisegno();
       const d = assistantHTML(acc, { courseId });
       out.innerHTML = think(false) + d.html + `<div class="note msg-cut" style="margin-top:8px">⚠️ ${esc(nota)}${rifai ? `<div><button type="button" class="btn ghost sm" data-rifai>Rifai con ${esc(rifai.label)}</button></div>` : ''}</div>`;
       const rf = rifai, b = out.querySelector('[data-rifai]');
@@ -645,7 +663,7 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
           const ev = JSON.parse(line);
           if (ev.t === 'delta' || ev.t === 'thinking') {
             if (ev.t === 'delta') acc += ev.text; else pensato += ev.text;
-            const near = box.scrollHeight - box.scrollTop - box.clientHeight < 80; disegnaLive(); if (near) scrollEnd();
+            richiediDisegno();
           }
           if (ev.model) usato = ev.model;
           if (ev.t === 'riserva' && !acc) { avviso = `<div class="msg-model riserva">${esc(ev.model)}</div>`; disegnaLive(); }
@@ -655,6 +673,7 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
       }
       // finita senza «done»: la connessione si è chiusa prima della fine (server riavviato, rete caduta)
       if (!fine) { if (acc.trim()) parziale('Risposta interrotta: la connessione si è chiusa prima della fine. Puoi chiedere al tutor di continuare.'); else throw new Error('Risposta interrotta: la connessione si è chiusa prima della fine'); return; }
+      fermaDisegno();
       const done = assistantHTML(acc, { courseId, fresh: true });
       out.innerHTML = think(false) + done.html; out._actions = done.actions; out._doc = done.doc; if (done.actions.some(a => a.type === 'event')) controllaAzioni(out);
       hydrate(out, { courseId }); tools(out, acc); etichetta(out, usato);
@@ -663,9 +682,10 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
       // la dispensa appena scritta (e chiusa: arrivata tutta) diventa subito un PDF tra i materiali dell'esame
       if (done.doc && done.doc.closed && courseId && out.querySelector('.doc-card[data-state="making"]')) makePdf(out, courseId);
     } catch (err) {
+      fermaDisegno();
       if (acc.trim()) parziale(`Risposta interrotta: ${err.message}`);
       else { out.classList.add('err'); out.textContent = err.message; }
-    } finally { busy = false; scrollEnd(); }
+    } finally { fermaDisegno(); busy = false; scrollEnd(); }
   }
 
   form.addEventListener('submit', e => { e.preventDefault(); send(ta.value); });

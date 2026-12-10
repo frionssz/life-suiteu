@@ -16,9 +16,22 @@ export const changed = (what) => listeners.forEach(fn => fn(what));
 let lockHandler = () => {};
 export const setLockHandler = fn => { lockHandler = fn; };
 
+// S8: una richiesta partita quando non tocchi niente da 30 secondi (gli aggiornamenti automatici: i dati ogni 3 minuti,
+// il meteo, la borsa) porta X-LS-Auto e non tiene viva la sessione sul server: il blocco automatico vale anche lì.
+// Quello che fai tu (un clic, un tasto) parte sempre subito dopo un gesto e rinnova la sessione come prima
+let ultimoGesto = Date.now();
+['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(ev => addEventListener(ev, () => { ultimoGesto = Date.now(); }, { passive: true, capture: true }));
+export const AUTO_DOPO = 30000;
+export const richiestaAutomatica = () => Date.now() - ultimoGesto > AUTO_DOPO;
+
 export const MSG_OFFLINE = 'Non riesco a collegarmi alla Life SuiteU: controlla che sia accesa e riprova';
+// quante scritture (richieste che non siano GET) ha fatto la pagina: chi tiene una copia di un elenco del server la riscarica
+// solo se è cambiato qualcosa (I14)
+export const scritture = { n: 0 };
 export async function api(path, { method = 'GET', body, raw, headers = {} } = {}) {
+  if (method !== 'GET') scritture.n++;
   const opt = { method, headers: { ...headers }, credentials: 'same-origin' };
+  if (richiestaAutomatica()) opt.headers['X-LS-Auto'] = '1';
   if (raw !== undefined) opt.body = raw;
   else if (body !== undefined) { opt.body = JSON.stringify(body); opt.headers['Content-Type'] = 'application/json'; }
   let r;

@@ -266,7 +266,7 @@ class Collegamenti(unittest.TestCase):
         self.assertEqual([x["title"] for x in cand], ["Serie di Fourier"])
 
     def test_titolo_senza_doppie_parentesi(self):
-        self.assertEqual(self.nuova("Insieme [[a,b]]")["title"], "Insieme [a,b]")
+        self.assertEqual(self.nuova("Insieme [[a,b]]")["title"], "Insieme ((a,b))")      # M11: «[» e «]» diventano parentesi tonde
 
     def test_mappa_salvata_come_schede_si_collega(self):
         made, _ = memoria.create_batch(self.a["id"], [{"title": "Integrali"}, {"title": "Fubini", "content": "Fa parte di [[Integrali]]."}])
@@ -325,7 +325,7 @@ class ConteggiEDate(unittest.TestCase):
         self.assertEqual(memoria.stats()["serie"]["giorni"], 2)
 
     def test_annulla_nella_notte_del_cambio_d_ora(self):
-        """[BUG] il 25 ottobre l'ora 2-3 si ripete: un voto delle 2:10 (dopo il cambio) sembra più vecchio di quello delle
+        """il 25 ottobre l'ora 2-3 si ripete: un voto delle 2:10 (dopo il cambio) sembra più vecchio di quello delle
         2:50 (prima) e «Annulla» rifiuta l'ultimo voto vero (o ne annulla uno più vecchio, rovinando la scheda)."""
         from unittest import mock
         s = self.scheda("Ora legale")
@@ -402,7 +402,7 @@ class CestinoDelleSchede(unittest.TestCase):
         self.assertEqual(db.list_trash(), [])
 
     def test_titolo_doppio_dopo_l_eliminazione(self):
-        """[BUG] due schede «Foo» (Analisi e Fisica) e Z con [[Foo]]: eliminata quella di Analisi, Z non si collega
+        """due schede «Foo» (Analisi e Fisica) e Z con [[Foo]]: eliminata quella di Analisi, Z non si collega
         all'altra finché non la risalvi (collegate da e grafo di quella di Fisica restano senza Z)."""
         A, B = self.nuova("Foo"), self.nuova("Foo", corso=self.f)
         Z = self.nuova("Z", content="vedi [[Foo]]")
@@ -437,7 +437,7 @@ class CestinoDelleSchede(unittest.TestCase):
         self.assertTrue(os.path.isfile(db.mem_path(rel)))
 
     def test_immagine_importata_che_punta_a_un_altra_scheda(self):
-        """[BUG] una scheda importata («Unisci») può indicare il file dell'immagine di un'altra scheda: eliminandola, il
+        """una scheda importata («Unisci») può indicare il file dell'immagine di un'altra scheda: eliminandola, il
         file dell'altra va nel cestino e l'altra resta senza immagine."""
         x = self.nuova("Mia")
         PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
@@ -487,6 +487,47 @@ class MolteSchede(unittest.TestCase):
         self.tempo("collegamenti", lambda: memoria.links_of("s00000"))
         self.tempo("nuova scheda (cerca chi la cita)", lambda: memoria.create_card({"course_id": cid, "title": "Nuova tra tante"}), 0.5)
         self.tempo("rinomina", lambda: memoria.update_card("s00001", {"title": "Rinominata"}), 0.5)
+
+
+
+class TitoliEMaiuscole(unittest.TestCase):
+    """M11 (fase 4): i [[collegamenti]] trovano i titoli con maiuscole accentate e spazi doppi (SQLite confronta solo le
+    maiuscole ASCII); i titoli nuovi non hanno «[» «]» (non chiuderebbero il collegamento) e i vecchi non si riscrivono."""
+
+    def setUp(self):
+        aiuti.db_nuovo("titoli-m11")
+        self.a = db.insert("courses", {"name": "Analisi"})
+
+    def nuova(self, titolo, **kw):
+        return memoria.create_card({"course_id": self.a["id"], "title": titolo, **kw})
+
+    def test_maiuscola_accentata_e_spazi_doppi(self):
+        k = self.nuova("Energia")
+        db.update("cards", k["id"], {"title": "È la  legge di Ohm"})           # un titolo di prima: spazi doppi e «È»
+        cit = self.nuova("Circuiti", content="Vedi [[è la legge di ohm]].")
+        self.assertEqual([x["title"] for x in memoria.links_of(cit["id"])["uscenti"]], ["È la  legge di Ohm"])
+        self.assertEqual(memoria.links_of(cit["id"])["wiki"], {"è la legge di ohm": k["id"]})
+
+    def test_la_scheda_nuova_chiude_il_collegamento_con_la_maiuscola_accentata(self):
+        cit = self.nuova("Citante", content="Vedi [[Èlettrico]] e [[Legge   di Gauss]].")
+        self.assertEqual(memoria.links_of(cit["id"])["uscenti"], [])
+        self.nuova("èlettrico")
+        self.nuova("Legge di Gauss")
+        self.assertEqual(sorted(x["title"] for x in memoria.links_of(cit["id"])["uscenti"]), ["Legge di Gauss", "èlettrico"])
+
+    def test_titoli_nuovi_senza_parentesi_quadre_e_spazi_singoli(self):
+        k = self.nuova("Vettori [R3]   e [[basi]]")
+        self.assertEqual(k["title"], "Vettori (R3) e ((basi))")
+        cit = self.nuova("Cita", content="[[Vettori (R3) e ((basi))]]")
+        self.assertEqual([x["title"] for x in memoria.links_of(cit["id"])["uscenti"]], ["Vettori (R3) e ((basi))"])
+
+    def test_un_titolo_che_esiste_gia_non_si_riscrive(self):
+        k = self.nuova("Provvisorio")
+        db.update("cards", k["id"], {"title": "Vecchio [x]  titolo"})
+        memoria.update_card(k["id"], {"essence": "una frase"})                  # il titolo non cambia
+        self.assertEqual(db.get_row("cards", k["id"])["title"], "Vecchio [x]  titolo")
+        memoria.update_card(k["id"], {"title": "Nuovo [y]"})                    # cambiato a mano: pulito
+        self.assertEqual(db.get_row("cards", k["id"])["title"], "Nuovo (y)")
 
 
 if __name__ == "__main__":

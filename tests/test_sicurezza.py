@@ -12,12 +12,13 @@ import aiuti
 from aiuti import PORTA, leggi_sse
 
 IP = aiuti.ip_lan()
+COOKIE = f"ls_session_{PORTA}"   # il nome del cookie contiene la porta (S4)
 EVIL = {"Origin": "https://sito-qualsiasi.example", "Sec-Fetch-Site": "cross-site", "Content-Type": "text/plain;charset=UTF-8"}
 
 
 def biscotto(r):
     v = r.h("Set-Cookie") or ""
-    return v.split(";")[0] if v.startswith("ls_session=") and "Max-Age=0" not in v else None
+    return v.split(";")[0] if v.startswith(f"{COOKIE}=") and "Max-Age=0" not in v else None
 
 
 def nuovo_pin():
@@ -83,7 +84,7 @@ class DallaReteConPin(ConServer):
     def test_senza_sessione_bloccata(self):
         self.assertEqual(self.s.get("/api/bootstrap", via=IP).stato, 401)
         self.assertEqual(self.s.get("/api/bootstrap").stato, 401)          # con il PIN serve anche dal Mac
-        self.assertEqual(self.s.get("/api/bootstrap", via=IP, cookie="ls_session=inventato").stato, 401)
+        self.assertEqual(self.s.get("/api/bootstrap", via=IP, cookie=f"{COOKIE}=inventato").stato, 401)
 
     def test_pin_sbagliato_e_giusto(self):
         self.assertEqual(self.s.post("/api/auth/unlock", {"pin": "1"}, via=IP).stato, 403)
@@ -108,6 +109,31 @@ class DallaReteConPin(ConServer):
         self.assertEqual(self.s.post("/api/auth/pin", {"current": self.pin, "new": "12"}, via=IP, cookie=c).stato, 400)
         self.assertTrue(self.s.get("/api/auth/status").json["pin_set"])
 
+    def test_togliere_il_pin_solo_dal_mac(self):
+        """U11: dalla rete il PIN non si toglie (ci si chiuderebbe fuori da soli), anche con quello giusto."""
+        c = self.entra()
+        r = self.s.post("/api/auth/pin", {"current": self.pin, "new": ""}, via=IP, cookie=c)
+        self.assertEqual(r.stato, 403)
+        self.assertIn("solo dal Mac", r.json["error"])
+        self.assertTrue(self.s.get("/api/auth/status").json["pin_set"])
+
+    def test_le_richieste_automatiche_non_tengono_viva_la_sessione(self):
+        """S8: con X-LS-Auto (nessun gesto da 30 s: aggiornamenti dei dati, meteo, borsa) la sessione vale ma non si
+        rinnova; un'azione vera sì. Così il blocco automatico scatta anche sul server."""
+        c = self.entra()
+        token = c.split("=", 1)[1]
+        self.s.sql("UPDATE sessions SET last_seen = last_seen - 600 WHERE token=?", (token,))
+        prima = self.s.sql("SELECT last_seen FROM sessions WHERE token=?", (token,))[0][0]
+        auto = {"X-LS-Auto": "1"}
+        self.assertEqual(self.s.get("/api/bootstrap", via=IP, cookie=c, intestazioni=auto).stato, 200)
+        self.assertTrue(self.s.get("/api/auth/status", via=IP, cookie=c, intestazioni=auto).json["unlocked"])
+        self.assertEqual(self.s.sql("SELECT last_seen FROM sessions WHERE token=?", (token,))[0][0], prima)
+        self.assertEqual(self.s.get("/api/bootstrap", via=IP, cookie=c).stato, 200)
+        self.assertGreater(self.s.sql("SELECT last_seen FROM sessions WHERE token=?", (token,))[0][0], prima + 500)
+        # passato il tempo del blocco, anche la richiesta automatica trova la sessione chiusa
+        self.s.sql("UPDATE sessions SET last_seen = last_seen - 16*60 WHERE token=?", (token,))
+        self.assertEqual(self.s.get("/api/bootstrap", via=IP, cookie=c, intestazioni=auto).stato, 401)
+
     def test_codice_c_mai_dalla_rete(self):
         c = self.entra()
         corso = self.s.post("/api/courses", {"name": "Programmazione", "features": {"codice": {
@@ -130,7 +156,7 @@ class TentativiDelPin(ConServer):
 
 class TentativiInParallelo(ConServer):
     def test_il_limite_vale_anche_in_parallelo(self):
-        """[BUG] con richieste parallele il limite di 5 tentativi al minuto non vale: il PIN si può indovinare."""
+        """con richieste parallele il limite di 5 tentativi al minuto non vale: il PIN si può indovinare."""
         self.s.post("/api/auth/pin", {"new": nuovo_pin()})
 
         def prova(_):
@@ -197,21 +223,21 @@ class AltriSiti(ConServer):
     """Senza PIN, dal Mac: un sito qualsiasi aperto nel browser non deve poter usare l'API della Life SuiteU."""
 
     def test_un_altro_sito_non_scrive(self):
-        """[BUG] un sito qualsiasi può creare dati (richiesta «semplice» text/plain, senza preflight)."""
+        """un sito qualsiasi può creare dati (richiesta «semplice» text/plain, senza preflight)."""
         r = self.s.chiedi("POST", "/api/events", dati=json.dumps({"title": "Creato da un altro sito", "date": "2026-12-01"}).encode(),
                           intestazioni=EVIL)
         titoli = [e["title"] for e in self.s.get("/api/events").json]
         self.assertNotIn("Creato da un altro sito", titoli, f"richiesta accettata ({r.stato})")
 
     def test_un_altro_sito_non_cancella_tutto(self):
-        """[BUG] un sito qualsiasi può importare con «Sostituisci» e svuotare l'app."""
+        """un sito qualsiasi può importare con «Sostituisci» e svuotare l'app."""
         self.s.post("/api/goals", {"title": "Dato prezioso"})
         corpo = json.dumps({"mode": "replace", "data": {"app": "life-suite"}}).encode()
         self.s.chiedi("POST", "/api/import", dati=corpo, intestazioni=EVIL)
         self.assertIn("Dato prezioso", [g["title"] for g in self.s.get("/api/goals").json])
 
     def test_dns_rebinding(self):
-        """[BUG] con un nome di dominio che punta a 127.0.0.1 un sito legge tutti i dati (Host non controllato)."""
+        """con un nome di dominio che punta a 127.0.0.1 un sito legge tutti i dati (Host non controllato)."""
         r = self.s.get("/api/export", host=f"sito-qualsiasi.example:{aiuti.PORTA}")
         self.assertIn(r.stato, (400, 403, 421), "l'esportazione completa è stata data a un altro nome di dominio")
 
@@ -325,7 +351,7 @@ class RotteNuove(ConServer):
             self.assertEqual(r.stato, 403, f"{metodo} {p}")
 
     def test_immagini_della_memoria_con_nosniff(self):
-        """[BUG] le immagini di schede e palazzi si servono senza «X-Content-Type-Options: nosniff» (i materiali sì)."""
+        """le immagini di schede e palazzi si servono senza «X-Content-Type-Options: nosniff» (i materiali sì)."""
         r = self.s.get(f"/api/memoria/img/{self.img}")
         self.assertEqual(r.stato, 200)
         self.assertEqual((r.h("X-Content-Type-Options") or "").lower(), "nosniff")
@@ -347,7 +373,7 @@ class RotteNuoveDallaReteSenzaPin(ConServer):
 
 class PinDaUnAltroSito(ConServer):
     def test_un_altro_sito_non_imposta_il_pin(self):
-        """[BUG] senza PIN un sito qualsiasi può impostarne uno e chiudere fuori l'utente."""
+        """senza PIN un sito qualsiasi può impostarne uno e chiudere fuori l'utente."""
         self.s.chiedi("POST", "/api/auth/pin", dati=b'{"new": "42424242"}', intestazioni=EVIL)
         self.assertFalse(self.s.get("/api/auth/status").json["pin_set"])
 
@@ -367,7 +393,7 @@ class Percorsi(ConServer):
         self.assertNotIn("/", m["stored"].split("/", 1)[1])
 
     def test_stored_non_legge_file_del_mac(self):
-        """[BUG] il CRUD generico accetta «stored» dal browser: /api/files legge qualsiasi file del Mac."""
+        """il CRUD generico accetta «stored» dal browser: /api/files legge qualsiasi file del Mac."""
         m = self.s.post("/api/materials", {"course_id": self.corso["id"], "title": "x", "filename": "x.txt",
                                            "stored": self.canarino}).json
         r = self.s.get(f"/api/files/{m['id']}")
@@ -377,7 +403,7 @@ class Percorsi(ConServer):
         self.assertNotIn(b"contenuto segreto", self.s.get(f"/api/files/{m2['id']}").corpo)
 
     def test_cestino_non_cancella_file_del_mac(self):
-        """[BUG] eliminando e poi svuotando il cestino si cancella qualsiasi file indicato in «stored»."""
+        """eliminando e poi svuotando il cestino si cancella qualsiasi file indicato in «stored»."""
         m = self.s.post("/api/materials", {"course_id": self.corso["id"], "title": "x", "filename": "x.txt",
                                            "stored": self.canarino}).json
         tid = self.s.delete(f"/api/materials/{m['id']}").json["trash_id"]
@@ -385,7 +411,7 @@ class Percorsi(ConServer):
         self.assertTrue(os.path.exists(self.canarino), "il file fuori dalla Life SuiteU è stato cancellato")
 
     def test_id_di_esame_con_percorso(self):
-        """[BUG] l'id di un esame si può scegliere (es. «../../x») e i file caricati finiscono fuori da uploads."""
+        """l'id di un esame si può scegliere (es. «../../x») e i file caricati finiscono fuori da uploads."""
         cid = "../../fuori-uploads"
         self.s.post("/api/courses", {"id": cid, "name": "x"})
         self.s.carica("..%2F..%2Ffuori-uploads", "prova.txt", b"x")
@@ -393,7 +419,7 @@ class Percorsi(ConServer):
         self.assertFalse(os.path.isdir(fuori) and os.listdir(fuori), "un file è stato scritto fuori dalla cartella dei dati")
 
     def test_svg_e_html_non_eseguono_script(self):
-        """[BUG] un .svg o .html tra i materiali, aperto in una nuova scheda, esegue script con i permessi dell'app."""
+        """un .svg o .html tra i materiali, aperto in una nuova scheda, esegue script con i permessi dell'app."""
         for nome, corpo in (("disegno.svg", b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'),
                             ("pagina.html", b"<script>alert(1)</script>")):
             m = self.s.carica(self.corso["id"], nome, corpo).json
@@ -577,3 +603,219 @@ class CodiceSoloDaLocalhost(ConServer):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Intestazioni(ConServer):
+    """S7: nessun altro sito mostra la Life SuiteU dentro una sua pagina; nosniff e Referrer-Policy su ogni risposta.
+    I file dei materiali si possono mostrare solo nel visore dell'app (stessa origine)."""
+
+    def test_ogni_risposta(self):
+        for p in ("/", "/index.html", "/js/app.js", "/api/bootstrap", "/api/auth/status", "/non-esiste"):
+            r = self.s.get(p)
+            with self.subTest(p):
+                self.assertEqual(r.h("X-Frame-Options"), "DENY")
+                self.assertIn("frame-ancestors 'none'", r.h("Content-Security-Policy") or "")
+                self.assertEqual(r.h("X-Content-Type-Options"), "nosniff")
+                self.assertEqual(r.h("Referrer-Policy"), "same-origin", "con no-referrer Chrome manderebbe Origin: null")
+
+    def test_materiali_solo_nel_visore_dell_app(self):
+        c = self.s.post("/api/courses", {"name": "Intestazioni"}).json
+        for nome, dati in (("a.pdf", b"%PDF-1.4 finto"), ("b.svg", b"<svg xmlns='http://www.w3.org/2000/svg'/>")):
+            m = self.s.carica(c["id"], nome, dati).json
+            r = self.s.get(f"/api/files/{m['id']}")
+            with self.subTest(nome):
+                self.assertEqual(r.h("X-Frame-Options"), "SAMEORIGIN")
+                self.assertIn("frame-ancestors 'self'", r.h("Content-Security-Policy"))
+        self.assertIn("sandbox", self.s.get(f"/api/files/{m['id']}").h("Content-Security-Policy"), "l'svg resta senza script")
+
+    def test_errori_e_risposte_304(self):
+        r = self.s.get("/js/app.js")
+        r2 = self.s.get("/js/app.js", intestazioni={"If-None-Match": r.h("ETag")})
+        self.assertEqual(r2.stato, 304)
+        self.assertEqual(r2.h("X-Frame-Options"), "DENY")
+        self.assertEqual(self.s.post("/api/events", {}, intestazioni=EVIL).h("X-Frame-Options"), "DENY")
+
+
+class PythonIsolato(ConServer):
+    """L1: la pagina di Python vive in un iframe con origine opaca e una CSP che limita la rete ai file di Pyodide.
+    L'input arriva con un id segreto aperto dalla pagina; senza l'id l'iframe non legge niente."""
+
+    def test_pagina_isolata(self):
+        r = self.s.get("/pysandbox.html")
+        csp = r.h("Content-Security-Policy") or ""
+        o = f"http://127.0.0.1:{PORTA}"
+        self.assertEqual(r.stato, 200)
+        self.assertIn("sandbox allow-scripts", csp)
+        self.assertNotIn("allow-same-origin", csp)
+        self.assertIn(f"connect-src {o}/vendor/pyodide/ {o}/js/pyworker.js {o}/api/code/stdin/;", csp)
+        self.assertNotIn(f"{o}/api/;", csp)
+        self.assertNotIn("'unsafe-eval'", csp)
+        self.assertIn(f"frame-ancestors {o};", csp, "solo l'app la può contenere")
+        self.assertIsNone(r.h("X-Frame-Options"))
+
+    def test_file_di_pyodide_con_cors_senza_credenziali(self):
+        for p in ("/vendor/pyodide/pyodide.mjs", "/vendor/pyodide/pyodide-lock.json", "/js/pyworker.js"):
+            r = self.s.get(p, intestazioni={"Origin": "null"})
+            with self.subTest(p):
+                self.assertEqual(r.stato, 200)
+                self.assertEqual(r.h("Access-Control-Allow-Origin"), "*")
+                self.assertIsNone(r.h("Access-Control-Allow-Credentials"))
+        self.assertIsNone(self.s.get("/js/app.js").h("Access-Control-Allow-Origin"), "gli altri file restano senza CORS")
+
+    def test_input_con_l_id_segreto(self):
+        rid = self.s.post("/api/code/stdin", {}).json["id"]
+        self.assertEqual(self.s.post(f"/api/code/stdin/{rid}", {"t": "line", "s": "Ada"}).stato, 200)
+        # il worker: origine opaca, niente cookie, nessun Content-Type (richiesta «semplice»)
+        dal_worker = {"Origin": "null", "Sec-Fetch-Site": "cross-site"}
+        r = self.s.chiedi("POST", f"/api/code/stdin/{rid}/wait", intestazioni=dal_worker)
+        self.assertEqual((r.stato, r.json), (200, {"t": "line", "s": "Ada"}))
+        self.assertEqual(r.h("Access-Control-Allow-Origin"), "*")
+        r = self.s.chiedi("POST", "/api/code/stdin/id-inventato-dal-programma/wait", intestazioni=dal_worker)
+        self.assertEqual(r.json, {"t": "eof"}, "un id inventato non apre un canale")
+        self.s.post(f"/api/code/stdin/{rid}", {"t": "end"})
+
+    def test_solo_la_pagina_apre_e_scrive(self):
+        self.assertEqual(self.s.post("/api/code/stdin", {}, intestazioni=EVIL).stato, 403)
+        self.assertEqual(self.s.post("/api/code/stdin", {}, intestazioni={"Origin": "null", "Sec-Fetch-Site": "cross-site"}).stato, 403)
+        rid = self.s.post("/api/code/stdin", {}).json["id"]
+        self.assertEqual(self.s.post(f"/api/code/stdin/{rid}", {"t": "line", "s": "x"}, intestazioni={"Origin": "null"}).stato, 403)
+        self.assertEqual(self.s.post("/api/code/stdin/id-inventato-dal-programma", {"t": "line", "s": "x"}).stato, 404)
+        self.s.post(f"/api/code/stdin/{rid}", {"t": "end"})
+
+    def test_le_altre_rotte_rifiutano_l_origine_opaca(self):
+        """Il secondo livello: anche se la CSP non ci fosse, l'API rifiuta le richieste dell'iframe (Origin: null)."""
+        for metodo, p in (("GET", "/api/export"), ("GET", "/api/bootstrap"), ("DELETE", "/api/trash")):
+            r = self.s.chiedi(metodo, p, intestazioni={"Origin": "null", "Sec-Fetch-Site": "cross-site"})
+            self.assertEqual(r.stato, 403, p)
+
+
+class NomeDelCookie(ConServer):
+    def test_contiene_la_porta(self):
+        """S4: il cookie della sessione ha la porta nel nome: la copia di prova non tocca quello della Life SuiteU vera."""
+        pin = nuovo_pin()
+        self.s.post("/api/auth/pin", {"new": pin})
+        try:
+            r = self.s.post("/api/auth/unlock", {"pin": pin})
+            self.assertTrue((r.h("Set-Cookie") or "").startswith(f"ls_session_{PORTA}="), r.h("Set-Cookie"))
+            self.assertEqual(self.s.get("/api/bootstrap", cookie="ls_session=" + r.h("Set-Cookie").split("=", 1)[1].split(";")[0]).stato, 401,
+                             "il nome di prima non vale più")
+        finally:
+            self.s.post("/api/auth/pin", {"current": pin, "new": ""}, cookie=biscotto(r))
+
+
+class CorpoNonLetto(ConServer):
+    def test_la_richiesta_dopo_non_si_rovina(self):
+        """B6: una risposta d'errore anticipata (rotta che non c'è) lascia il corpo non letto: il server chiude la
+        connessione, invece di prendere il resto del corpo per la richiesta successiva (che diventava un 400)."""
+        import socket
+        corpo = b'{"x": "' + b"A" * 30 + b'"}'
+        richieste = (f"POST /api/rotta-che-non-esiste HTTP/1.1\r\nHost: 127.0.0.1:{PORTA}\r\nContent-Type: application/json\r\n"
+                     f"Content-Length: {len(corpo)}\r\n\r\n").encode() + corpo + \
+            f"GET /api/auth/status HTTP/1.1\r\nHost: 127.0.0.1:{PORTA}\r\nConnection: close\r\n\r\n".encode()
+        with socket.create_connection(("127.0.0.1", PORTA), timeout=10) as so:
+            so.sendall(richieste)
+            dati = b""
+            while chunk := so.recv(65536):
+                dati += chunk
+        self.assertTrue(dati.startswith(b"HTTP/1.1 404"), dati[:80])
+        self.assertNotIn(b"HTTP/1.1 400", dati, "il corpo non letto è stato preso per una richiesta")
+
+
+class SenzaPinSoloDavveroLocale(ConServer):
+    """S5: senza PIN entra solo una richiesta davvero di questo Mac: indirizzo di loopback E nome localhost sulla porta
+    della Life SuiteU. Un tunnel o un proxy locale (ssh -R, inoltro delle porte di VS Code) arriva da 127.0.0.1 ma
+    con un altro nome o un'altra porta: resta fuori."""
+
+    def test_localhost_entra(self):
+        for h in (f"127.0.0.1:{PORTA}", f"localhost:{PORTA}"):
+            self.assertEqual(self.s.get("/api/bootstrap", host=h).stato, 200, h)
+
+    def test_tunnel_e_proxy_no(self):
+        import socket
+        for h in (f"localhost:{PORTA + 1}", f"127.0.0.1:{PORTA + 7}", f"{socket.gethostname().lower()}:{PORTA}", f"10.1.2.3:{PORTA}"):
+            r = self.s.get("/api/bootstrap", host=h)
+            with self.subTest(h):
+                self.assertEqual(r.stato, 403)
+                self.assertEqual(r.json.get("code"), "pin_required_for_lan")
+        self.assertEqual(self.s.post("/api/events", {"title": "Dal tunnel", "date": "2026-01-01"}, host=f"localhost:{PORTA + 1}").stato, 403)
+        self.assertFalse(self.s.get("/api/auth/status", host=f"localhost:{PORTA + 1}").json["unlocked"])
+
+
+class TipiDelleImpostazioni(ConServer):
+    """S3: un'impostazione del tipo sbagliato (dalla pagina o da un'importazione) non rende inutilizzabile l'app."""
+
+    def test_put_rifiuta_i_tipi_sbagliati(self):
+        for corpo in ({"security": {"autolock_min": "x"}}, {"security": "spento"}, {"name": 5}, {"city": "Torino"},
+                      {"city": {"name": "X", "lat": "a", "lon": 7}}, {"city": {"name": "X", "lat": 200, "lon": 7}},
+                      {"categories": "Studio"}, {"categories": []}, {"theme": [1, 2]}):
+            with self.subTest(corpo):
+                self.assertEqual(self.s.put("/api/settings", corpo).stato, 400)
+        st = self.s.get("/api/bootstrap").json["settings"]
+        self.assertIsInstance(st["security"]["autolock_min"], int)
+        self.assertEqual(self.s.get("/api/auth/status").stato, 200)
+
+    def test_put_con_i_tipi_giusti(self):
+        r = self.s.put("/api/settings", {"security": {"autolock_min": 30}, "name": "  Ada  ",
+                                         "categories": [{"name": "Studio", "color": "#123456"}, {"name": "", "color": 5}]})
+        self.assertEqual(r.stato, 200)
+        st = self.s.get("/api/bootstrap").json["settings"]
+        self.assertEqual(st["security"]["autolock_min"], 30)
+        self.assertEqual(st["name"], "Ada")
+        self.assertEqual(st["categories"][1], {"name": "", "color": "#94a3b8"}, "un nome vuoto resta (si sta scrivendo)")
+        self.s.put("/api/settings", {"security": {"autolock_min": 15}})
+
+    def test_importazione_salta_i_tipi_sbagliati(self):
+        dati = {"app": "life-suite", "version": 1, "settings": {"security": {"autolock_min": "x"}, "name": ["no"],
+                                                                  "categories": {"a": 1}, "city": "Roma"}}
+        self.assertEqual(self.s.post("/api/import", {"mode": "merge", "data": dati}).stato, 200)
+        self.assertEqual(self.s.get("/api/bootstrap").stato, 200)
+        st = self.s.get("/api/bootstrap").json["settings"]
+        self.assertIsInstance(st["security"]["autolock_min"], int)
+        self.assertIsInstance(st["categories"], list)
+
+    def test_un_valore_rovinato_gia_salvato_non_blocca(self):
+        """Un vecchio database con un tipo sbagliato già dentro: vale quello di base."""
+        vecchio = self.s.sql("SELECT value FROM settings WHERE key='security'")
+        self.s.sql("INSERT OR REPLACE INTO settings (key, value) VALUES ('security', '\"rotto\"')")
+        try:
+            self.assertEqual(self.s.get("/api/bootstrap").stato, 200)
+            self.assertEqual(self.s.get("/api/auth/status").stato, 200)
+        finally:
+            if vecchio:
+                self.s.sql("INSERT OR REPLACE INTO settings (key, value) VALUES ('security', ?)", (vecchio[0][0],))
+            else:
+                self.s.sql("DELETE FROM settings WHERE key='security'")
+
+
+class FileStatici(ConServer):
+    def test_cartella_accanto_a_static(self):
+        """B5: il controllo «dentro static/» ora ha il separatore: una cartella vicina che comincia con «static»
+        (es. static-prova) non si legge con «/../static-prova/…»."""
+        import shutil
+        accanto = os.path.join(aiuti.RADICE, "static-prova-b5")
+        os.makedirs(accanto, exist_ok=True)
+        try:
+            with open(os.path.join(accanto, "segreto.txt"), "w") as f:
+                f.write("NON DEVE USCIRE")
+            r = self.s.get("/../static-prova-b5/segreto.txt")
+            self.assertNotIn("NON DEVE USCIRE", r.testo)
+            self.assertEqual(self.s.get("/js/app.js").stato, 200)
+        finally:
+            shutil.rmtree(accanto, ignore_errors=True)
+
+
+class LimitiDiImportEExport(ConServer):
+    def test_un_json_oltre_i_20_mb_torna_indietro(self):
+        """B10: l'importazione di un .json accetta quanto l'esportazione produce (prima si fermava a 20 MB)."""
+        c = self.s.post("/api/courses", {"name": "Note lunghe"}).json
+        nota = "x" * 1_900_000
+        dati = {"app": "life-suite", "version": 1, "courses": [c],
+                "topics": [{"id": f"t{i:011d}", "course_id": c["id"], "title": f"Argomento {i}", "notes": nota} for i in range(12)]}
+        corpo = json.dumps({"mode": "merge", "data": dati}).encode()
+        self.assertGreater(len(corpo), 21 * 1024 * 1024)
+        r = self.s.chiedi("POST", "/api/import", dati=corpo, intestazioni={"Content-Type": "application/json"})
+        self.assertEqual(r.stato, 200, r)
+        self.assertEqual(len([t for t in self.s.get("/api/topics").json if t["course_id"] == c["id"]]), 12)
+        e = self.s.get("/api/export")
+        self.assertEqual(e.stato, 200)
+        self.assertEqual(e.h("Cache-Control"), "no-store")

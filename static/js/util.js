@@ -370,6 +370,35 @@ export function md(src, { live = false } = {}) {
   return tex.length ? out.replace(/(\d+)/g, (_, n) => renderTex(tex[n])) : out;
 }
 
-export const debounce = (fn, ms = 500) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+// U7 · errori che nessuno ha gestito: con il server spento o un errore del server, un pulsante senza `catch` non diceva niente.
+// `erroreInToast` mostra il motivo (una sola volta ogni 3 s, così una raffica non copre la pagina); `sicuro(fn)` avvolge un
+// gestore asincrono; `ascoltaErroriNonGestiti()` è la rete di sicurezza per tutti quelli che restano senza `catch`.
+let ultimoErrore = { msg: '', t: 0 };
+export function erroreInToast(e, prefisso = '') {
+  if (e && (e.name === 'AbortError' || e.aborted)) return;
+  if (document.getElementById('lock')?.hidden === false) return;   // schermata del PIN: l'errore è il blocco stesso
+  let msg = typeof e === 'string' ? e : e?.message;
+  msg = String(msg || '').trim() || 'Qualcosa non ha funzionato: riprova';
+  const ora = Date.now();
+  if (msg === ultimoErrore.msg && ora - ultimoErrore.t < 3000) return;
+  ultimoErrore = { msg, t: ora };
+  toast(prefisso + msg, 'err');
+}
+export const sicuro = fn => async (...a) => { try { return await fn(...a); } catch (e) { erroreInToast(e); } };
+let ascoltoErrori = false;
+export function ascoltaErroriNonGestiti() {
+  if (ascoltoErrori) return; ascoltoErrori = true;
+  window.addEventListener('unhandledrejection', ev => {
+    if (!ev.reason) return;
+    erroreInToast(ev.reason, 'Non riuscito: ');
+  });
+}
+// flush(): esegue subito il salvataggio in attesa (se c'è) e ne restituisce la promessa, così un'altra scrittura non lo supera
+export const debounce = (fn, ms = 500) => {
+  let t = null, args = null;
+  const d = (...a) => { clearTimeout(t); args = a; t = setTimeout(() => { t = null; fn(...a); }, ms); };
+  d.flush = () => { if (t === null) return Promise.resolve(); clearTimeout(t); t = null; return Promise.resolve(fn(...args)); };
+  return d;
+};
 export const fmtSize = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
 export const hexA = (hex, a) => { const h = (hex || '#888888').replace('#', ''); const n = parseInt(h.length === 3 ? h.split('').map(c => c + c).join('') : h, 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; };

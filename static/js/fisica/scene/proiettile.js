@@ -18,6 +18,18 @@ function bisezione(f, a, b) {
   return 0.5 * (a + b);
 }
 
+// Con una resistenza molto piccola (k = b/m → 0) le formule esatte contengono differenze fra numeri enormi quasi uguali
+// (A/k·(1 − e^{−kt}) − g·t/k con k = 10⁻¹⁰ dava errori di chilometri). Si scrivono con u = k·t, senza dividere per k:
+//   φ(u) = (1 − e^{−u})/u  →  1        ψ(u) = (u − 1 + e^{−u})/u²  →  1/2
+// così x = vx0·t·φ,  y = h0 + vy0·t·φ − g·t²·ψ,  vy = vy0·e^{−u} − g·t·φ, e per k → 0 tornano le formule del vuoto
+const phi = u => (u === 0 ? 1 : -Math.expm1(-u) / u);
+function psi(u) {
+  if (Math.abs(u) >= 0.05) return (u + Math.expm1(-u)) / (u * u);
+  let t = 0.5, s = t;                                   // serie Σ (−u)ⁿ/(n+2)!, a u < 0,05 converge in pochi termini
+  for (let n = 1; n < 12; n++) { t *= -u / (n + 2); s += t; }
+  return s;
+}
+
 export function simula(p) {
   const al = rad(p.alpha), g = p.g, m = p.m, h0 = p.h0;
   const vx0 = p.v0 * Math.cos(al), vy0 = p.v0 * Math.sin(al);
@@ -27,15 +39,18 @@ export function simula(p) {
   let pos, vel, acc, tv, tTop, vlim = null, fa = null, troncato = false;
 
   if (p.aria === 'lineare') {
-    const k = p.b / m, e = t => Math.exp(-k * t), A = vy0 + g / k;
-    pos = t => [vx0 / k * (1 - e(t)), h0 + A / k * (1 - e(t)) - g / k * t];
-    vel = t => [vx0 * e(t), A * e(t) - g / k];
-    acc = t => [-k * vx0 * e(t), -k * A * e(t)];
-    tTop = vy0 > 0 ? Math.log(1 + k * vy0 / g) / k : 0;
-    const tSu = (h0 + A / k) * k / g;              // dopo, y è di sicuro negativa
-    tv = bisezione(t => pos(t)[1], tTop, Math.max(tSu, tTop + 1e-9));
+    const k = p.b / m, e = t => Math.exp(-k * t);
+    pos = t => [vx0 * t * phi(k * t), h0 + vy0 * t * phi(k * t) - g * t * t * psi(k * t)];
+    vel = t => [vx0 * e(t), vy0 * e(t) - g * t * phi(k * t)];
+    acc = t => [-k * vx0 * e(t), -(k * vy0 + g) * e(t)];
+    const z = k * vy0 / g;
+    tTop = vy0 > 0 ? (z > 0 ? Math.log1p(z) / k : vy0 / g) : 0;
+    // un istante in cui la palla è di sicuro a terra: si raddoppia da quello del vuoto finché y è negativa
+    let tSu = Math.max(tTop + (tv0 || 1), 1e-9);
+    for (let i = 0; i < 80 && pos(tSu)[1] > 0; i++) tSu *= 2;
+    tv = bisezione(t => pos(t)[1], tTop, tSu);
     if (h0 === 0 && vy0 <= 0) tv = 0;
-    vlim = m * g / p.b; fa = v => [-p.b * v[0], -p.b * v[1]];
+    vlim = p.b > 0 ? m * g / p.b : null; fa = v => [-p.b * v[0], -p.b * v[1]];
   } else if (p.aria === 'quadratica') {
     const c = p.c / m;
     vlim = Math.sqrt(m * g / p.c);

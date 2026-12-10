@@ -380,7 +380,7 @@ class Cestino(unittest.TestCase):
         self.assertEqual(len(db.chat_history("global")), 1)
 
     def test_ripristino_con_esame_eliminato_non_sparisce_nel_nulla(self):
-        """[BUG] un materiale ripristinato quando il suo esame è nel cestino diventa invisibile ma esce dal cestino."""
+        """un materiale ripristinato quando il suo esame è nel cestino diventa invisibile ma esce dal cestino."""
         x = self.x
         tid_m = db.soft_delete("materials", x["m"]["id"])
         db.soft_delete("courses", x["c"]["id"])
@@ -557,13 +557,13 @@ class Backup(unittest.TestCase):
             open(os.path.join(db.BACKUPS, f"prima-di-importare-202601{(i % 28) + 1:02d}-0000{i:02d}.db"), "wb").close()
 
     def test_backup_manuale_appena_creato_non_viene_cancellato(self):
-        """[BUG] con 30 backup «prima-di-…» la pulizia (ordinata per nome) cancella subito il backup manuale nuovo."""
+        """con 30 backup «prima-di-…» la pulizia (ordinata per nome) cancella subito il backup manuale nuovo."""
         self._riempi_altri(30)
         nome = db.backup("manuale")
         self.assertTrue(os.path.exists(os.path.join(db.BACKUPS, nome)), "il backup manuale appena fatto è sparito")
 
     def test_ripristino_del_backup_piu_vecchio_non_svuota_il_database(self):
-        """[BUG] ripristinando il backup più vecchio con 30 backup già presenti, la pulizia lo cancella e al suo posto
+        """ripristinando il backup più vecchio con 30 backup già presenti, la pulizia lo cancella e al suo posto
         viene copiato un database vuoto."""
         vecchio = db.backup("manuale")
         os.rename(os.path.join(db.BACKUPS, vecchio), os.path.join(db.BACKUPS, "life-suite-20250101-000000.db"))
@@ -743,7 +743,7 @@ class ExportImport(unittest.TestCase):
         self.assertEqual(self._normale(prima), self._normale(dopo))
 
     def test_updated_at_conservato(self):
-        """[BUG basso] l'importazione rimette «adesso» in updated_at di ogni riga (l'ordine «recenti» delle schede cambia)."""
+        """l'importazione rimette «adesso» in updated_at di ogni riga (l'ordine «recenti» delle schede cambia)."""
         prima = db.export_all()
         for t in db.EXPORT_TABLES:
             for r in prima[t]:
@@ -777,7 +777,7 @@ class ExportImport(unittest.TestCase):
         self.assertEqual(db.get_settings()["ai"]["api_key"], "")
 
     def test_sostituisci_con_riga_rotta_non_lascia_il_database_vuoto(self):
-        """[BUG] «Sostituisci» cancella tutto e fa commit prima di inserire: una riga rotta a metà lascia l'app vuota."""
+        """«Sostituisci» cancella tutto e fa commit prima di inserire: una riga rotta a metà lascia l'app vuota."""
         dati = db.export_all()
         dati["events"].append({"id": "rotto", "title": None, "date": None})   # NOT NULL: l'inserimento fallisce
         try:
@@ -802,7 +802,7 @@ class ExportImport(unittest.TestCase):
         self.assertNotEqual(len(db.get_row("topics", self.x["t"]["id"])["notes"] or ""), db.MAX_TEXT)
 
     def test_testi_lunghi_non_troncati(self):
-        """[BUG] oltre 50.000 caratteri le note vengono tagliate in silenzio (insert, update, import, ripristino)."""
+        """oltre 50.000 caratteri le note vengono tagliate in silenzio (insert, update, import, ripristino)."""
         lungo = "appunti " * 8000   # 64.000 caratteri
         t = db.update("topics", self.x["t"]["id"], {"notes": lungo})
         self.assertEqual(len(t["notes"]), len(lungo), "le note sono state tagliate")
@@ -810,3 +810,270 @@ class ExportImport(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PercorsiDellaMemoria(unittest.TestCase):
+    def setUp(self):
+        aiuti.db_nuovo("percorsi-memoria")
+
+    def test_collegamento_simbolico_che_porta_fuori(self):
+        """X6: mem_path risolve i collegamenti simbolici: un collegamento dentro data/memoria che porta fuori non vale."""
+        fuori = aiuti.nuova_cartella("fuori-dalla-memoria")
+        os.makedirs(db.MEMORIA, exist_ok=True)
+        link = os.path.join(db.MEMORIA, "esame-collegato")
+        os.symlink(fuori, link)
+        try:
+            with self.assertRaises(ValueError):
+                db.mem_path("esame-collegato/foto.jpg")
+            for rel in ("../x.jpg", "/etc/passwd", ""):
+                with self.assertRaises(ValueError):
+                    db.mem_path(rel)
+            self.assertEqual(db.mem_path("esame/foto.jpg"), os.path.join(db.MEMORIA, "esame", "foto.jpg"),
+                             "il percorso restituito resta quello di sempre (non quello risolto)")
+        finally:
+            os.remove(link)
+
+
+class FileDopoRipristinoEEliminazione(unittest.TestCase):
+    """D5: dopo il ripristino di un backup tornano anche i file eliminati nel frattempo. D6: «Elimina definitivamente» non
+    porta via il file di una riga viva."""
+
+    def setUp(self):
+        aiuti.db_nuovo("file-ripristino")
+        self.x = popola()
+
+    def _file_materiale(self):
+        return os.path.join(db.UPLOADS, self.x["stored"])
+
+    def test_il_ripristino_rimette_i_file_dal_cestino(self):
+        nome = db.backup("manuale")
+        db.soft_delete("materials", self.x["m"]["id"])
+        self.assertFalse(os.path.exists(self._file_materiale()))
+        time.sleep(1.1)
+        esito = {}
+        db.restore_backup(nome, esito)
+        self.assertEqual(db.get_row("materials", self.x["m"]["id"])["stored"], self.x["stored"])
+        with open(self._file_materiale(), "rb") as f:
+            self.assertEqual(f.read(), b"%PDF-1.4 finto", "il PDF eliminato dopo il backup deve tornare apribile")
+        self.assertGreaterEqual(esito["file_rimessi"], 1)
+        self.assertEqual(esito["file_mancanti"], 0)
+
+    def test_il_ripristino_cerca_anche_tra_i_cestini_svuotati(self):
+        nome = db.backup("manuale")
+        db.soft_delete("materials", self.x["m"]["id"])
+        db.purge_trash()          # il file va in trash-files/.eliminati/<oggi>
+        self.assertFalse(os.path.exists(os.path.join(db.TRASH_FILES, self.x["stored"])))
+        time.sleep(1.1)
+        db.restore_backup(nome)
+        self.assertTrue(os.path.isfile(self._file_materiale()))
+        self.assertFalse(os.path.exists(os.path.join(db.TRASH_FILES, db.ELIMINATI, time.strftime("%Y-%m-%d"), self.x["stored"])))
+
+    def test_le_immagini_della_memoria_tornano(self):
+        nome = db.backup("manuale")
+        db.soft_delete("cards", self.x["card"]["id"])
+        self.assertFalse(os.path.exists(os.path.join(db.MEMORIA, self.x["img_rel"])))
+        time.sleep(1.1)
+        db.restore_backup(nome)
+        self.assertTrue(os.path.isfile(os.path.join(db.MEMORIA, self.x["img_rel"])))
+
+    def test_un_file_che_non_c_e_piu_si_dice(self):
+        nome = db.backup("manuale")
+        db.soft_delete("materials", self.x["m"]["id"])
+        db.purge_trash()
+        import shutil
+        shutil.rmtree(os.path.join(db.TRASH_FILES, db.ELIMINATI))      # cancellato davvero dopo 30 giorni
+        time.sleep(1.1)
+        esito = {}
+        db.restore_backup(nome, esito)
+        self.assertEqual(esito["file_mancanti"], 1)
+        self.assertEqual(db.get_row("materials", self.x["m"]["id"])["id"], self.x["m"]["id"], "la riga torna lo stesso")
+
+    def test_nessun_file_in_piu_se_c_e_gia(self):
+        nome = db.backup("manuale")
+        time.sleep(1.1)
+        esito = {}
+        db.restore_backup(nome, esito)
+        self.assertEqual(esito, {"file_rimessi": 0, "file_mancanti": 0})
+
+    def test_elimina_definitivamente_non_porta_via_il_file_di_una_riga_viva(self):
+        """D6: il materiale è nel cestino (file in trash-files); un'importazione ne riporta la riga viva. Svuotando il
+        cestino il file deve tornare al suo posto, non finire in .eliminati."""
+        dati = db.export_all()
+        db.soft_delete("materials", self.x["m"]["id"])
+        db.import_all(dati, "merge")                     # la riga torna, il file è ancora nel cestino
+        self.assertIsNotNone(db.get_row("materials", self.x["m"]["id"]))
+        self.assertFalse(os.path.exists(self._file_materiale()))
+        db.purge_trash()
+        with open(self._file_materiale(), "rb") as f:
+            self.assertEqual(f.read(), b"%PDF-1.4 finto")
+        self.assertFalse(os.path.exists(os.path.join(db.TRASH_FILES, db.ELIMINATI, time.strftime("%Y-%m-%d"), self.x["stored"])))
+
+    def test_svuotare_il_cestino_come_prima_per_i_file_non_usati(self):
+        db.soft_delete("materials", self.x["m"]["id"])
+        db.purge_trash()
+        self.assertFalse(os.path.exists(self._file_materiale()))
+        self.assertTrue(os.path.isfile(os.path.join(db.TRASH_FILES, db.ELIMINATI, time.strftime("%Y-%m-%d"), self.x["stored"])))
+
+
+class UnisciVinceIlPiuRecente(unittest.TestCase):
+    """D7: «Unisci» non sovrascrive più quello che hai scritto qui con il file esportato."""
+
+    def setUp(self):
+        aiuti.db_nuovo("unisci")
+        self.x = popola()
+        self.vecchio = "2020-01-01T00:00:00"
+        self.nuovo = "2099-01-01T00:00:00"
+
+    def _file(self, **modifiche):
+        d = json.loads(json.dumps(db.export_all()))
+        d.update(modifiche)
+        return d
+
+    def test_la_nota_scritta_qui_resta_se_il_file_e_piu_vecchio(self):
+        dati = self._file()
+        for e in dati["topics"]:
+            e["notes"], e["updated_at"] = "versione vecchia del file", self.vecchio
+        db.update("topics", self.x["t"]["id"], {"notes": "scritta oggi"})
+        conti = db.import_all(dati, "merge")
+        self.assertEqual(db.get_row("topics", self.x["t"]["id"])["notes"], "scritta oggi")
+        self.assertGreaterEqual(conti["tenuti"], 1)
+
+    def test_la_riga_del_file_vince_se_e_piu_recente(self):
+        dati = self._file()
+        for e in dati["topics"]:
+            e["notes"], e["updated_at"] = "scritta sull'altro dispositivo", self.nuovo
+        conti = db.import_all(dati, "merge")
+        r = db.get_row("topics", self.x["t"]["id"])
+        self.assertEqual(r["notes"], "scritta sull'altro dispositivo")
+        self.assertEqual(r["updated_at"], self.nuovo[:19], "la data del file resta")
+        self.assertEqual(conti["aggiornati"], 1)
+
+    def test_a_parita_di_data_resta_la_riga_di_qui(self):
+        dati = self._file()
+        data = db.get_row("topics", self.x["t"]["id"])["updated_at"]
+        for e in dati["topics"]:
+            e["notes"], e["updated_at"] = "uguale ma diversa", data
+        db.import_all(dati, "merge")
+        self.assertNotEqual(db.get_row("topics", self.x["t"]["id"])["notes"], "uguale ma diversa")
+
+    def test_senza_data_nel_file_resta_la_riga_di_qui(self):
+        dati = {"app": "life-suite", "topics": [{"id": self.x["t"]["id"], "course_id": self.x["c"]["id"], "title": "Dal file"}]}
+        db.import_all(dati, "merge")
+        self.assertEqual(db.get_row("topics", self.x["t"]["id"])["title"], "Integrali doppi")
+
+    def test_lo_stato_delle_schede_non_torna_indietro(self):
+        dati = self._file()
+        for c in dati["cards"]:
+            c["reps"], c["due"], c["updated_at"] = 0, "2026-01-01", self.vecchio
+        db.update("cards", self.x["card"]["id"], {"reps": 5})
+        db.import_all(dati, "merge")
+        self.assertEqual(db.get_row("cards", self.x["card"]["id"])["reps"], 5)
+
+    def test_i_registri_solo_aggiunte(self):
+        dati = self._file()
+        n = conta("card_reviews")
+        dati["card_reviews"][0]["rating"] = 1
+        dati["card_reviews"][0]["updated_at"] = self.nuovo
+        dati["card_reviews"].append({**dati["card_reviews"][0], "id": "nuovarev1", "rating": 4})
+        db.import_all(dati, "merge")
+        self.assertEqual(conta("card_reviews"), n + 1)
+        self.assertEqual(db.get_row("card_reviews", dati["card_reviews"][0]["id"])["rating"], 3, "una riga che c'è non cambia")
+
+    def test_diario_riempie_solo_i_campi_vuoti(self):
+        db.set_daylog("2026-12-02", {"mood": 2, "focus": ""})
+        dati = self._file(daylog=[{"date": "2026-12-01", "mood": 1, "energy": 1, "focus": "dal file", "note": "dal file"},
+                                  {"date": "2026-12-02", "mood": 5, "energy": 4, "focus": "dal file", "note": "dal file"},
+                                  {"date": "2026-12-03", "mood": 3, "energy": 3, "focus": "nuovo", "note": ""}])
+        conti = db.import_all(dati, "merge")
+        self.assertEqual(db.get_daylog("2026-12-01"), {"date": "2026-12-01", "mood": 4, "energy": 3, "focus": "Analisi", "note": "ok"})
+        g2 = db.get_daylog("2026-12-02")
+        self.assertEqual((g2["mood"], g2["energy"], g2["focus"], g2["note"]), (2, 4, "dal file", "dal file"))
+        self.assertEqual(db.get_daylog("2026-12-03")["focus"], "nuovo")
+        self.assertEqual((conti["aggiunti"] >= 1, conti["aggiornati"] >= 1), (True, True))
+
+    def test_impostazioni_solo_quelle_che_mancano(self):
+        db.set_setting("theme", {"preset": "mia", "mode": "dark"})
+        st = {"name": "Dal file", "theme": {"preset": "del-file"}, "city": {"name": "Roma", "label": "Roma", "lat": 41.9, "lon": 12.5}}
+        db.import_all({"app": "life-suite", "settings": st}, "merge")
+        s = db.get_settings()
+        self.assertEqual(s["name"], "Francesco", "il nome di qui resta")
+        self.assertEqual(s["theme"]["preset"], "mia")
+        self.assertEqual(s["city"]["name"], "Roma", "la città non c'era: arriva dal file")
+
+    def test_sostituisci_prende_tutto_come_prima(self):
+        db.import_all({"app": "life-suite", "settings": {"name": "Dal file", "theme": {"preset": "del-file"}}}, "replace")
+        self.assertEqual(db.get_settings()["name"], "Dal file")
+
+    def test_le_categorie_degli_eventi_importati_si_aggiungono(self):
+        dati = {"app": "life-suite", "settings": {"categories": [{"name": "Palestra", "color": "#112233"}]},
+                "events": [{"id": "ev-pal", "title": "Corsa", "date": "2027-01-02", "category": "Palestra"},
+                           {"id": "ev-uni", "title": "Lezione", "date": "2027-01-03", "category": "Università"},
+                           {"id": "ev-sc", "title": "Altro", "date": "2027-01-04", "category": "Mai vista"}]}
+        db.set_setting("categories", [{"name": "Università", "color": "#8b5cf6"}])
+        db.import_all(dati, "merge")
+        cat = {c["name"]: c["color"] for c in db.get_settings()["categories"]}
+        self.assertEqual(cat["Palestra"], "#112233")
+        self.assertEqual(cat["Mai vista"], "#94a3b8")
+        self.assertEqual(cat["Università"], "#8b5cf6", "quella che c'è non cambia")
+        self.assertEqual(len([c for c in db.get_settings()["categories"] if c["name"] == "Università"]), 1)
+
+    def test_i_messaggi_tengono_il_ragionamento(self):
+        cid = db.conv_create("global")["id"]
+        db.conv_add(cid, "user", "ciao")
+        db.conv_add(cid, "assistant", "risposta", model="qwen", thinking="ho pensato così")
+        dati = self._file()
+        aiuti.db_nuovo("unisci-2")
+        db.import_all(dati, "merge")
+        r = db.conn().execute("SELECT thinking FROM chats WHERE role='assistant' AND content='risposta'").fetchone()
+        self.assertEqual(r["thinking"], "ho pensato così")
+
+    def test_il_riepilogo(self):
+        dati = self._file()
+        dati["events"].append({"id": "solo-nel-file", "title": "Nuovo", "date": "2027-02-01"})
+        for e in dati["topics"]:
+            e["notes"], e["updated_at"] = "più recente", self.nuovo
+        conti = db.import_all(dati, "merge")
+        self.assertEqual(conti["aggiunti"], 1)
+        self.assertEqual(conti["aggiornati"], 1)
+        self.assertGreater(conti["tenuti"], 5)
+        self.assertNotIn("aggiunti", db.import_all(self._file(), "replace"))
+
+
+class SalvataggiContemporanei(unittest.TestCase):
+    """L13: due salvataggi insieme dello stesso programma non perdono una versione."""
+
+    def setUp(self):
+        aiuti.db_nuovo("salvataggi")
+        self.x = popola()
+
+    def test_due_sostituzioni_insieme_lasciano_due_versioni(self):
+        import threading
+        vera = db._move_file
+
+        def lenta(*a):
+            time.sleep(0.3)        # tiene aperta la finestra in cui due salvataggi leggono lo stesso file «di prima»
+            return vera(*a)
+        db._move_file = lenta
+        errori = []
+        try:
+            def salva(nome):
+                try:
+                    stored = f"{self.x['c']['id']}/{nome}_dispensa.pdf"
+                    with open(os.path.join(db.UPLOADS, stored), "wb") as f:
+                        f.write(b"%PDF-" + nome.encode())
+                    db.replace_stored(self.x["m"]["id"], stored, 10, "application/pdf")
+                except Exception as e:      # pragma: no cover
+                    errori.append(e)
+            ts = [threading.Thread(target=salva, args=(n,)) for n in ("nuova1", "nuova2")]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join(20)
+        finally:
+            db._move_file = vera
+        self.assertEqual(errori, [])
+        versioni = db.conn().execute("SELECT payload FROM trash WHERE kind='versione'").fetchall()
+        self.assertEqual(len(versioni), 2, "una versione è andata persa")
+        for r in versioni:
+            for stored in json.loads(r["payload"])["files"]:
+                self.assertTrue(os.path.isfile(os.path.join(db.TRASH_FILES, stored)), stored)

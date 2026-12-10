@@ -1,15 +1,21 @@
 // ============ PYTHON NEL BROWSER (Web Worker del Laboratorio codice) ============
 // Pyodide (static/vendor/pyodide: Python 3.14 compilato per il browser, con numpy e matplotlib) gira qui, in un thread a
-// parte: la pagina non si blocca e Python non può toccare niente del computer (solo un disco finto in memoria).
+// parte: la pagina non si blocca. Questo worker non parte dalla pagina dell'app ma da static/js/pysandbox.js, dentro un
+// iframe isolato (origine opaca, niente cookie, rete limitata ai file di Pyodide): il programma non può usare l'API
+// della Life SuiteU né andare in internet (L1). Il file arriva come blob, con LS_ORIGIN (l'indirizzo dell'app) in testa.
 // Quando il programma chiede un valore (input()), questo worker si ferma su una richiesta al server della Life SuiteU
-// che aspetta la riga scritta nella console (coderun.py fa solo da passacarte). Ferma: se il programma aspetta l'input,
-// la richiesta torna con «stop» e Python riceve KeyboardInterrupt; se sta calcolando, la pagina chiude il worker.
+// che aspetta la riga scritta nella console (coderun.py fa solo da passacarte; l'id del canale è segreto e lo apre la
+// pagina). Ferma: se il programma aspetta l'input, la richiesta torna con «stop» e Python riceve KeyboardInterrupt; se
+// sta calcolando, la pagina chiude l'iframe e con lui il worker.
 //
 // Messaggi dalla pagina: {t:'boot'} · {t:'run', id, files:[{name,text}], main, mpl}
 // Messaggi alla pagina: ready · bootfail · status · out · err · sys · input · got · img · done
-import { loadPyodide } from '/vendor/pyodide/pyodide.mjs';
-
-const BASE = new URL('/vendor/pyodide/', self.location.href).href;   // assoluto: Pyodide non accetta una base relativa
+/* global LS_ORIGIN */
+// questo è un worker classico (da un blob in un'origine opaca Chrome non accetta un worker «module»). Pyodide capisce
+// che tipo di worker è provando importScripts: senza, carica i suoi moduli con import(), che è quello che serve (non
+// esiste un pyodide.asm.js classico). E un programma non può caricare script con importScripts
+Object.defineProperty(self, 'importScripts', { value: undefined });
+const BASE = LS_ORIGIN + '/vendor/pyodide/';   // assoluto: Pyodide non accetta una base relativa (e qui siamo in un blob)
 // i pacchetti copiati nella Life SuiteU: gli altri non ci sono (import → ModuleNotFoundError, con un consiglio)
 const INCLUSI = new Set(['numpy', 'matplotlib', 'contourpy', 'cycler', 'fonttools', 'kiwisolver', 'packaging', 'pillow', 'pyparsing', 'python-dateutil', 'pytz', 'six']);
 const ATTESA = 10 * 60 * 1000;   // dieci minuti senza input: il programma si ferma
@@ -94,6 +100,7 @@ def _ls_run(main, mpl):
 `;
 
 async function boot() {
+  const { loadPyodide } = await import(BASE + 'pyodide.mjs');
   const lock = await (await fetch(BASE + 'pyodide-lock.json')).json();
   lock.packages = Object.fromEntries(Object.entries(lock.packages).filter(([k]) => INCLUSI.has(k)));
   py = await loadPyodide({ indexURL: BASE, lockFileContents: lock, packageBaseUrl: BASE, env: { HOME: '/home/pyodide', MPLBACKEND: 'Agg' } });
@@ -125,10 +132,10 @@ function aspettaRiga(t0) {
     let r;
     try {
       const x = new XMLHttpRequest();
-      x.open('POST', `/api/code/stdin/${run.id}/wait`, false);
-      x.setRequestHeader('Content-Type', 'application/json');
-      x.send('{}');
-      if (x.status !== 200) throw new Error(x.status === 401 ? 'la Life SuiteU si è bloccata (PIN)' : 'errore ' + x.status);
+      // senza corpo e senza intestazioni: una richiesta «semplice» (nessun preflight); vale solo l'id segreto
+      x.open('POST', `${LS_ORIGIN}/api/code/stdin/${run.id}/wait`, false);
+      x.send();
+      if (x.status !== 200) throw new Error('errore ' + x.status);
       r = JSON.parse(x.responseText);
     } catch (e) {
       post({ t: 'sys', s: `L'input non arriva: ${e.message}. Il programma riceve la fine dell'input.` });

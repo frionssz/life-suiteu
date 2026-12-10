@@ -1,31 +1,64 @@
 """Laboratorio codice: la parte del server.
 
-Python gira nel browser (Pyodide, in un Web Worker): qui non si esegue niente. Quando il programma chiede un valore
-(input()), il worker si ferma con una richiesta che aspetta qui la riga che scrivi nella console della pagina: il server
-fa solo da passacarte tra la console e il worker, con una coda per ogni esecuzione. Funziona uguale dal Mac e dal
-telefono, senza header speciali (SharedArrayBuffer dal telefono non ci sarebbe: la pagina arriva in http dalla rete).
+Python gira nel browser (Pyodide, in un Web Worker dentro un iframe isolato: static/pysandbox.html): qui non si esegue
+niente. Quando il programma chiede un valore (input()), il worker si ferma con una richiesta che aspetta qui la riga che
+scrivi nella console della pagina: il server fa solo da passacarte tra la console e il worker, con una coda per ogni
+esecuzione. Funziona uguale dal Mac e dal telefono, senza header speciali (SharedArrayBuffer dal telefono non ci sarebbe:
+la pagina arriva in http dalla rete).
+
+L'iframe ha un'origine opaca e niente cookie (L1): non può usare l'API della Life SuiteU. Per questo il canale dell'input
+lo apre la pagina (con la sua sessione) e il server gli dà un id segreto e casuale: il worker aspetta le righe con
+quell'id, che vale solo per quel canale e solo finché l'esecuzione è aperta. Chi non ha l'id non legge niente.
 """
-import queue, re, threading, time
+import queue, re, secrets, threading, time
 
 RUN_ID = re.compile(r"[A-Za-z0-9_-]{16,64}")
 POLL = 25            # secondi di una singola attesa: poi il worker richiede (e tiene il conto dei 10 minuti)
 KEEP = 20 * 60       # una coda senza movimento da 20 minuti viene buttata
 MAX_LINE = 64 * 1024
+MAX_CANALI = 16      # esecuzioni di Python aperte insieme (schede, dispositivi): oltre, si chiude la più vecchia (B7)
+MAX_CODA = 256       # righe in attesa in un canale (scritte prima che il programma le chieda): oltre, errore (B7)
 
 _canali = {}         # id dell'esecuzione -> [coda, ultimo uso]
 _lock = threading.Lock()
 
 
-def _canale(run_id):
+def _pulisci(now):
+    for k in [k for k, (_, t) in _canali.items() if now - t > KEEP]:
+        _canali.pop(k, None)
+
+
+def stdin_open():
+    """La pagina apre il canale dell'input di una nuova esecuzione: l'id è segreto (lo conosce solo la pagina, che lo
+    passa al suo worker)."""
     now = time.time()
     with _lock:
-        for k in [k for k, (_, t) in _canali.items() if now - t > KEEP]:
-            _canali.pop(k, None)
+        _pulisci(now)
+        while len(_canali) >= MAX_CANALI:
+            _canali.pop(min(_canali, key=lambda k: _canali[k][1]), None)
+        run_id = secrets.token_urlsafe(24)
+        _canali[run_id] = [queue.Queue(MAX_CODA), now]
+        return run_id
+
+
+def _canale(run_id):
+    if not RUN_ID.fullmatch(run_id or ""):
+        raise ValueError("esecuzione non valida")
+    now = time.time()
+    with _lock:
+        _pulisci(now)
         c = _canali.get(run_id)
         if not c:
-            c = _canali[run_id] = [queue.Queue(), now]
+            raise LookupError("esecuzione finita")
         c[1] = now
         return c[0]
+
+
+def _metti(run_id, item):
+    try:
+        _canale(run_id).put_nowait(item)
+    except queue.Full:
+        raise ValueError("troppe righe in attesa: il programma non le sta leggendo") from None
 
 
 def stdin_send(run_id, item):
@@ -35,9 +68,9 @@ def stdin_send(run_id, item):
         raise ValueError("esecuzione non valida")
     t = item.get("t")
     if t == "line":
-        _canale(run_id).put({"t": "line", "s": str(item.get("s") or "")[:MAX_LINE]})
+        _metti(run_id, {"t": "line", "s": str(item.get("s") or "")[:MAX_LINE]})
     elif t in ("eof", "stop"):
-        _canale(run_id).put({"t": t})
+        _metti(run_id, {"t": t})
     elif t == "end":
         with _lock:
             _canali.pop(run_id, None)
@@ -46,11 +79,14 @@ def stdin_send(run_id, item):
 
 
 def stdin_wait(run_id):
-    """Dal worker: aspetta (al massimo POLL secondi) la prossima riga. {"t": "again"} = niente ancora, richiedi."""
-    if not RUN_ID.fullmatch(run_id or ""):
-        raise ValueError("esecuzione non valida")
+    """Dal worker: aspetta (al massimo POLL secondi) la prossima riga. {"t": "again"} = niente ancora, richiedi;
+    {"t": "eof"} se il canale non c'è più (esecuzione chiusa o id sbagliato)."""
     try:
-        return _canale(run_id).get(timeout=POLL)
+        q = _canale(run_id)
+    except LookupError:
+        return {"t": "eof"}
+    try:
+        return q.get(timeout=POLL)
     except queue.Empty:
         return {"t": "again"}
 
@@ -79,6 +115,12 @@ PING_S = 180
 # le cartelle temporanee: «ls-code-<porta>-…» (server.py imposta la porta), così una copia di prova su un'altra porta non
 # tocca mai i programmi della Life SuiteU vera
 PREFISSO = "ls-code-"
+# L11/L12: output del compilatore mostrato al massimo; cartella temporanea della corsa (spazio e numero di file);
+# pezzi di output in coda tra i lettori e la pagina (oltre, il programma aspetta sulla scrittura invece di riempire la memoria)
+MAX_CC = 1024 * 1024
+MAX_TMP_MB, MAX_TMP_FILE = 200, 2000
+CODA_PEZZI = 64
+AVVIO = time.time()   # quando è partito questo server (pulisci_orfani tocca solo i processi partiti prima)
 MAX_FILE, MAX_FILES = 1024 * 1024, 20
 
 
@@ -254,32 +296,62 @@ def _discendenti(pid):
     return out
 
 
+def _exe(pid):
+    """Il percorso dell'eseguibile di un processo, come lo dà il sistema (non si può falsificare), o ""."""
+    try:
+        if IS_MAC and _libproc is not None:
+            buf = ctypes.create_string_buffer(4096)
+            return buf.value.decode("utf-8", "replace") if _libproc.proc_pidpath(int(pid), buf, 4096) > 0 else ""
+        if IS_LINUX:
+            return os.path.realpath(os.readlink(f"/proc/{pid}/exe"))
+    except (OSError, ValueError):
+        pass
+    return ""
+
+
+def _processi(colonne="pid="):
+    """Le righe di `ps` per i processi di questo utente."""
+    try:
+        r = subprocess.run(["ps", "-U", str(os.getuid()), "-o", colonne], capture_output=True, text=True, timeout=5)
+        return r.stdout.splitlines()
+    except Exception:
+        return []
+
+
 def _della_corsa(tmp):
     """I processi di questo utente che eseguono un file della cartella temporanea della corsa: anche quelli che si sono
     staccati (fork + setsid) e non sono più figli del programma. Nella sandbox il programma non può avviare altri
     programmi, quindi ogni suo processo esegue il suo stesso file. Il percorso lo dà il sistema (non si può falsificare)."""
-    if not tmp:
+    if not tmp or not (IS_MAC or IS_LINUX):
         return []
     radice = os.path.realpath(tmp) + os.sep
-    out = []
-    try:
-        if IS_MAC and _libproc is not None:
-            r = subprocess.run(["ps", "-U", str(os.getuid()), "-o", "pid="], capture_output=True, text=True, timeout=5)
-            buf = ctypes.create_string_buffer(4096)
-            for x in r.stdout.split():
-                if x.isdigit() and _libproc.proc_pidpath(int(x), buf, 4096) > 0 and buf.value.decode("utf-8", "replace").startswith(radice):
-                    out.append(int(x))
-        elif IS_LINUX:
-            for d in os.listdir("/proc"):
-                if d.isdigit():
-                    try:
-                        if os.path.realpath(os.readlink(f"/proc/{d}/exe")).startswith(radice):
-                            out.append(int(d))
-                    except OSError:
-                        pass
-    except Exception:
-        return []
-    return [x for x in out if x != os.getpid()]
+    return [int(x) for x in (r.strip() for r in _processi())
+            if x.isdigit() and int(x) != os.getpid() and _exe(x).startswith(radice)]
+
+
+def _secondi_di_vita(etime):
+    """«[[gg-]hh:]mm:ss» di `ps -o etime` in secondi."""
+    giorni, _, resto = etime.strip().rpartition("-")
+    parti = [int(x) for x in resto.split(":")]
+    while len(parti) < 3:
+        parti.insert(0, 0)
+    return (int(giorni) if giorni else 0) * 86400 + parti[0] * 3600 + parti[1] * 60 + parti[2]
+
+
+def _cartella_troppo_piena(tmp):
+    """L12: la cartella della corsa ha superato lo spazio o il numero di file (il limite per file da solo non basta:
+    tanti file da 10 MB riempirebbero il disco)."""
+    tot, n = 0, 0
+    for radice, cartelle, files in os.walk(tmp):
+        n += len(files) + len(cartelle)
+        for f in files:
+            try:
+                tot += os.lstat(os.path.join(radice, f)).st_size
+            except OSError:
+                pass
+        if n > MAX_TMP_FILE or tot > MAX_TMP_MB * 1024 * 1024:
+            return True
+    return False
 
 
 def _uccidi(p, tmp=None):
@@ -473,6 +545,7 @@ class _Corsa:
         self.fermato = False
         self.ping = time.monotonic()   # l'ultimo segno di vita della pagina (ogni 5 s mentre il programma gira)
         self.lock = threading.Lock()
+        self.basta = threading.Event()   # la corsa è finita: i lettori dell'output non aspettano più (L11)
 
     def scrivi(self, item):
         with self.lock:
@@ -524,17 +597,32 @@ def valida(b):
     return {"lang": lang, "std": std, "studio": bool(b.get("studio")), "files": out}
 
 
-def _leggi(stream, k, q):
+def _leggi(stream, k, q, letti=None, basta=None):
+    """Legge un canale del programma a pezzi. La coda è limitata (CODA_PEZZI): se la pagina legge piano, qui si aspetta
+    e il programma si ferma sulla scrittura, invece di accumulare l'output nella memoria del server (L11). letti = un
+    contatore [byte] condiviso, aggiornato qui: il limite dell'output vale anche quando la pagina è indietro.
+    basta = un Event: la corsa è finita e nessuno legge più la coda (il lettore non resta fermo per sempre)."""
+    def metti(x):
+        while True:
+            try:
+                q.put(x, timeout=0.5)
+                return True
+            except queue.Full:
+                if basta is not None and basta.is_set():
+                    return False
     try:
         while True:
             b = os.read(stream.fileno(), 65536)
             if not b:
                 break
-            q.put((k, b))
+            if letti is not None:
+                letti[0] += len(b)
+            if not metti((k, b)):
+                return
     except (OSError, ValueError):
         pass
     finally:
-        q.put((k, None))
+        metti((k, None))
 
 
 def esegui(spec, emit, lim, dati_dir):
@@ -578,16 +666,20 @@ def esegui(spec, emit, lim, dati_dir):
         with c.lock:
             c.proc = p = subprocess.Popen(_avvolto(cmd, tmp, cpu=60), cwd=tmp, env=env, stdin=subprocess.DEVNULL,
                                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=not IS_WIN)
-        q = queue.Queue()
-        threading.Thread(target=_leggi, args=(p.stdout, "cc", q), daemon=True).start()
+        q = queue.Queue(CODA_PEZZI)
+        threading.Thread(target=_leggi, args=(p.stdout, "cc", q, None, c.basta), daemon=True).start()
         dec, aperti, ultimo_battito = codecs.getincrementaldecoder("utf-8")("replace"), 1, time.monotonic()
+        cc_byte = 0
         while aperti or p.poll() is None:
             try:
                 k, b = q.get(timeout=0.25)
                 if b is None:
                     aperti -= 1
-                else:
+                elif cc_byte <= MAX_CC:
+                    cc_byte += len(b)
                     emit({"t": "cc", "s": dec.decode(b).replace(tmp + os.sep, "")})
+                    if cc_byte > MAX_CC:
+                        emit({"t": "cc", "s": "\n(… i messaggi del compilatore continuano: mostrato solo il primo MB)\n"})
             except queue.Empty:
                 pass
             if time.monotonic() - ultimo_battito > 1:
@@ -613,12 +705,15 @@ def esegui(spec, emit, lim, dati_dir):
                                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                           start_new_session=not IS_WIN)
         emit({"t": "run"})
-        q = queue.Queue()
-        for s, k in ((p.stdout, "out"), (p.stderr, "err")):
-            threading.Thread(target=_leggi, args=(s, k, q), daemon=True).start()
+        q, letti = queue.Queue(CODA_PEZZI), [0]
+        for s_, k in ((p.stdout, "out"), (p.stderr, "err")):
+            threading.Thread(target=_leggi, args=(s_, k, q, letti, c.basta), daemon=True).start()
         decs = {k: codecs.getincrementaldecoder("utf-8")("replace") for k in ("out", "err")}
         t0 = attivo = ultimo_battito = time.monotonic()
         cpu, rss, byte, aperti, fermo, motivo, finito, ru = 0.0, 0, 0, 2, False, None, None, None
+        # L12: CPU e memoria contano per tutti i processi della corsa (i figli hanno ognuno il suo limite di CPU dal
+        # sistema, ma insieme non devono superarlo). L'elenco dei processi e la cartella si ricontrollano ogni secondo
+        altri, cpu_altri, rss_altri, ultimo_giro = [], {}, 0, 0.0
         attesa_s, out_max, mem_max = lim["input_min"] * 60, lim["out_mb"] * 1024 * 1024, lim["mem_mb"] * 1024 * 1024
         while True:
             try:
@@ -645,19 +740,33 @@ def esegui(spec, emit, lim, dati_dir):
                         finito, ru = os.waitstatus_to_exitcode(st), r
                         p.returncode = finito
             if finito is None:
+                if not IS_WIN and now - ultimo_giro > 1:
+                    ultimo_giro = now
+                    altri = [x for x in set(_discendenti(p.pid) + _della_corsa(c.tmp)) if x != p.pid]
+                    rss_altri = 0
+                    for x in altri:
+                        mx = misura(x)
+                        if mx:
+                            cpu_altri[x] = max(cpu_altri.get(x, 0.0), mx[0])
+                            rss_altri += mx[1]
+                    if _cartella_troppo_piena(c.tmp):
+                        motivo = "disco"
                 m = misura(p.pid, getattr(p, "_handle", None))
                 if m:
-                    if m[0] > cpu + 0.005:
+                    tot = m[0] + sum(cpu_altri.values())
+                    if tot > cpu + 0.005:
                         attivo = now
                         if fermo:
                             fermo = False
                             emit({"t": "busy"})
-                    cpu, rss = max(cpu, m[0]), m[1]
+                    cpu, rss = max(cpu, tot), m[1] + rss_altri
                 # fermo da un po' (niente CPU, niente output): aspetta un input (o dorme)
                 if not fermo and now - attivo > 0.45:
                     fermo = True
                     emit({"t": "idle"})
-                if byte > out_max:
+                if motivo:
+                    pass   # già deciso (la cartella è piena)
+                elif max(byte, letti[0]) > out_max:
                     motivo = "output"
                 elif fermo and now - attivo > attesa_s:
                     motivo = "attesa"
@@ -682,7 +791,7 @@ def esegui(spec, emit, lim, dati_dir):
             if finito is not None and (aperti == 0 or now - attivo > 0.5):
                 break
         if ru is not None:
-            cpu = ru.ru_utime + ru.ru_stime
+            cpu = max(cpu, ru.ru_utime + ru.ru_stime + sum(cpu_altri.values()))
         _uccidi(p, c.tmp)   # i processi figli rimasti in giro
         sig = -finito if finito is not None and finito < 0 else 0
         if not motivo and sig in (getattr(signal, "SIGXCPU", 24),):
@@ -690,6 +799,7 @@ def esegui(spec, emit, lim, dati_dir):
         emit({"t": "exit", "code": finito, "signal": sig, "segnale": signal.Signals(sig).name if sig else None,
               "motivo": motivo, "cpu": round(cpu, 3), "ms": round((time.monotonic() - t0) * 1000), "lim": lim})
     finally:
+        c.basta.set()
         with c.lock:
             p = c.proc
             c.proc = None
@@ -719,11 +829,20 @@ def pulisci_orfani():
     Si riconoscono dalla cartella temporanea nella riga di comando, con la porta di questo server."""
     base = os.path.join(os.path.realpath(tempfile.gettempdir()), PREFISSO)
     if not IS_WIN:
-        r = _run(["pgrep", "-U", str(os.getuid()), "-f", base], 10)
-        for pid in (r.stdout.split() if r else []):
-            if pid.isdigit() and int(pid) != os.getpid():
+        # B7: solo i processi che eseguono un file di una cartella del laboratorio di questa porta (il percorso lo dà
+        # il sistema) e partiti prima di questo server. Prima bastava avere quel testo nella riga di comando
+        vita_server = time.time() - AVVIO
+        for riga in _processi("pid=,etime="):
+            parti = riga.split()
+            if len(parti) != 2 or not parti[0].isdigit() or int(parti[0]) == os.getpid():
+                continue
+            try:
+                prima = _secondi_di_vita(parti[1]) >= vita_server
+            except ValueError:
+                continue
+            if prima and _exe(parti[0]).startswith(base):
                 try:
-                    os.kill(int(pid), signal.SIGKILL)
+                    os.kill(int(parti[0]), signal.SIGKILL)
                 except OSError:
                     pass
     for d in glob.glob(base + "*"):

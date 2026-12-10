@@ -11,7 +11,7 @@
 // solo va in «Programmi/<nome>.<estensione>», un progetto di più file nella cartella «Programmi/<nome>/». Salvare di nuovo
 // aggiorna gli stessi file (la versione di prima va nel cestino).
 import { S, db, api, changed } from './store.js';
-import { esc, I, toast, modal } from './util.js';
+import { esc, I, toast, modal, confirmBox } from './util.js';
 import { askName, folderPath } from './folders.js';
 import { splitHTML, vgripHTML, sizeBtnHTML, applySplit, applyChat } from './split.js';
 import { selettoreHTML, mostraLab, piuLab, lkLabs } from './labsel.js';
@@ -532,6 +532,16 @@ async function prepara(cid) {
   };
   // il testo dell'editor nel progetto (prima di salvare o allegare)
   L.sync = () => { const f = fileAttivo(); if (f) { f.text = L.ed.state.doc.toString(); stati.set(chiave(f.name), L.ed.state); } };
+  // il progetto di quel linguaggio ha qualcosa che si perderebbe sostituendolo? (modifiche non salvate nei materiali, oppure
+  // un programma tuo mai salvato e diverso dall'esempio)
+  L.haModifiche = lang => {
+    L.sync();
+    const p = ws.progs[lang];
+    if (!p) return false;
+    if (p.link) return sporco(p);
+    const base = nuovoProg(lang).files;
+    return p.files.length !== base.length || p.files.some((f, i) => f.name !== base[i].name || f.text !== base[i].text);
+  };
   // un progetto nuovo al posto di quello del linguaggio (un file dei materiali, un blocco della chat): torna il precedente
   L.carica = (lang, files, link, attivo) => {
     L.sync();
@@ -577,7 +587,6 @@ function principale(p, lang) {
 // Un programma alla volta in tutta la pagina. RUN = { L, id, kind, waiting, prep, byte, … }
 let RUN = null;
 const MAX_OUT = 2 * 1024 * 1024;
-const rid = () => [...crypto.getRandomValues(new Uint8Array(18))].map(b => 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_'[b & 63]).join('');
 const secondi = ms => (ms < 1000 ? `${(ms / 1000).toFixed(2).replace('.', ',')} s` : ms < 60000 ? `${(ms / 1000).toFixed(1).replace('.', ',')} s` : `${Math.floor(ms / 60000)} min ${Math.round(ms % 60000 / 1000)} s`);
 const tuttiBottoni = () => LABS.forEach(L => L.bottoni());
 
@@ -596,7 +605,8 @@ async function avvia(L) {
   for (const [k, st] of L.stati) if (k.startsWith(lang + '|') && k !== `${lang}|${p.active}`) L.stati.set(k, L.E.senzaErrori(st));
   if (lang !== 'python') return avviaSrv(L, files, lang, p);
   const main = principale(p, lang);
-  RUN = { L, id: rid(), kind: 'py', main, waiting: false, byte: 0, prep: L.con.preparato.aperto ? L.con.preparato.righe() : [], t0: performance.now() };
+  // id: il canale dell'input, aperto dal server qui sotto (segreto: il Python isolato non può aprirne da solo, L1)
+  RUN = { L, id: null, inCoda: [], kind: 'py', main, waiting: false, byte: 0, prep: L.con.preparato.aperto ? L.con.preparato.righe() : [], t0: performance.now() };
   L.run = RUN;
   tuttiBottoni();
   L.con.nuova(`▶ python ${main}`);
@@ -604,14 +614,25 @@ async function avvia(L) {
   L.con.input(true, { attesa: false });
   L.stato('carica', py.pronto ? 'In esecuzione' : 'Avvio Python…');
   const src = files.filter(f => f.name.endsWith('.py')).map(f => f.text).join('\n');
-  py.esegui({ t: 'run', id: RUN.id, files, main, mpl: /\b(matplotlib|pylab)\b/.test(src) });
+  const r = RUN, msg = { t: 'run', files, main, mpl: /\b(matplotlib|pylab)\b/.test(src) };
+  api('code/stdin', { method: 'POST', body: {} }).then(({ id }) => {
+    if (RUN !== r) return mandaAlCanale(id, { t: 'end' }).catch(() => { });   // fermato prima di partire
+    r.id = id;
+    for (const item of r.inCoda.splice(0)) inviaStdin(r, item);
+    py.esegui({ ...msg, id });
+  }, e => {
+    if (RUN !== r) return;
+    L.con.sys(`Non riesco ad avviare Python: ${e.message}`, 'ko');
+    fine(r, { code: 1 });
+  });
 }
 
 // una riga scritta nella console (o presa dall'input preparato) va al programma
+const mandaAlCanale = (id, item) => fetch(`/api/code/stdin/${id}`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(item) })
+  .then(x => { if (!x.ok && x.status !== 404) throw new Error('errore ' + x.status); });
 function inviaStdin(r, item) {
-  return fetch(`/api/code/stdin/${r.id}`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(item) })
-    .then(x => { if (!x.ok) throw new Error('errore ' + x.status); })
-    .catch(e => r.L.con.sys(`Non riesco a mandare l'input al programma: ${e.message}`, 'ko'));
+  if (!r.id) { if (item.t !== 'end') r.inCoda.push(item); return Promise.resolve(); }   // il canale si sta aprendo
+  return mandaAlCanale(r.id, item).catch(e => r.L.con.sys(`Non riesco a mandare l'input al programma: ${e.message}`, 'ko'));
 }
 function mandaRiga(L, s, { preparato = false } = {}) {
   const r = RUN;
@@ -790,7 +811,8 @@ function finaleSrv(r, d) {
     cpu: [`Superato il limite di ${lim.cpu_s || 10} s di calcolo (CPU): il programma è stato fermato. Forse un ciclo che non finisce?`, 'Limite di tempo'],
     attesa: [`Nessun input per ${String(lim.input_min ?? 10).replace('.', ',')} minuti: il programma è stato fermato.`, 'Fermato'],
     output: [`Troppo output (più di ${String(lim.out_mb ?? 2).replace('.', ',')} MB): il programma è stato fermato.`, 'Fermato'],
-    memoria: [`Troppa memoria (più di ${lim.mem_mb || 512} MB): il programma è stato fermato.`, 'Fermato'],
+    memoria: [`Troppa memoria (più di ${lim.mem_mb || 512} MB, contando tutti i suoi processi): il programma è stato fermato.`, 'Fermato'],
+    disco: ['Il programma ha scritto troppi file (più di 200 MB o 2000 file nella sua cartella): è stato fermato.', 'Fermato'],
     tempo: ['Il programma gira da più di 30 minuti: fermato.', 'Fermato'],
     fermato: ['Fermato.', 'Fermato'],
     occupato: ["C'è già un programma in esecuzione: fermalo prima di avviarne un altro.", 'Occupato'],
@@ -806,11 +828,56 @@ function finaleSrv(r, d) {
 }
 
 // ---------------------------------------------------------------- Python nel browser (pyworker.js)
+// Python non gira in un worker di questa pagina ma in un iframe isolato (static/pysandbox.html: origine opaca, niente
+// cookie, rete limitata ai file di Pyodide), che a sua volta avvia il worker (L1). Qui un oggetto che si usa come un
+// Worker: postMessage, onmessage, onerror, terminate (= togliere l'iframe, e il worker muore con lui). L'iframe sta in
+// body, fuori da #view, così i ridisegni della pagina non lo toccano.
+const PY_MSG = new Set(['ready', 'bootfail', 'status', 'out', 'err', 'sys', 'input', 'got', 'img', 'done']);
+// dall'iframe arriva solo quello che ci aspettiamo, con i tipi giusti: il programma Python non deve poter mandare altro
+function pulisciMsg(m) {
+  if (!m || typeof m !== 'object' || !PY_MSG.has(m.t)) return null;
+  const str = v => typeof v === 'string' ? v : '';
+  const num = v => typeof v === 'number' && Number.isFinite(v) ? v : 0;
+  switch (m.t) {
+    case 'out': case 'err': case 'sys': case 'bootfail': return { t: m.t, s: str(m.s) };
+    case 'status': return { t: 'status', s: str(m.s), what: str(m.what).slice(0, 80) };
+    case 'img': return { t: 'img', png: str(m.png) };
+    case 'ready': return { t: 'ready', version: str(m.version) };
+    case 'got': return { t: 'got', eof: !!m.eof };
+    case 'done': return { t: 'done', code: num(m.code), tb: str(m.tb), ms: num(m.ms), stopped: !!m.stopped, timeout: !!m.timeout };
+    default: return { t: m.t };
+  }
+}
+function sandboxPython() {
+  const fr = document.createElement('iframe');
+  fr.className = 'py-sandbox';
+  fr.hidden = true;
+  fr.tabIndex = -1;
+  fr.setAttribute('aria-hidden', 'true');
+  fr.setAttribute('sandbox', 'allow-scripts');   // MAI allow-same-origin: è l'isolamento
+  fr.src = '/pysandbox.html';
+  const ch = new MessageChannel();
+  let coda = [];
+  const w = {
+    onmessage: null, onerror: null,
+    postMessage(m) { if (coda) coda.push(m); else ch.port1.postMessage(m); },
+    terminate() { coda = []; try { ch.port1.close(); } catch { } fr.remove(); },
+  };
+  ch.port1.onmessage = e => {
+    if (e.data?.t === 'sandbox') { const q = coda || []; coda = null; for (const m of q) ch.port1.postMessage(m); return; }
+    if (e.data?.t === 'werr') return w.onerror?.({ message: typeof e.data.s === 'string' ? e.data.s : '' });
+    const m = pulisciMsg(e.data);
+    if (m) w.onmessage?.({ data: m });
+  };
+  fr.addEventListener('load', () => fr.contentWindow?.postMessage({ t: 'ls-port' }, '*', [ch.port2]), { once: true });
+  document.body.append(fr);
+  return w;
+}
 const py = {
   w: null, pronto: false,
   worker() {
     if (this.w) return this.w;
-    const w = this.w = new Worker('/js/pyworker.js', { type: 'module' });
+    const w = this.w = sandboxPython();
     // i messaggi rimasti in coda da un worker già chiuso (Ferma) non devono finire nell'esecuzione dopo
     w.onmessage = e => { if (w === this.w) this.msg(e.data); };
     w.onerror = e => {
@@ -991,6 +1058,7 @@ export async function codeOpenFile(c, id) {
     };
     const L = await apriLab(c);
     if (!L) return;
+    if (L.haModifiche(lang) && !await confirmBox(`Il programma ${LINGUE[lang].nome} aperto nel laboratorio ha modifiche non salvate. Aprendo «${esc(link.nome)}» le perdi. Aprirlo lo stesso?`, { ok: 'Apri e scarta', danger: true })) return;
     const annulla = L.carica(lang, files, link, nomeFileValido(m.filename));
     toast(`Aperto «${link.nome}» nel laboratorio`, '', { action: 'Annulla', onAction: annulla });
   } catch (err) { toast('Non riesco ad aprirlo: ' + err.message, 'err'); }
@@ -1057,6 +1125,7 @@ export async function codeOpenBlock(c, btn) {
   if (!L) return;
   if (pezzi.length > 1) {
     // più file: un programma nuovo (quello di prima torna con Annulla)
+    if (L.haModifiche(lang) && !await confirmBox(`Il programma ${LINGUE[lang].nome} aperto nel laboratorio ha modifiche non salvate. Aprendo questi file le perdi. Aprirli lo stesso?`, { ok: 'Apri e scarta', danger: true })) return;
     const visti = new Set(), files = pezzi.filter(x => !visti.has(x.name.toLowerCase()) && visti.add(x.name.toLowerCase())).map(x => ({ name: x.name, text: x.text }));
     const annulla = L.carica(lang, files, null, io.name);
     toast(`Aperti ${files.length} file nel laboratorio`, '', { action: 'Annulla', onAction: annulla });

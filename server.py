@@ -30,7 +30,9 @@ MAX_IMPORT_ZIP = 4 * 1024 * 1024 * 1024   # un'esportazione .zip con le immagini
 # i formati degli sfondi che il modulo mimetypes di Python non sempre conosce
 mimetypes.add_type("image/webp", ".webp")
 mimetypes.add_type("image/avif", ".avif")
-COOKIE = "ls_session"
+# il nome del cookie contiene la porta (S4): i cookie valgono per tutte le porte di localhost, così la copia di prova
+# (8799) o un altro servizio locale non ricevono né sovrascrivono la sessione della Life SuiteU vera
+COOKIE = f"ls_session_{PORT}"
 # tentativi del PIN sbagliati: chiave (ip, o "*" per tutta la rete) -> [errori, bloccato fino a, blocchi già subiti].
 # Il controllo e il conteggio avvengono sotto PIN_LOCK, uno alla volta: con richieste parallele non si prova di più
 FAILS = {}
@@ -53,11 +55,15 @@ def pin_set():
 
 
 def session_ttl():
-    m = int(db.get_settings()["security"].get("autolock_min") or 0)
+    try:
+        m = int(db.get_settings()["security"].get("autolock_min") or 0)
+    except (TypeError, ValueError, AttributeError):
+        m = 15   # un valore rovinato (da un file vecchio) non blocca l'app: vale il blocco di base (S3)
     return m * 60 if m > 0 else 12 * 3600
 
 
-def valid_session(token):
+def valid_session(token, rinnova=True):
+    """La sessione esiste e non è scaduta. rinnova=False: una richiesta automatica della pagina, che non la tiene viva."""
     if not token:
         return False
     r = db.conn().execute("SELECT last_seen FROM sessions WHERE token=?", (token,)).fetchone()
@@ -67,8 +73,9 @@ def valid_session(token):
         with db.tx():
             db.conn().execute("DELETE FROM sessions WHERE token=?", (token,))
         return False
-    with db.tx():
-        db.conn().execute("UPDATE sessions SET last_seen=? WHERE token=?", (time.time(), token))
+    if rinnova:
+        with db.tx():
+            db.conn().execute("UPDATE sessions SET last_seen=? WHERE token=?", (time.time(), token))
     return True
 
 
@@ -239,8 +246,29 @@ def host_name_ok(host):
         return False
 
 
+STDIN_WAIT = re.compile(r"/api/code/stdin/([A-Za-z0-9_-]{16,64})/wait")
+
 # la galleria degli sfondi e il secondo cervello (schede e ripassi) hanno le loro rotte, non il CRUD generico
 COLLECTIONS = set(db.TABLES) - {"backgrounds"} - db.MEMORIA_TABLES - db.AI_TABLES
+
+
+class _Contatore:
+    """Il canale della richiesta, che conta i byte letti (B6)."""
+    def __init__(self, f):
+        self.f, self.n = f, 0
+
+    def read(self, *a):
+        b = self.f.read(*a)
+        self.n += len(b)
+        return b
+
+    def readline(self, *a):
+        b = self.f.readline(*a)
+        self.n += len(b)
+        return b
+
+    def __getattr__(self, k):
+        return getattr(self.f, k)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -252,6 +280,41 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         if os.environ.get("LS_DEBUG"):
             sys.stderr.write("%s - %s\n" % (self.client_address[0], fmt % args))
+
+    # ---- intestazioni di sicurezza (S7), aggiunte a ogni risposta in end_headers:
+    # - nessun altro sito può mostrare la Life SuiteU dentro una sua pagina (clic nascosti su «Svuota il cestino»):
+    #   X-Frame-Options DENY e frame-ancestors 'none'. Eccezioni: i file dei materiali, che il visore dell'app mostra in
+    #   un suo iframe (solo la stessa origine), e la pagina isolata di Python, che ha la sua politica (L1);
+    # - nosniff: il browser non indovina il tipo di un file (un testo non diventa mai uno script);
+    # - Referrer-Policy same-origin e non no-referrer: con no-referrer Chrome manda «Origin: null» su ogni salvataggio
+    #   (POST, PUT, DELETE) anche verso la stessa app, e il controllo same_origin() li rifiuterebbe. Con same-origin
+    #   l'indirizzo della pagina non esce mai verso altri siti, e l'Origin resta quello vero.
+    def send_response(self, code, message=None):
+        self._sent = set()
+        super().send_response(code, message)
+
+    def send_header(self, keyword, value):
+        if hasattr(self, "_sent"):
+            self._sent.add(keyword.lower())
+        super().send_header(keyword, value)
+
+    def end_headers(self):
+        sent = getattr(self, "_sent", set())
+        if "x-content-type-options" not in sent:
+            self.send_header("X-Content-Type-Options", "nosniff")
+        if "referrer-policy" not in sent:
+            self.send_header("Referrer-Policy", "same-origin")
+        # una sola Content-Security-Policy per risposta: chi ne manda una sua ci mette anche frame-ancestors
+        cornice, csp = getattr(self, "cornice", "none"), "content-security-policy" in sent
+        if cornice == "none":
+            self.send_header("X-Frame-Options", "DENY")
+            if not csp:
+                self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+        elif cornice == "self":
+            self.send_header("X-Frame-Options", "SAMEORIGIN")
+            if not csp:
+                self.send_header("Content-Security-Policy", "frame-ancestors 'self'")
+        super().end_headers()
 
     # ---- helpers
     @property
@@ -320,7 +383,7 @@ class Handler(BaseHTTPRequestHandler):
     # i tipi di file che il browser potrebbe eseguire come pagina (script dentro un svg o un html caricato)
     ACTIVE_TYPES = ("text/html", "image/svg+xml", "application/xhtml+xml", "text/xml", "application/xml")
 
-    def send_file(self, path, download_name=None, cache=True, untrusted=False):
+    def send_file(self, path, download_name=None, cache=True, untrusted=False, extra=None):
         """untrusted = un file caricato (materiali): il browser non deve indovinarne il tipo e, se è una pagina o un
         svg, lo apre in una sandbox senza script e senza i permessi dell'app."""
         if not os.path.isfile(path):
@@ -335,6 +398,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(304)
             self.send_header("ETag", tag)
             self.send_header("Cache-Control", "no-cache")
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
             self.end_headers()
             return
         self.send_response(200)
@@ -350,7 +415,10 @@ class Handler(BaseHTTPRequestHandler):
         if untrusted:
             self.send_header("X-Content-Type-Options", "nosniff")
             if ctype in self.ACTIVE_TYPES:
-                self.send_header("Content-Security-Policy", "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'")
+                self.send_header("Content-Security-Policy", "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; "
+                                 + ("frame-ancestors 'self'" if getattr(self, "cornice", "none") == "self" else "frame-ancestors 'none'"))
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         with open(path, "rb") as f:
             while chunk := f.read(256 * 1024):
@@ -370,10 +438,13 @@ class Handler(BaseHTTPRequestHandler):
         while left > 0 and (chunk := self.rfile.read(min(left, 1024 * 1024))):
             left -= len(chunk)
 
-    def authorized(self):
+    def authorized(self, rinnova=True):
+        # senza PIN entra solo chi è davvero su questo Mac: indirizzo di loopback E nome localhost sulla porta giusta.
+        # Un tunnel o un proxy locale (ssh -R, inoltro delle porte di VS Code, tailscale serve) arriva anche lui da
+        # 127.0.0.1, ma con un altro nome o un'altra porta: senza PIN resta fuori (S5)
         if not pin_set():
-            return is_local(self.ip)
-        return valid_session(self.cookie_token())
+            return self.code_local()
+        return valid_session(self.cookie_token(), rinnova)
 
     # la pagina è stata aperta da questo computer (localhost), e non da un altro indirizzo con un nome qualsiasi:
     # l'indirizzo vero di chi chiama è di loopback E il nome nella barra degli indirizzi è localhost. Il nome da solo
@@ -411,13 +482,14 @@ class Handler(BaseHTTPRequestHandler):
         return None
 
     def deny(self):
-        if not pin_set() and not is_local(self.ip):
+        if not pin_set() and not self.code_local():
             return self.err(403, "Per usare la Life SuiteU da un altro dispositivo imposta prima un PIN dal Mac.",
                             {"code": "pin_required_for_lan"})
         return self.err(401, "Bloccata", {"code": "locked"})
 
     # ---- routing
     def route(self, method):
+        self.cornice = "none"   # vedi end_headers
         u = urllib.parse.urlparse(self.path)
         path, qs = u.path, urllib.parse.parse_qs(u.query)
         q = {k: v[0] for k, v in qs.items()}
@@ -427,6 +499,14 @@ class Handler(BaseHTTPRequestHandler):
                                  "o dall'indirizzo IP del Mac" % PORT)
         if path.startswith("/_print/") and method == "GET":
             return self.print_page(path[len("/_print/"):])
+        # il worker di Python aspetta l'input: arriva dall'iframe isolato (origine opaca, senza cookie), quindi niente
+        # sessione e niente controllo dell'origine. Vale solo con l'id segreto di un canale aperto dalla pagina (L1)
+        m = STDIN_WAIT.fullmatch(path)
+        if m and method == "POST":
+            self.drain(limit=4096)
+            if self.length() > 4096:
+                self.close_connection = True
+            return self.send_json(200, coderun.stdin_wait(m.group(1)), {"Access-Control-Allow-Origin": "*"})
         if not path.startswith("/api/"):
             if method != "GET":
                 return self.err(405, "Metodo non consentito")
@@ -439,7 +519,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if parts and parts[0] == "auth":
                 return self.auth(method, parts[1:] if len(parts) > 1 else [""])
-            if not self.authorized():
+            # le richieste automatiche della pagina (X-LS-Auto: nessun gesto da 30 s) valgono solo se la sessione è
+            # ancora viva, ma non la rinnovano: così il blocco automatico scatta anche sul server (S8)
+            if not self.authorized(rinnova=self.headers.get("X-LS-Auto") != "1"):
                 self.close_connection = True   # il corpo non viene letto
                 return self.deny()
             return self.api(method, parts, q)
@@ -466,10 +548,30 @@ class Handler(BaseHTTPRequestHandler):
     def static(self, path):
         if path in ("/", ""):
             path = "/index.html"
-        full = os.path.normpath(os.path.join(STATIC, path.lstrip("/")))
-        if not full.startswith(STATIC) or not os.path.isfile(full):
+        try:
+            full = db.inside(STATIC, path.lstrip("/"))   # mai fuori da static/ (anche con i collegamenti simbolici, B5)
+        except ValueError:
+            full = None
+        if not full or not os.path.isfile(full):
             full = os.path.join(STATIC, "index.html")
-        return self.send_file(full)
+        rel = os.path.relpath(full, os.path.realpath(STATIC)).replace(os.sep, "/")
+        extra = {}
+        if rel == "pysandbox.html":
+            # la pagina di Python (L1): va in un iframe dell'app con origine opaca (sandbox senza allow-same-origin,
+            # quindi niente cookie e niente risposte dell'API). La rete è limitata ai file di Pyodide, al worker e
+            # all'attesa dell'input; gli script solo da lì (più blob: per il worker e la compilazione del WebAssembly)
+            o = "http://" + (self.headers.get("Host") or "localhost:%d" % PORT)
+            self.cornice = "propria"
+            extra["Content-Security-Policy"] = (
+                "sandbox allow-scripts; default-src 'none'; "
+                f"script-src {o}/js/pysandbox.js {o}/vendor/pyodide/ blob: 'wasm-unsafe-eval'; worker-src blob:; "
+                f"connect-src {o}/vendor/pyodide/ {o}/js/pyworker.js {o}/api/code/stdin/; "
+                f"frame-ancestors {o}; base-uri 'none'; form-action 'none'")
+        elif rel.startswith("vendor/pyodide/") or rel == "js/pyworker.js":
+            # file pubblici letti dall'iframe isolato (origine opaca = un'altra origine): servono gli header CORS.
+            # Niente cookie: Access-Control-Allow-Origin * non permette le credenziali
+            extra["Access-Control-Allow-Origin"] = "*"
+        return self.send_file(full, extra=extra)
 
     def print_page(self, token):
         """La dispensa da stampare in PDF: solo per il Chrome invisibile lanciato da questo Mac, una volta sola."""
@@ -481,7 +583,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Security-Policy", pdf.PRINT_CSP)
+        self.send_header("Content-Security-Policy", pdf.PRINT_CSP.rstrip("; ") + "; frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(body)
 
@@ -489,7 +591,7 @@ class Handler(BaseHTTPRequestHandler):
     def auth(self, method, parts):
         action = parts[0]
         if action == "status" and method == "GET":
-            return self.send_json(200, {"pin_set": pin_set(), "unlocked": self.authorized(),
+            return self.send_json(200, {"pin_set": pin_set(), "unlocked": self.authorized(rinnova=self.headers.get("X-LS-Auto") != "1"),
                                         "local": is_local(self.ip)})
         if action == "unlock" and method == "POST":
             pin = str(self.body_json(limit=1024).get("pin", ""))
@@ -517,6 +619,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self.authorized():
                 return self.deny()
             b = self.body_json(limit=1024)
+            new = str(b.get("new", ""))
+            # togliere il PIN: solo da questo Mac (U11). Da un altro dispositivo vorrebbe dire chiudersi fuori da soli
+            if new == "" and pin_set() and not self.code_local():
+                return self.err(403, "Il PIN si può togliere solo dal Mac dove gira la Life SuiteU.")
             if pin_set():
                 cur = str(b.get("current", ""))
                 with PIN_LOCK:   # stesso limite di tentativi dello sblocco
@@ -525,7 +631,6 @@ class Handler(BaseHTTPRequestHandler):
                         return self.err(429, f"Troppi tentativi. Riprova tra {wait} secondi.")
                     if not pin_check(self.ip, cur):
                         return self.err(403, "PIN attuale errato")
-            new = str(b.get("new", ""))
             if new == "":
                 with db.tx():
                     db.conn().execute("DELETE FROM settings WHERE key IN ('pin_hash','pin_salt')")
@@ -534,10 +639,13 @@ class Handler(BaseHTTPRequestHandler):
             if not re.fullmatch(r"\d{4,8}", new):
                 return self.err(400, "Il PIN deve avere da 4 a 8 cifre")
             salt = secrets.token_hex(16)
-            db.set_setting("pin_salt", salt)
-            db.set_setting("pin_hash", hash_pin(new, salt))
             token = secrets.token_urlsafe(32)
+            # tutto o niente (B4): sale, impronta e sessioni nella stessa transazione. Prima, un'interruzione tra le
+            # due scritture lasciava un sale nuovo con l'impronta vecchia, e nessun PIN funzionava più
+            pin_hash = hash_pin(new, salt)
             with db.tx():
+                db.set_setting("pin_salt", salt)
+                db.set_setting("pin_hash", pin_hash)
                 db.conn().execute("DELETE FROM sessions")
                 db.conn().execute("INSERT INTO sessions VALUES (?,?,?)", (token, time.time(), time.time()))
             return self.send_json(200, {"ok": True, "pin_set": True},
@@ -641,14 +749,18 @@ class Handler(BaseHTTPRequestHandler):
                         db.set_setting("widgets", db.clean_widgets(b["widgets"], cur))
                 except ValueError as e:
                     return self.err(400, str(e))
-            for k in ("name", "city", "theme", "categories", "security"):
-                if k in b:
-                    v = b[k]
-                    if k == "security" and isinstance(v, dict):
-                        # si cambia una voce alla volta (blocco automatico, accesso dalla rete): le altre restano
-                        v = {**db.get_settings()["security"], **v}
-                        v["lan"] = v.get("lan") is True
-                    db.set_setting(k, v)
+            # tipi controllati prima di scrivere (S3): un valore sbagliato risponde 400 e non tocca niente
+            # (per security si cambia una voce alla volta: blocco automatico, accesso dalla rete; le altre restano)
+            nuove = {k: db.clean_general(k, b[k], db.get_settings().get(k))
+                     for k in ("name", "city", "theme", "categories", "security") if k in b}
+            try:
+                with db.tx():          # categorie e righe che le usano cambiano insieme (U10): tutto o niente
+                    for k, v in nuove.items():
+                        db.set_setting(k, v)
+                    if "categorie_cambio" in b:
+                        db.cambia_categorie(b["categorie_cambio"])
+            except ValueError as e:
+                return self.err(400, str(e))
             if isinstance(b.get("code"), dict):
                 db.set_setting("code", coderun.limiti(b["code"]))
             if isinstance(b.get("borsa"), dict):
@@ -748,9 +860,13 @@ class Handler(BaseHTTPRequestHandler):
 
         if head == "export" and method == "GET":
             data = json.dumps(db.export_all(), ensure_ascii=False, indent=2).encode()
+            # B10: lo stesso tetto dell'importazione, così ogni file esportato si può rimettere
+            if len(data) > db.MAX_ZIP_JSON:
+                return self.err(413, "I dati sono troppi per un file .json: usa l'esportazione .zip")
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Disposition",
                              f"attachment; filename=life-suite-{time.strftime('%Y-%m-%d')}.json")
             self.end_headers()
@@ -779,7 +895,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {"ok": True, "counts": counts})
 
         if head == "import" and method == "POST":
-            b = self.body_json()
+            # B10: un .json esportato entra fino al tetto del JSON dentro lo .zip (prima 20 MB, mentre l'esportazione
+            # non aveva limiti: un file esportato poteva non tornare indietro)
+            b = self.body_json(limit=db.MAX_ZIP_JSON + 1024 * 1024)
             mode = b.get("mode", "merge")
             if mode not in ("merge", "replace"):
                 return self.err(400, "Modalità di importazione non valida")
@@ -824,6 +942,7 @@ class Handler(BaseHTTPRequestHandler):
                 path = db.upload_path(m.get("stored"))   # solo file dentro data/uploads
             except ValueError:
                 return self.err(404, "File non trovato")
+            self.cornice = "self"   # il visore dell'app li mostra in un suo iframe
             return self.send_file(path, m.get("filename"), untrusted=True)
 
         # lo sfondo attivo (rotta di prima, per compatibilità): l'immagine scelta nella galleria
@@ -1213,7 +1332,9 @@ class Handler(BaseHTTPRequestHandler):
             # la copia che esce dal Mac: un .zip con il database senza chiavi, PIN e sessioni e le immagini della Memoria
             return self.send_zip(lambda f: db.backup_zip(name, f), name[:-3] + ".zip")
         if method == "POST" and len(parts) > 1 and parts[1] == "restore":
-            return self.send_json(200, {"ok": True, "safety_backup": db.restore_backup(name)})
+            esito = {}
+            safety = db.restore_backup(name, esito)
+            return self.send_json(200, {"ok": True, "safety_backup": safety, **esito})
         return self.err(404, "Non trovato")
 
     def upload(self, q):
@@ -1281,14 +1402,18 @@ class Handler(BaseHTTPRequestHandler):
         q = q or {}
         if not self.same_origin():
             return self.err(403, "Richiesta non permessa")
-        # input di Python: il browser esegue, il server passa solo il testo tra la console e il worker
-        if parts[:1] == ["stdin"] and len(parts) in (2, 3) and method == "POST":
-            body = self.body_json()   # va letto sempre: altrimenti resta nella connessione e rovina la richiesta dopo
-            if len(parts) == 3 and parts[2] == "wait":
-                return self.send_json(200, coderun.stdin_wait(parts[1]))
-            if len(parts) == 2:
+        # input di Python: il browser esegue, il server passa solo il testo tra la console e il worker. La pagina apre il
+        # canale (id segreto) e ci scrive; il worker aspetta le righe da un'altra rotta, senza sessione (route, L1)
+        if parts == ["stdin"] and method == "POST":
+            self.body_json(limit=1024)
+            return self.send_json(200, {"id": coderun.stdin_open()})
+        if parts[:1] == ["stdin"] and len(parts) == 2 and method == "POST":
+            body = self.body_json(limit=coderun.MAX_LINE * 4 + 1024)   # va letto sempre (la connessione resta pulita)
+            try:
                 coderun.stdin_send(parts[1], body)
-                return self.send_json(200, {"ok": True})
+            except LookupError:
+                return self.err(404, "Il programma è già finito")
+            return self.send_json(200, {"ok": True})
         # i compilatori trovati (refresh=1: «Controlla di nuovo», solo da questo computer)
         if parts == ["status"] and method == "GET":
             return self.send_json(200, coderun.stato(forza=bool(q.get("refresh")) and self.code_local()))
@@ -1659,10 +1784,29 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             gen.close()   # pagina chiusa o Ferma: il fornitore (es. il processo claude) si chiude subito
 
-    def do_GET(self): self.route("GET")
-    def do_POST(self): self.route("POST")
-    def do_PUT(self): self.route("PUT")
-    def do_DELETE(self): self.route("DELETE")
+    # B6: si contano i byte del corpo letti durante la richiesta. Se una risposta parte prima di averlo letto tutto
+    # (un errore anticipato, un rifiuto), la connessione si chiude: altrimenti il resto del corpo verrebbe preso per
+    # l'inizio della richiesta successiva sulla stessa connessione
+    def setup(self):
+        super().setup()
+        self.rfile = _Contatore(self.rfile)
+
+    def _gestisci(self, metodo):
+        self.rfile.n = 0
+        try:
+            self.route(metodo)
+        finally:
+            try:
+                n = int((self.headers.get("Content-Length") or "0").strip() or 0)
+            except ValueError:
+                n = 1
+            if n and self.rfile.n < n:
+                self.close_connection = True
+
+    def do_GET(self): self._gestisci("GET")
+    def do_POST(self): self._gestisci("POST")
+    def do_PUT(self): self._gestisci("PUT")
+    def do_DELETE(self): self._gestisci("DELETE")
 
 
 def lan_ip():

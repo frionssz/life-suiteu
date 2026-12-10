@@ -41,7 +41,21 @@ export function layoutSalvato(k) {
 }
 // quello che si mostra: solo i tipi conosciuti e disponibili, con una misura che il tipo ha (xl solo sul Mac)
 export function layout(k = tipoSchermo()) {
-  return layoutSalvato(k).filter(w => usabile(w.tipo)).map(w => ({ ...w, misura: misuraPer(w.tipo, w.misura, k), opzioni: w.opzioni || {} }));
+  return layoutSalvato(k).filter(w => usabile(w.tipo)).map(w => ({ ...w, misura: misuraPer(w.tipo, w.misura, k), opzioni: pulisciOpzioni(w.opzioni) }));
+}
+// W11: le opzioni vengono dal server (o da un'importazione) e possono avere il tipo sbagliato (i simboli come testo, una
+// città senza coordinate…): qui diventano quelle giuste o spariscono, così le opzioni del widget si aprono sempre
+export function pulisciOpzioni(o) {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return {};
+  const out = { ...o }, testo = v => typeof v === 'string' && v.length > 0 && v.length <= 40;
+  if ('simboli' in out) { const l = Array.isArray(out.simboli) ? out.simboli.filter(testo).slice(0, 8) : []; if (l.length) out.simboli = l; else delete out.simboli; }
+  for (const k of ['simbolo', 'periodo']) if (k in out && !testo(out[k])) delete out[k];
+  if ('citta' in out) {
+    const c = out.citta;
+    if (c && typeof c === 'object' && !Array.isArray(c) && Number.isFinite(+c.lat) && Number.isFinite(+c.lon) && c.lat !== null && c.lon !== null && c.lat !== '' && c.lon !== '') out.citta = { ...c, lat: +c.lat, lon: +c.lon };
+    else delete out.citta;
+  }
+  return out;
 }
 export const usabile = tipo => { const d = tipoDi(tipo); if (!d) return false; try { return !d.disponibile || !!d.disponibile(); } catch { return false; } };
 export const misureDi = (tipo, k) => (tipoDi(tipo)?.misure || []).filter(m => m !== 'xl' || k === 'mac');

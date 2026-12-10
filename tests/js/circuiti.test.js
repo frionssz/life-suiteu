@@ -67,6 +67,20 @@ prova('amplificatore non invertente: guadagno 10', () => {
   vicino(V(simulate(s), 'out'), 10, 1e-9, 'V(out)');
 });
 
+prova('operazionale con retroazione positiva: avviso (L7); con quella negativa nessun avviso', () => {
+  // ingressi scambiati rispetto al non invertente: l'uscita torna sull'ingresso +, il conto «torna» (10 V) ma satura
+  const pos = simulate(C([{ id: 'V1', tipo: 'V', valore: '1', nodi: ['in', '0'] }, { id: 'U1', tipo: 'OP', nodi: ['n', 'in', 'out'] },
+    { id: 'R1', tipo: 'R', valore: '1k', nodi: ['n', '0'] }, { id: 'R2', tipo: 'R', valore: '9k', nodi: ['out', 'n'] }]));
+  vero(pos.warn.some(w => /U1.*retroazione.*positiva/.test(w)), 'avviso mancante: ' + JSON.stringify(pos.warn));
+  const neg = simulate(C([{ id: 'V1', tipo: 'V', valore: '1', nodi: ['in', '0'] }, { id: 'U1', tipo: 'OP', nodi: ['in', 'n', 'out'] },
+    { id: 'R1', tipo: 'R', valore: '1k', nodi: ['n', '0'] }, { id: 'R2', tipo: 'R', valore: '9k', nodi: ['out', 'n'] }]));
+  uguale(neg.warn.filter(w => /retroazione/.test(w)), [], 'avviso inutile');
+  const inv = simulate(C([{ id: 'V1', tipo: 'V', valore: '0,5', nodi: ['in', '0'] }, { id: 'R1', tipo: 'R', valore: '1k', nodi: ['in', 'n'] },
+    { id: 'R2', tipo: 'R', valore: '10k', nodi: ['n', 'out'] }, { id: 'U1', tipo: 'OP', nodi: ['0', 'n', 'out'] }]));
+  uguale(inv.warn.filter(w => /retroazione/.test(w)), [], 'avviso inutile sull\'invertente');
+  vicino(V(inv, 'out'), -5, 1e-9, 'il valore dell\'invertente non cambia');
+});
+
 prova('in continua il condensatore è aperto e l\'induttore è un filo', () => {
   const rc = simulate(C([{ id: 'V1', tipo: 'V', valore: '5', nodi: ['a', '0'] }, { id: 'R1', tipo: 'R', valore: '1k', nodi: ['a', 'b'] },
     { id: 'C1', tipo: 'C', valore: '1u', nodi: ['b', '0'] }]));
@@ -175,4 +189,36 @@ prova('titoli e valori scritti dall\'AI non finiscono nel disegno come HTML', ()
   const svg = svgOf(layout(s), { standalone: true });
   const t = document.createElement('template'); t.innerHTML = svg;
   vero(!t.content.querySelector('script, img, b, [onerror], [onmouseover]'), 'elementi pericolosi nel disegno');
+});
+
+prova('scheda 3D: cambiando circuito le geometrie della scheda di prima si liberano, quelle condivise no (L8)', async () => {
+  const { createViewer } = await import('/js/circuit3d.js');
+  const THREE = await import('three');
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;left:0;top:0;width:480px;height:320px';
+  document.body.appendChild(host);
+  try {
+    const v = createViewer(host);
+    if (!v.renderer) return;   // niente WebGL in questo Chrome: non si può provare
+    const circ = () => {
+      const s = C([{ id: 'V1', tipo: 'V', valore: '5', nodi: ['a', '0'] }, { id: 'R1', tipo: 'R', valore: '1k', nodi: ['a', 'b'] },
+        { id: 'R2', tipo: 'R', valore: '2k', nodi: ['b', '0'] }, { id: 'C1', tipo: 'C', valore: '1u', nodi: ['b', '0'] }]);
+      return [s, layout(s), simulate(s)];
+    };
+    const mostra = () => { const [s, L, sim] = circ(); v.show(s, L, sim, {}); };
+    mostra();
+    // le geometrie della scheda: quante volte sono usate da una mesh
+    const usi = new Map();
+    for (const p of v.parts.values()) p.traverse(o => { if (o.geometry) usi.set(o.geometry, (usi.get(o.geometry) || 0) + 1); });
+    vero(usi.size > 5, 'la scheda doveva avere delle geometrie: ' + usi.size);
+    const liberate = new Set();
+    for (const g of usi.keys()) g.addEventListener('dispose', () => liberate.add(g));
+    mostra();   // un'altra scheda al posto della prima
+    const proprie = [...usi].filter(([g, n]) => n === 1).map(([g]) => g), condivise = [...usi].filter(([g, n]) => n > 2).map(([g]) => g);
+    vero(proprie.length > 3, 'servono geometrie proprie (reofori): ' + proprie.length);
+    const mancano = proprie.filter(g => !liberate.has(g));
+    uguale(mancano.length, 0, `geometrie della scheda di prima rimaste in memoria: ${mancano.length} su ${proprie.length}`);
+    vero(condivise.length > 0 && condivise.every(g => !liberate.has(g)), 'una geometria condivisa è stata liberata');
+    v.dispose();
+  } finally { host.remove(); }
 });

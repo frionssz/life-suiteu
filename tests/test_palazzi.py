@@ -245,7 +245,7 @@ class CestinoInOrdineDiverso(unittest.TestCase):
         self.assertTrue(usata or nel_cestino, "la foto nuova non è più di nessuno: né sulla stanza né nel cestino")
 
     def test_disegno_del_tutor_ripulito_anche_con_trucchi(self):
-        """[BUG] (difesa in profondità) la pulizia dell'SVG del tutor si aggira con tag spezzati e attributi dopo «/»: oggi
+        """(difesa in profondità) la pulizia dell'SVG del tutor si aggira con tag spezzati e attributi dopo «/»: oggi
         è innocuo perché l'SVG si mostra solo dentro un <img>, ma il commento promette un file pulito anche se scaricato."""
         for sporco in ('<svg><scr<script>x</script>ipt>alert(1)</script><rect/></svg>', '<svg><rect/onload=alert(2) /></svg>'):
             pulito = palazzi.clean_svg(sporco).lower()
@@ -361,6 +361,46 @@ class Rotte(unittest.TestCase):
             self.assertIn(b"<svg", r.corpo[:200])
         g = self.s.get("/docs/guida-memoria.pdf")
         self.assertTrue(g.stato == 200 and g.corpo.startswith(b"%PDF"))
+
+
+
+class MisureDelleFoto(unittest.TestCase):
+    """M12 (fase 4): le misure di una foto di stanza si leggono sul server dai byte (PNG, GIF, JPEG, WebP, AVIF), anche se la
+    pagina non le manda (un AVIF che il browser non decodifica restava senza misure e la stanza veniva stirata a 16:10)."""
+
+    def png(self, w, h):
+        return b"\x89PNG\r\n\x1a\n" + (13).to_bytes(4, "big") + b"IHDR" + w.to_bytes(4, "big") + h.to_bytes(4, "big") + b"\x08\x02\x00\x00\x00" + b"\x00" * 20
+
+    def jpeg(self, w, h):
+        return (b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+                + b"\xff\xdb\x00\x04\x00\x00" + b"\xff\xc0\x00\x0b\x08" + h.to_bytes(2, "big") + w.to_bytes(2, "big") + b"\x01\x01\x11\x00" + b"\x00" * 8)
+
+    def webp(self, w, h):
+        return b"RIFF\x00\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x00\x00\x00\x00" + (w - 1).to_bytes(3, "little") + (h - 1).to_bytes(3, "little") + b"\x00" * 8
+
+    def avif(self, w, h):
+        return b"\x00\x00\x00\x1cftypavif\x00\x00\x00\x00avifmif1" + b"\x00\x00\x00\x14ispe\x00\x00\x00\x00" + w.to_bytes(4, "big") + h.to_bytes(4, "big") + b"\x00" * 16
+
+    def test_le_misure_dai_byte(self):
+        gif = b"GIF89a" + (640).to_bytes(2, "little") + (480).to_bytes(2, "little") + b"\x00" * 20
+        for nome, dati, atteso in (("png", self.png(1200, 800), (1200, 800)), ("jpeg", self.jpeg(1600, 900), (1600, 900)),
+                                   ("webp", self.webp(1000, 500), (1000, 500)), ("avif", self.avif(4032, 3024), (4032, 3024)),
+                                   ("gif", gif, (640, 480))):
+            self.assertEqual(palazzi.misure_immagine(dati), atteso, nome)
+        for dati in (b"", b"niente", b"\x89PNG\r\n\x1a\n", self.png(0, 5), b"\xff\xd8\xff\xe0" + b"\x00" * 30):
+            self.assertIsNone(palazzi.misure_immagine(dati))
+
+    def test_una_foto_senza_misure_dalla_pagina_ha_quelle_vere(self):
+        aiuti.db_nuovo("misure-m12")
+        a = db.insert("courses", {"name": "Analisi"})
+        p = palazzi.create_palace({"title": "Casa", "course_id": a["id"]})
+        rid = p["rooms"][0]["id"]
+        room, _ = palazzi.set_room_photo(rid, self.avif(3000, 2000), ("avif", "image/avif"))             # nessuna misura dalla pagina
+        self.assertEqual((room["width"], room["height"]), (3000, 2000))
+        room, _ = palazzi.set_room_photo(rid, self.png(900, 900), ("png", "image/png"), "1600", "1000")  # la pagina sbaglia: contano i byte
+        self.assertEqual((room["width"], room["height"]), (900, 900))
+        room, _ = palazzi.set_room_photo(rid, b"\x89PNG\r\n\x1a\n", ("png", "image/png"), "1600", "1000")  # byte illeggibili: valgono quelle della pagina
+        self.assertEqual((room["width"], room["height"]), (1600, 1000))
 
 
 if __name__ == "__main__":

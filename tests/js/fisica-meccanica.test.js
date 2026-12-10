@@ -163,6 +163,26 @@ prova('resistenza lineare: soluzione esatta, punto più alto e suolo', () => {
   bilancio(m);
 });
 
+prova('resistenza lineare minuscola (k = 10⁻¹⁰ 1/s): niente perdita di cifre, torna il vuoto con la correzione del primo ordine (F16)', () => {
+  const v0 = 30, al = 60, vx0 = v0 * Math.cos(rad(al)), vy0 = v0 * Math.sin(rad(al)), h0 = 2;
+  for (const k of [1e-10, 1e-7, 1e-4]) {
+    const { m } = sim({ scena: 'proiettile', parametri: { v0, alpha: al, h0, m: 1, aria: 'lineare', b: k } });
+    // soluzione esatta in serie di u = k·t (a questi k bastano pochi termini: lo scarto è ~u⁴)
+    const X = (t, u) => vx0 * t * (1 - u / 2 + u * u / 6 - u ** 3 / 24);
+    const Y = (t, u) => h0 + vy0 * t * (1 - u / 2 + u * u / 6 - u ** 3 / 24) - g * t * t * (0.5 - u / 6 + u * u / 24 - u ** 3 / 120);
+    for (const f of [0.1, 0.4, 0.8]) {
+      const t = m.T * f, S = m.stato(t), u = k * t;
+      vicino(S.val.x, X(t, u), 1e-9 * Math.abs(X(t, u)) + 1e-12, `x a k=${k}, t=${t.toFixed(2)}`);
+      vicino(S.val.y, Math.max(Y(t, u), 0), 1e-9 * Math.abs(Y(t, u)) + 1e-12, `y a k=${k}, t=${t.toFixed(2)}`);
+      const vx = vx0 * Math.exp(-u), vy = vy0 * Math.exp(-u) - g * t * (1 - u / 2 + u * u / 6 - u ** 3 / 24);
+      vicino(S.val.vx, vx, 1e-9 * Math.abs(vx), 'vx'); vicino(S.val.vy, vy, 1e-9 * Math.abs(vy) + 1e-12, 'vy');
+    }
+    // il tempo di volo è quello del vuoto, corretto di poco; la palla tocca il suolo
+    vicino(m.riep.t_volo, m.riep.t_volo_vuoto, 1e-3 * m.riep.t_volo_vuoto + 2 * k * m.riep.t_volo_vuoto ** 2, 'tempo di volo');
+    vicino(m.stato(m.riep.t_volo).val.y, 0, 1e-9, 'al suolo y = 0');
+  }
+});
+
 prova('resistenza quadratica (RK4): lancio verticale contro le formule esatte', () => {
   const c = 0.02, mm = 0.5, cc = c / mm, v0 = 40;
   const { m } = sim({ scena: 'proiettile', parametri: { v0, alpha: 90, m: mm, aria: 'quadratica', c } });

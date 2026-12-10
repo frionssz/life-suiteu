@@ -141,16 +141,32 @@ function tempColor(t) {
 // il meteo di un widget con la sua città (opzioni.citta): scaricato dal server solo quando il widget si vede
 const wxCitta = new Map();
 const keyCitta = c => `${(+c.lat).toFixed(2)},${(+c.lon).toFixed(2)}`;
-async function caricaMeteo(w) {
+// I6: due widget della stessa città aspettano lo stesso scaricamento (prima il secondo restava su «Carico il meteo…»);
+// W12: dopo un errore si riprova dopo un minuto (non dieci), «aggiorna» ha un limite anche qui (5 s) e se l'aggiornamento
+// non riesce restano i dati di prima, con la scritta «dati di N min fa»
+const wxInCorso = new Map();
+const MS_DATI_VECCHI = 10 * 60000, MS_RIPROVA = 60000, MS_TRA_AGGIORNA = 5000;
+async function caricaMeteo(w, forza = false) {
   const c = w.opzioni?.citta;
   if (!c || c.lat == null) { if (!S.weather) loadWeather(); return false; }
   const k = keyCitta(c), x = wxCitta.get(k);
-  if (x && (x.loading || Date.now() - x._t < 10 * 60000)) return false;
-  wxCitta.set(k, { ...(x || {}), loading: true });
-  try { wxCitta.set(k, { ...(await api(`weather?lat=${encodeURIComponent(c.lat)}&lon=${encodeURIComponent(c.lon)}`)), _t: Date.now() }); }
-  catch (e) { wxCitta.set(k, { ...(x || {}), error: e.message, _t: Date.now() }); }
+  if (wxInCorso.has(k)) { await wxInCorso.get(k); return true; }
+  const eta = x ? Date.now() - x._t : Infinity;
+  if (x && (forza ? eta < MS_TRA_AGGIORNA : eta < (x.error ? MS_RIPROVA : MS_DATI_VECCHI))) return false;
+  const p = (async () => {
+    try { wxCitta.set(k, { ...(await api(`weather?lat=${encodeURIComponent(c.lat)}&lon=${encodeURIComponent(c.lon)}${forza ? '&refresh=1' : ''}`)), _t: Date.now(), _ok: Date.now() }); }
+    catch (e) { wxCitta.set(k, { ...(x?.current ? x : {}), error: e.message, _t: Date.now() }); }
+  })();
+  wxInCorso.set(k, p);
+  try { await p; } finally { wxInCorso.delete(k); }
   return true;
 }
+// tutti i widget Meteo di una città si ridisegnano insieme
+function ridisegnaMeteoCitta(k) {
+  layout().filter(w => w.tipo === 'meteo' && w.opzioni?.citta?.lat != null && keyCitta(w.opzioni.citta) === k).forEach(w => ridisegnaWidget(w.id));
+}
+const etaDati = ms => { const m = Math.round(ms / 60000); return m < 1 ? 'pochi secondi fa' : m < 60 ? `${m} min fa` : `${Math.round(m / 60)} h fa`; };
+const vecchioMeteo = w => w.error && w.current ? `<span class="wx-old" title="${esc(w.error)}">dati di ${etaDati(Date.now() - (w._ok || w._t))}</span>` : '';
 
 function meteoW(m, opz) {
   const own = opz.citta && opz.citta.lat != null, city = own ? opz.citta : S.settings.city;
@@ -162,7 +178,7 @@ function meteoW(m, opz) {
   if (!w || !w.current) return `<div class="wx-top"><div class="wx-place"><b>${esc(name)}</b>${I.pin}</div></div><div class="empty">${w && w.error ? esc(w.error) : 'Carico il meteo…'}</div>`;
   const c = w.current, [e, txt] = wmo(c.weather_code, c.is_day);
   const mins = w.daily.temperature_2m_min.slice(0, 5), maxs = w.daily.temperature_2m_max.slice(0, 5);
-  const top = `<div class="wx-top"><div class="wx-place" title="${esc(city.label || name)}"><b>${esc(name)}</b>${I.pin}</div>${m === 's' ? '' : `<button class="icon-btn sm" data-wx-refresh title="Aggiorna">${I.refresh}</button>`}</div>`;
+  const top = `<div class="wx-top"><div class="wx-place" title="${esc(city.label || name)}"><b>${esc(name)}</b>${I.pin}</div>${m === 's' ? '' : vecchioMeteo(w)}${m === 's' ? '' : `<button class="icon-btn sm" data-wx-refresh title="Aggiorna">${I.refresh}</button>`}</div>`;
   const hl = `Max ${Math.round(maxs[0])}° · Min ${Math.round(mins[0])}°`;
   if (m === 's') return `${top}<div class="wxs-t">${Math.round(c.temperature_2m)}°</div><div class="wxs-b"><span class="ico">${e}</span><b>${txt}</b><span>${hl}</span></div>`;
   const nowIdx = Math.max(0, w.hourly.time.findIndex(t => t >= c.time.slice(0, 13)));
@@ -506,10 +522,11 @@ registra('ripasso', { nome: 'Ripasso di oggi', desc: 'Le schede della Memoria da
 let wxLoading = false;
 async function loadWeather(force = false) {
   if (wxLoading || S.settings.city?.lat == null) return;
-  if (!force && S.weather && S.weather._t && Date.now() - S.weather._t < 10 * 60000) return;
+  const eta = S.weather?._t ? Date.now() - S.weather._t : Infinity;
+  if (force ? eta < MS_TRA_AGGIORNA : eta < (S.weather?.error ? MS_RIPROVA : MS_DATI_VECCHI)) return;
   wxLoading = true;
-  try { S.weather = { ...(await api('weather' + (force ? '?refresh=1' : ''))), _t: Date.now() }; }
-  catch (e) { S.weather = { error: e.message, _t: Date.now() }; }
+  try { S.weather = { ...(await api('weather' + (force ? '?refresh=1' : ''))), _t: Date.now(), _ok: Date.now() }; }
+  catch (e) { S.weather = { ...(S.weather?.current ? S.weather : {}), error: e.message, _t: Date.now() }; }   // W12: restano i dati di prima
   wxLoading = false;
   layout().filter(w => w.tipo === 'meteo' && !w.opzioni?.citta).forEach(w => {
     const el = document.querySelector(`#view .wg[data-wid="${CSS.escape(w.id)}"]`);
@@ -535,10 +552,15 @@ export function render(view) {
 let resizeBound = false, lastKind = null;
 // I7: se il salvataggio non riesce (server spento) lo si dice e, per l'umore, torna quello di prima; il testo del focus
 // resta nel campo, così non si perde e si può riprovare
-const saveDay = debounce(async (patch, ripristina) => {
+// U6: focus e umore scritti di fila partono insieme: le modifiche si accumulano, prima ne restava solo l'ultima
+let giornoDaSalvare = {}, giornoRipristini = [];
+const inviaGiorno = debounce(async () => {
+  const patch = giornoDaSalvare, ripristini = giornoRipristini;
+  giornoDaSalvare = {}; giornoRipristini = [];
   try { S.today = await api('daylog/' + today(), { method: 'PUT', body: patch }); }
-  catch (e) { ripristina?.(); toast(`Non salvato: ${e.message}`, 'err'); }
+  catch (e) { ripristini.forEach(f => f()); toast(`Non salvato: ${e.message}`, 'err'); }
 }, 500);
+const saveDay = (patch, ripristina) => { Object.assign(giornoDaSalvare, patch); if (ripristina) giornoRipristini.push(ripristina); inviaGiorno(); };
 
 const OPTIMIZE = 'Analizza il mio programma di oggi, gli eventi ancora da fare, le attività aperte con le loro priorità e scadenze e i miei esami. Proponimi l\'ordine migliore per il resto della giornata con blocchi orari realistici e pause. Se serve, proponi come azioni nuovi eventi o attività.';
 
@@ -574,7 +596,7 @@ export function bind(view, rerender) {
     if (el.closest('[data-wg-add2]')) return apriFoglio();
     if (el.closest('[data-wx-refresh]')) {
       const w = layout().find(x => x.id === el.closest('.wg')?.dataset.wid);
-      if (w?.opzioni?.citta) { wxCitta.delete(keyCitta(w.opzioni.citta)); const ok = await caricaMeteo(w); if (ok) el.closest('.wg').innerHTML = meteoW(w.misura, w.opzioni); return; }
+      if (w?.opzioni?.citta) { const ok = await caricaMeteo(w, true); if (ok) ridisegnaMeteoCitta(keyCitta(w.opzioni.citta)); return; }
       return loadWeather(true);
     }
     if (el.closest('[data-newev]')) return eventForm();

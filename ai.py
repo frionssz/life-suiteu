@@ -894,9 +894,16 @@ def _read_text(path, limit=120000):
     return raw[:limit].decode("utf-8", errors="replace") + ("\n[…troncato…]" if len(raw) > limit else "")
 
 
+# B12: una richiesta all'API Anthropic non può superare i 32 MB e i file viaggiano in base64 (un terzo in più): oltre questo
+# totale di PDF e immagini i file in più non si allegano (e si dice quali)
+ANTHROPIC_TETTO_ALLEGATI = 20 * 1024 * 1024
+
+
 def anthropic_attachments(materials):
-    """Blocchi di contenuto per l'API Anthropic: PDF come document, immagini come image, testo inline."""
+    """Blocchi di contenuto per l'API Anthropic: PDF come document, immagini come image, testo inline.
+    PDF e immagini insieme al massimo ANTHROPIC_TETTO_ALLEGATI: i file in più finiscono nell'elenco dei non allegati."""
     blocks, notes = [], []
+    totale = 0
     for m in materials:
         p = material_path(m)
         if not p or not os.path.exists(p):
@@ -907,11 +914,21 @@ def anthropic_attachments(materials):
         if lab:
             blocks.append({"type": "text", "text": lab})
         elif m.get("mime") == "application/pdf" and m.get("size", 0) < 30 * 1024 * 1024:
+            dim = os.path.getsize(p)
+            if totale + dim > ANTHROPIC_TETTO_ALLEGATI:
+                notes.append(f"{title} (oltre il limite di 20 MB di allegati per richiesta)")
+                continue
+            totale += dim
             with open(p, "rb") as f:
                 data = base64.standard_b64encode(f.read()).decode()
             blocks.append({"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": data},
                            "title": title})
         elif m.get("mime") in IMG_MIME and m.get("size", 0) < 5 * 1024 * 1024:
+            dim = os.path.getsize(p)
+            if totale + dim > ANTHROPIC_TETTO_ALLEGATI:
+                notes.append(f"{title} (oltre il limite di 20 MB di allegati per richiesta)")
+                continue
+            totale += dim
             with open(p, "rb") as f:
                 data = base64.standard_b64encode(f.read()).decode()
             blocks.append({"type": "image", "source": {"type": "base64", "media_type": m["mime"], "data": data}})
@@ -1028,6 +1045,22 @@ def trim_history(history, limit=HISTORY_CHARS):
 
 
 # ---------------------------------------------------------------- fornitori
+# B12: il prompt di sistema va negli argomenti del comando, e macOS limita argomenti e ambiente a circa 1 MB in tutto. Oltre
+# questa misura (in byte) il resto del prompt passa nella richiesta (stdin, senza limite), invece di far fallire il comando
+SYSTEM_ARGV_MAX = 400_000
+
+
+def dividi_system(system, massimo=SYSTEM_ARGV_MAX):
+    """(parte da mettere in --system-prompt, resto). Si taglia a fine riga, senza spezzare un carattere."""
+    if len(system.encode("utf-8")) <= massimo:
+        return system, ""
+    testa = system.encode("utf-8")[:massimo].decode("utf-8", "ignore")
+    riga = testa.rfind("\n")
+    if riga > len(testa) // 2:
+        testa = testa[:riga]
+    return testa, system[len(testa):]
+
+
 def stream_claude_code(system, history, message, materials=(), cfg=None, snapshot=""):
     exe = claude_bin()
     if not exe:
@@ -1068,6 +1101,10 @@ def stream_claude_code(system, history, message, materials=(), cfg=None, snapsho
         prompt += ("Materiali da usare (leggili con lo strumento Read prima di rispondere):\n"
                    + "\n".join(f"- {f}" for f in files) + "\n\n")
     prompt += "Nuovo messaggio dell'utente:\n" + message
+    system, resto = dividi_system(system)
+    if resto:
+        prompt = ("Seguito delle istruzioni di sistema (fanno parte delle istruzioni che hai già, valgono allo stesso modo):\n"
+                  + resto + "\n\n" + prompt)
 
     cmd = [exe, "-p", "--output-format", "stream-json", "--include-partial-messages", "--verbose",
            "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "",
@@ -1093,8 +1130,19 @@ def stream_claude_code(system, history, message, materials=(), cfg=None, snapsho
 
 
 def _leggi_claude(proc, prompt):
-    proc.stdin.write(prompt)
-    proc.stdin.close()
+    # A5: se claude esce subito (opzione rifiutata, richiesta troppo lunga) la scrittura del prompt dà BrokenPipeError. Prima
+    # l'errore usciva da qui, il server lo prendeva per «la pagina si è chiusa» e la chat restava vuota senza nessun
+    # messaggio. Ora si continua a leggere: il motivo, se claude lo ha scritto, arriva alla pagina
+    chiuso_subito = False
+    try:
+        proc.stdin.write(prompt)
+        proc.stdin.close()
+    except OSError:
+        chiuso_subito = True
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
     got_text, err, finito, rifiutato = False, None, False, False
     try:
         for line in proc.stdout:
@@ -1136,8 +1184,10 @@ def _leggi_claude(proc, prompt):
             proc.wait(timeout=5)
     if not got_text:
         stderr = (proc.stderr.read() or "").strip()
-        raise errore_claude(err or stderr[-500:] or "Claude Code non ha restituito risposta. Hai fatto il login con `claude`?",
-                            limite=rifiutato)
+        vuoto = ("Claude Code si è chiuso prima di leggere la richiesta (forse è troppo lunga: prova con meno materiali o una "
+                 "conversazione più corta)." if chiuso_subito
+                 else "Claude Code non ha restituito risposta. Hai fatto il login con `claude`?")
+        raise errore_claude(err or stderr[-500:] or vuoto, limite=rifiutato)
     if err:   # errore dopo una parte della risposta (es. limite delle 5 ore): la risposta non è completa
         raise errore_claude(err, limite=rifiutato)
 

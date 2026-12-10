@@ -119,7 +119,7 @@ out({{"type": "result", "is_error": False, "result": testo}})
 def crea_finto_claude(cartella):
     os.makedirs(cartella, exist_ok=True)
     p = os.path.join(cartella, "claude")
-    # lo shebang non sopporta gli spazi («claude workspace»): si usa il percorso vero dell'interprete
+    # lo shebang non sopporta gli spazi («cartella con spazi nel nome»): si usa il percorso vero dell'interprete
     py = os.path.realpath(sys.executable)
     with open(p, "w") as f:
         f.write(FINTO_CLAUDE.format(python=py if " " not in py else "/usr/bin/env python3"))

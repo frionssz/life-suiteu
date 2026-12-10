@@ -290,6 +290,57 @@ def update_room(rid, data):
     return db.get_row("palace_rooms", rid), tid
 
 
+def misure_immagine(data):
+    """M12: larghezza e altezza di un'immagine, lette dai byte (PNG, GIF, JPEG, WebP, AVIF): la pagina non le sa leggere
+    per tutti i formati (un AVIF che il browser non decodifica restava senza misure e la stanza veniva stirata a 16:10).
+    Restituisce (larghezza, altezza) oppure None."""
+    try:
+        d = bytes(data[:2_000_000])
+        if d[:8] == b"\x89PNG\r\n\x1a\n":
+            w, h = int.from_bytes(d[16:20], "big"), int.from_bytes(d[20:24], "big")
+        elif d[:6] in (b"GIF87a", b"GIF89a"):
+            w, h = int.from_bytes(d[6:8], "little"), int.from_bytes(d[8:10], "little")
+        elif d[:2] == b"\xff\xd8":                       # JPEG: il primo marcatore «SOFn» ha le misure
+            i, w, h = 2, 0, 0
+            while i + 9 < len(d):
+                if d[i] != 0xFF:
+                    i += 1
+                    continue
+                m = d[i + 1]
+                if m == 0xFF:
+                    i += 1
+                    continue
+                if m in (0xD8, 0x01) or 0xD0 <= m <= 0xD7:
+                    i += 2
+                    continue
+                n = int.from_bytes(d[i + 2:i + 4], "big")
+                if 0xC0 <= m <= 0xCF and m not in (0xC4, 0xC8, 0xCC):
+                    h, w = int.from_bytes(d[i + 5:i + 7], "big"), int.from_bytes(d[i + 7:i + 9], "big")
+                    break
+                i += 2 + n
+        elif d[:4] == b"RIFF" and d[8:12] == b"WEBP":
+            c = d[12:16]
+            if c == b"VP8X":
+                w, h = int.from_bytes(d[24:27], "little") + 1, int.from_bytes(d[27:30], "little") + 1
+            elif c == b"VP8L":
+                b = int.from_bytes(d[21:25], "little")
+                w, h = (b & 0x3FFF) + 1, ((b >> 14) & 0x3FFF) + 1
+            elif c == b"VP8 ":
+                w, h = int.from_bytes(d[26:28], "little") & 0x3FFF, int.from_bytes(d[28:30], "little") & 0x3FFF
+            else:
+                return None
+        elif d[4:8] == b"ftyp":                          # AVIF: la scatola «ispe» ha le misure
+            i = d.find(b"ispe")
+            if i < 0:
+                return None
+            w, h = int.from_bytes(d[i + 8:i + 12], "big"), int.from_bytes(d[i + 12:i + 16], "big")
+        else:
+            return None
+        return (w, h) if 0 < w < 100000 and 0 < h < 100000 else None
+    except Exception:
+        return None
+
+
 def set_room_photo(rid, data, kind, width=None, height=None):
     r = db.get_row("palace_rooms", rid)
     if not r:
@@ -304,12 +355,16 @@ def set_room_photo(rid, data, kind, width=None, height=None):
         tid = _old_photo_to_trash(f"Foto della stanza «{r['title']}»", r["bg"][5:], "palace_rooms", rid,
                                   {"bg": r["bg"], "width": r.get("width"), "height": r.get("height")})
     dims = {}
-    for k, v in (("width", width), ("height", height)):
-        try:
-            if v is not None and 0 < int(v) < 100000:
-                dims[k] = int(v)
-        except (TypeError, ValueError):
-            pass
+    letta = misure_immagine(data)          # le misure vere, dai byte; quelle della pagina solo se i byte non bastano
+    if letta:
+        dims = {"width": letta[0], "height": letta[1]}
+    else:
+        for k, v in (("width", width), ("height", height)):
+            try:
+                if v is not None and 0 < int(v) < 100000:
+                    dims[k] = int(v)
+            except (TypeError, ValueError):
+                pass
     db.update("palace_rooms", rid, {"bg": f"foto:{rel}", "width": dims.get("width"), "height": dims.get("height")})
     return db.get_row("palace_rooms", rid), tid
 

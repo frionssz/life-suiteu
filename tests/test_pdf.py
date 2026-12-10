@@ -74,7 +74,7 @@ class Stampa(unittest.TestCase):
             pdf.render(pdf.page({"name": "x"}, "T", "<p>x</p>"), porta_chiusa, timeout=60)
 
     def test_pagina_scaduta_non_diventa_un_pdf(self):
-        """[BUG] se la pagina della dispensa non c'è più (lavoro scaduto mentre aspettava in coda), Chrome stampa la
+        """se la pagina della dispensa non c'è più (lavoro scaduto mentre aspettava in coda), Chrome stampa la
         risposta d'errore del server e quella viene salvata come dispensa."""
         # il lavoro viene registrato in questo processo, ma a rispondere è la copia di prova: per lei il token non esiste
         with self.assertRaises(pdf.PdfError):

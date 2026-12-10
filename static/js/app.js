@@ -1,6 +1,7 @@
 // ============ Life SuiteU · avvio, router, orologio, blocco PIN ============
 import { S, api, loadAll, onChange, setLockHandler, saveSettings } from './store.js';
-import { $, $$, esc, I, GIORNI, MESI, modal, toast, wmo, wxSvg } from './util.js';
+import { $, $$, esc, I, GIORNI, MESI, modal, toast, wmo, wxSvg, ascoltaErroriNonGestiti } from './util.js';
+ascoltaErroriNonGestiti();   // U7: un errore senza `catch` si vede in un messaggio
 import { eventForm } from './forms.js';
 import { initDrawer, toggleDrawer, renderDrawerMeta } from './ai.js';
 import { openSettings, applyTheme } from './settings.js';
@@ -17,7 +18,11 @@ const NAV = [['suite', 'Suite', I.home], ['agenda', 'Agenda', I.cal], ['studio',
 let current = null, view = null, pending = false, started = false, lastActivity = Date.now(), lastPing = 0;
 
 // ---------- orologio ----------
+let ultimoTick = Date.now();
 function tick() {
+  // il Mac torna dallo stop (o il telefono riapre la pagina): prima di tutto il controllo del blocco (S8)
+  if (Date.now() - ultimoTick > 5000 && minutiBlocco()) { document.body.classList.add('ls-velo'); controllaAlRitorno(); }
+  ultimoTick = Date.now();
   const d = new Date(), h = d.getHours(), m = d.getMinutes(), s = d.getSeconds();
   const rot = (el, deg) => el && el.setAttribute('transform', `rotate(${deg} 20 20)`);
   rot($('#hh'), (h % 12) * 30 + m * 0.5); rot($('#mh'), m * 6 + s * 0.1); rot($('#sh'), s * 6);
@@ -32,7 +37,10 @@ function tick() {
 }
 
 // ---------- rendering ----------
-const isEditing = () => { const a = document.activeElement; return a && view && view.contains(a) && a.matches('input:not([type=checkbox]):not([type=range]), textarea, [contenteditable]'); };
+const isEditing = () => { const a = document.activeElement; return a && view && view.contains(a) && a.matches('input:not([type=checkbox]):not([type=range]), textarea, select, [contenteditable]'); };
+// un modulo con qualcosa di scritto (anche se il cursore è passato su un menu o altrove): il ridisegno automatico non lo cancella (U4)
+const scrittoAMeta = () => !!view && [...view.querySelectorAll('input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=hidden]):not([type=file]), textarea')]
+  .some(el => el.value.trim() && el.value !== el.defaultValue);
 
 function render(force = false) {
   if (!view || !current) return;
@@ -79,9 +87,9 @@ function weatherChip() {
 
 async function ensureWeather(force) {
   if (S.settings.city?.lat == null) { S.weather = null; return weatherChip(); }
-  if (!force && S.weather?._t && Date.now() - S.weather._t < 10 * 60000) return weatherChip();
-  try { S.weather = { ...(await api('weather')), _t: Date.now() }; } catch (e) { S.weather = { error: e.message, _t: Date.now() }; }
-  weatherChip(); if (current === 'suite') render();
+  if (!force && S.weather?._t && Date.now() - S.weather._t < (S.weather.error ? 60000 : 10 * 60000)) return weatherChip();
+  try { S.weather = { ...(await api('weather')), _t: Date.now(), _ok: Date.now() }; } catch (e) { S.weather = { ...(S.weather?.current ? S.weather : {}), error: e.message, _t: Date.now() }; }
+  weatherChip(); if (current === 'suite' && !scrittoAMeta()) render();
 }
 
 // ---------- blocco ----------
@@ -115,9 +123,34 @@ async function tryUnlock() {
 }
 
 async function lockNow() {
+  showLock();   // prima si nasconde tutto, poi si avvisa il server
   try { await api('auth/lock', { method: 'POST' }); } catch { }
-  showLock();
 }
+
+// S8: con il PIN e il blocco automatico, quando la pagina non si vede il contenuto si copre (anteprima delle app del
+// telefono, un'altra scheda, il Mac che va in stop). Al ritorno si scopre solo se la sessione è ancora valida e il
+// tempo del blocco non è passato: altrimenti compare il PIN, senza mostrare i dati nemmeno per un attimo
+const minutiBlocco = () => { const min = +S.settings?.security?.autolock_min || 0; return started && S.settings?.pin_set && min > 0 ? min : 0; };
+let controllando = false;
+async function controllaAlRitorno() {
+  const min = minutiBlocco();
+  if (!min || !$('#lock').hidden || controllando) { if (!controllando) document.body.classList.remove('ls-velo'); return; }
+  controllando = true;
+  try {
+    if (Date.now() - lastActivity > min * 60000) await lockNow();
+    else {
+      const st = await (await fetch('/api/auth/status', { credentials: 'same-origin', headers: { 'X-LS-Auto': '1' } })).json();
+      if (!st.unlocked) showLock();
+    }
+  } catch { } finally {
+    controllando = false;
+    document.body.classList.remove('ls-velo');
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { if (minutiBlocco()) document.body.classList.add('ls-velo'); }
+  else controllaAlRitorno();
+});
 
 function initLock() {
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'del', '0', 'ok'];
@@ -281,7 +314,7 @@ document.addEventListener('keydown', e => {
 
 setInterval(tick, 1000); tick();
 // aggiorna "ora", saluto e linea del tempo; sincronizza i dati ogni 3 minuti
-setInterval(() => { if (started && $('#lock').hidden && current !== 'studio') render(); }, 60000);
+setInterval(() => { if (started && $('#lock').hidden && current !== 'studio' && !scrittoAMeta()) render(); }, 60000);
 setInterval(async () => {
   if (!started || !$('#lock').hidden || document.visibilityState !== 'visible' || isEditing() || document.querySelector('.modal-wrap')) return;
   try { await loadAll(); } catch { }

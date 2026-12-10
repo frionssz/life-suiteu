@@ -364,5 +364,31 @@ class FonteLentaORotta(unittest.TestCase):
         self.assertEqual(rubate, [], "la richiesta è stata rinviata altrove, con la chiave")
 
 
+
+class CacheLimitata(unittest.TestCase):
+    """X8 (fase 4): la cache della borsa tiene le ultime 500 voci, in memoria e nella tabella (prima ogni ricerca diversa
+    restava per sempre)."""
+
+    def test_le_ultime_cinquecento(self):
+        aiuti.db_nuovo("cache-x8")
+        borsa.svuota_memoria()
+        for i in range(640):
+            borsa._cache_scrivi(f"prova|{i}", {"i": i})
+        borsa.pota_cache()
+        n_tab = db.conn().execute("SELECT COUNT(*) FROM borsa_cache").fetchone()[0]
+        self.assertEqual(n_tab, borsa.CACHE_MAX)
+        self.assertLessEqual(len(borsa._mem), borsa.CACHE_MAX)
+        self.assertIsNotNone(borsa._cache_leggi("prova|639"), "l'ultima voce deve esserci")
+        self.assertIsNone(db.conn().execute("SELECT 1 FROM borsa_cache WHERE chiave='prova|0'").fetchone(), "la più vecchia va via")
+
+    def test_si_pota_da_sola_durante_il_lavoro(self):
+        aiuti.db_nuovo("cache-x8-auto")
+        borsa.svuota_memoria()
+        for i in range(900):
+            borsa._cache_scrivi(f"auto|{i}", {"i": i})
+        n_tab = db.conn().execute("SELECT COUNT(*) FROM borsa_cache").fetchone()[0]
+        self.assertLess(n_tab, borsa.CACHE_MAX + 30, "senza pulizia resterebbero tutte e 900")
+
+
 if __name__ == "__main__":
     unittest.main()

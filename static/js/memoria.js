@@ -623,6 +623,17 @@ export function mountCardList(root, { courseId = null } = {}) {
       <div class="sk-rows">${s.items.map(c => rowHTML(c, !courseId)).join('')}</div>
       ${left > 0 ? `<button type="button" class="btn ghost sm sk-more" data-skmore>Mostra altre ${Math.min(100, left)} (ne restano ${left})</button>` : ''}`;
   };
+  // «Mostra altre»: si aggiungono in coda solo le righe nuove, senza rifare (e rimisurare) tutte quelle già a schermo (I14)
+  const accoda = (nuove, prima) => {
+    const rows = $('.sk-rows', res);
+    if (!rows || rows.children.length !== prima || !nuove.length) return false;
+    rows.insertAdjacentHTML('beforeend', nuove.map(c => rowHTML(c, !courseId)).join(''));
+    const left = s.total - s.items.length, btn = $('[data-skmore]', res);
+    if (left <= 0) btn?.remove();
+    else if (btn) btn.textContent = `Mostra altre ${Math.min(100, left)} (ne restano ${left})`;
+    else return false;
+    return true;
+  };
   const load = async (more = false) => {
     const tok = ++s.tok, myVer = ver;
     const f = { ...s.f, course_id: courseId || s.f.course_id, offset: more ? s.items.length : 0, limit: 100 };
@@ -630,7 +641,9 @@ export function mountCardList(root, { courseId = null } = {}) {
     try {
       const r = await api('memoria/cards?' + qs);
       if (tok !== s.tok) return;
+      const prima = s.items.length;
       s.items = more ? s.items.concat(r.items) : r.items; s.total = r.total; s.ver = myVer; s.fk = JSON.stringify(s.f); s.err = '';
+      if (more && accoda(r.items, prima)) return;
     } catch (e) { if (tok !== s.tok) return; s.err = e.message; }
     draw();
   };

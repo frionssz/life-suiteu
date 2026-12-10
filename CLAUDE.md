@@ -65,8 +65,8 @@ non usano il server vero e non chiamano l'AI vera.
 - **Tutte:** doppio clic su `strumenti/prova-tutto.command`, oppure `.venv/bin/python tests/esegui.py` (circa 3 minuti).
 - **Più veloce:** `.venv/bin/python tests/esegui.py --veloce` (senza Chrome), oppure solo alcune: `… tests/esegui.py db server`.
 - Il riepilogo finale dice quante sono passate e, per ogni prova fallita, cosa controlla e perché è fallita; resta anche in
-  `tests/ultimo-risultato.txt`. Le prove marcate `[BUG]` mostrano un problema ancora aperto di `tests/RAPPORTO.md` o
-  `tests/RAPPORTO-2.md`.
+  `tests/ultimo-risultato.txt`. Le prove rosse sono sempre da guardare: i problemi già noti e chiusi sono elencati in `tests/RAPPORTO.md` e
+  `tests/RAPPORTO-2.md` (restano «lasciati» solo B13–B16).
 - **Regola:** dopo ogni modifica rilancia tutte le prove; nessuna prova che passava deve fallire. Per ogni bug corretto
   aggiungi una prova che l'avrebbe trovato. Quello che le prove non possono vedere è in `tests/CONTROLLI-A-MANO.md`.
 

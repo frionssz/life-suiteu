@@ -100,20 +100,20 @@ class DatiSbagliati(ConServer):
     Server a parte, perché oggi una di queste richieste blocca le scritture di tutte le prove successive."""
 
     def test_json_che_non_e_un_oggetto(self):
-        """[BUG] un corpo JSON che è una lista o un numero fa cadere la richiesta senza risposta."""
+        """un corpo JSON che è una lista o un numero fa cadere la richiesta senza risposta."""
         r = risposta_o_niente(lambda: self.s.chiedi("POST", "/api/events", dati=b"[1, 2]",
                                                     intestazioni={"Content-Type": "application/json"}))
         self.assertIsNotNone(r, "il server ha chiuso la connessione senza rispondere")
         self.assertEqual(r.stato, 400)
 
     def test_campo_obbligatorio_mancante(self):
-        """[BUG] un evento senza titolo o data fa cadere la richiesta (errore SQLite non gestito) invece di dire cosa manca."""
+        """un evento senza titolo o data fa cadere la richiesta (errore SQLite non gestito) invece di dire cosa manca."""
         r = risposta_o_niente(lambda: self.s.post("/api/events", {"title": "senza data"}))
         self.assertIsNotNone(r, "il server ha chiuso la connessione senza rispondere")
         self.assertEqual(r.stato, 400)
 
     def test_z_dopo_una_scrittura_fallita_si_salva_ancora(self):
-        """[BUG] dopo una scrittura fallita (es. un'azione dell'AI con un evento senza data) il database resta bloccato:
+        """dopo una scrittura fallita (es. un'azione dell'AI con un evento senza data) il database resta bloccato:
         ogni salvataggio successivo fallisce dopo 15 s, finché il server non viene riavviato."""
         risposta_o_niente(lambda: self.s.post("/api/tasks", {"notes": "attività senza titolo"}))
         r = risposta_o_niente(lambda: self.s.post("/api/goals", {"title": "Obiettivo dopo l'errore"}, timeout=25))
@@ -310,7 +310,7 @@ class CestinoBackupExport(ConServer):
         self.assertIn("Obiettivo da esportare", [g["title"] for g in self.s.get("/api/goals").json])
 
     def test_elimina_una_voce_non_svuota_tutto(self):
-        """[BUG] DELETE /api/trash/<id non numerico> (es. «undefined») svuota l'intero cestino."""
+        """DELETE /api/trash/<id non numerico> (es. «undefined») svuota l'intero cestino."""
         a = self.s.post("/api/links", {"course_id": "x", "title": "a", "url": "https://a.org"}).json
         b = self.s.post("/api/links", {"course_id": "x", "title": "b", "url": "https://b.org"}).json
         self.s.delete(f"/api/links/{a['id']}")
@@ -565,6 +565,37 @@ class AiConFinto(ConServer):
         st = self.s.get("/api/ai/status").json
         self.assertTrue(st["claude_code"])
         self.assertEqual(st["plan_usage"]["windows"]["five_hour"]["pct"], 12)
+
+
+
+class CategorieCambiate(ConServer):
+    """U10 (fase 4): rinominando o togliendo una categoria, gli eventi e gli obiettivi che la usavano la seguono
+    (prima restavano orfani). Tutto in una transazione con il salvataggio delle categorie."""
+
+    def test_rinomina_e_rimozione(self):
+        s = self.s
+        cats = s.get("/api/bootstrap").json["settings"]["categories"]
+        vecchia, altra = cats[0]["name"], cats[1]["name"]
+        ev = s.post("/api/events", {"title": "Lezione", "date": "2026-12-10", "category": vecchia}).json
+        ob = s.post("/api/goals", {"title": "Obiettivo", "category": vecchia}).json
+        ev2 = s.post("/api/events", {"title": "Altra", "date": "2026-12-10", "category": altra}).json
+        nuove = [{**cats[0], "name": "Università"}] + cats[1:]
+        r = s.put("/api/settings", {"categories": nuove, "categorie_cambio": {vecchia: "Università"}})
+        self.assertEqual(r.stato, 200, r)
+        d = s.get("/api/bootstrap").json
+        self.assertEqual(next(e for e in d["events"] if e["id"] == ev["id"])["category"], "Università")
+        self.assertEqual(next(g for g in d["goals"] if g["id"] == ob["id"])["category"], "Università")
+        self.assertEqual(next(e for e in d["events"] if e["id"] == ev2["id"])["category"], altra)
+        # tolta: chi la usava passa a un'altra
+        r = s.put("/api/settings", {"categories": nuove[1:], "categorie_cambio": {"Università": altra}})
+        self.assertEqual(r.stato, 200, r)
+        d = s.get("/api/bootstrap").json
+        self.assertEqual(next(e for e in d["events"] if e["id"] == ev["id"])["category"], altra)
+        # un cambio sbagliato non cambia niente (tutto o niente)
+        for brutto in ([1, 2], {"a": 5}, {"x": ""}):
+            r = s.put("/api/settings", {"categories": nuove, "categorie_cambio": brutto})
+            self.assertEqual(r.stato, 400, brutto)
+        self.assertEqual(s.get("/api/bootstrap").json["settings"]["categories"], nuove[1:])
 
 
 if __name__ == "__main__":

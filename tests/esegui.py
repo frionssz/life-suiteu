@@ -122,7 +122,7 @@ def main(argv):
              f"  RIEPILOGO: {totale.ok} prove passate, {len(totale.ko)} fallite"
              f"{f', {len(totale.saltate)} saltate' if totale.saltate else ''} · {durata / 60:.1f} minuti", "=" * 78]
     if totale.ko:
-        righe.append("\n  FALLITE (le prove marcate [BUG] mostrano un problema noto, elencato in tests/RAPPORTO.md o RAPPORTO-2.md):")
+        righe.append("\n  FALLITE (se è un problema noto, lo trovi in tests/RAPPORTO.md o RAPPORTO-2.md):")
         for mod, voce, descr, perche in totale.ko:
             righe.append(f"\n  ✗ {NOMI.get(mod, mod)} › {voce}")
             if descr:

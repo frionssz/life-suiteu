@@ -8,6 +8,10 @@ Ogni riga è una funzione dell'app con i file che la fanno. Le colonne a destra 
 borsa, Memoria con schede, ripasso, collegamenti, grafo e palazzi) sono nella seconda parte, in fondo: «Aggiunte dopo il
 primo controllo». I problemi trovati lì sono in `RAPPORTO-2.md`.
 
+**Pubblicazione (9–10 dicembre 2026):** tutti i punti dei due rapporti sono chiusi, tranne B13–B16 («lasciato», con il motivo nel rapporto). Le correzioni
+hanno le loro prove (`tests/js/interfaccia4.test.js`, `prestazioni.test.js`, le classi `FaseQuattroInterfaccia`, `TelefonoA320`, i gruppi
+di `test_sicurezza.py`…). Piano e decisioni: `PIANO-PUBBLICAZIONE.md`.
+
 ## Pagine
 | Funzione | File | A | R | M |
 |---|---|---|---|---|
@@ -76,7 +80,7 @@ primo controllo». I problemi trovati lì sono in `RAPPORTO-2.md`.
 |---|---|---|---|---|
 | Circuiti: lettura, griglia, fili, MNA, porte logiche, 3D | js/circuit.js, js/circuit3d.js, js/lab.js, js/view3d.js, js/split.js | ✓ | ✓ | ✓ |
 | Molecole: lettura, controlli, masse, VSEPR, risonanza, 2D, 3D, libreria, tavola periodica | js/chem.js, js/molgeom.js, js/mol2d.js, js/molecule.js, js/molecule3d.js, js/molib.js, js/elements.js, js/mollab.js, js/ptable.js | ✓ | ✓ | ✓ |
-| Codice: editor, console, Python nel browser, C/C++ sul Mac | js/codelab.js, js/codeedit.js, js/codecon.js, js/pyworker.js, coderun.py | ✓ | ✓ | ✓ |
+| Codice: editor, console, Python nel browser, C/C++ sul Mac | js/codelab.js, js/codeedit.js, js/codecon.js, js/pyworker.js, pysandbox.html, js/pysandbox.js, coderun.py | ✓ | ✓ | ✓ |
 | Quale laboratorio si vede | js/labsel.js | | ✓ | |
 
 ## Impostazioni e resto

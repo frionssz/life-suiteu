@@ -93,15 +93,20 @@ async function caricaPrezzi(lista, forza = false) {
 async function caricaStorico(sym, p, forza = false) {
   const k = sym + '|' + p, x = storici.get(k);
   if (!forza && x && Date.now() / 1000 - x._preso < ({ '1G': 120, '5G': 600 }[p] || 3600) * (x.aperto === false ? 4 : 1)) return false;
-  if (inCorso.has(k)) return false;
-  inCorso.add(k);
-  try {
-    const r = await api(`borsa/storico?s=${encodeURIComponent(sym)}&periodo=${p}${forza ? '&aggiorna=1' : ''}`);
-    storici.set(k, { ...r, _preso: Date.now() / 1000 }); errori.delete(k);
-  } catch (e) { errori.set(k, e.message); }
-  finally { inCorso.delete(k); }
+  // I11: una seconda richiesta dello stesso grafico (due riquadri, o un doppio tocco) aspetta la prima e poi ridisegna:
+  // prima tornava subito e il suo riquadro restava su «Carico il grafico…»
+  if (storiciInCorso.has(k)) { await storiciInCorso.get(k); return true; }
+  const richiesta = (async () => {
+    try {
+      const r = await api(`borsa/storico?s=${encodeURIComponent(sym)}&periodo=${p}${forza ? '&aggiorna=1' : ''}`);
+      storici.set(k, { ...r, _preso: Date.now() / 1000 }); errori.delete(k);
+    } catch (e) { errori.set(k, e.message); }
+  })();
+  storiciInCorso.set(k, richiesta);
+  try { await richiesta; } finally { storiciInCorso.delete(k); }
   return true;
 }
+const storiciInCorso = new Map();
 
 // ---------------------------------------------------------------- disegni
 // la lineetta della giornata: un tratto e un'area leggera, del colore della variazione
@@ -149,7 +154,10 @@ export function graficoHTML(sym, p, key) {
   const x = storici.get(sym + '|' + p), err = errori.get(sym + '|' + p);
   const tabs = `<div class="bs-per" role="tablist">${PERIODI.map(q => `<button type="button" role="tab" data-bper="${q}" data-bkey="${esc(key)}" class="${q === p ? 'on' : ''}" aria-selected="${q === p}">${q}</button>`).join('')}</div>`;
   if (!x) return `<div class="bs-ch-top"><div><b>${esc(sym)}</b></div></div>${tabs}<div class="bs-chart wait"><span>${err ? esc(err) : 'Carico il grafico…'}</span></div>`;
-  const pts = x.punti || [], rif = x.riferimento, v = x.prezzo - rif, pct = rif ? v / rif * 100 : null, s = segno(v);
+  const pts = x.punti || [];
+  // I11: nessun punto (mercato chiuso, titolo nuovo): un messaggio, non «Carico il grafico…» per sempre
+  if (!pts.length) return `<div class="bs-ch-top"><div class="bs-ch-n"><b>${esc(x.nome || sym)}</b><small>${esc(sym)}</small></div></div>${tabs}<div class="bs-chart wait"><span>Nessun dato per questo periodo</span></div>`;
+  const rif = x.riferimento, v = x.prezzo - rif, pct = rif ? v / rif * 100 : null, s = segno(v);
   const vs = pts.map(q => q[1]).concat(p === '1G' && x.chiusura_prec != null ? [x.chiusura_prec] : []);
   let lo = Math.min(...vs), hi = Math.max(...vs); const pad = (hi - lo || Math.abs(hi) * 0.01 || 1) * 0.08; lo -= pad; hi += pad;
   // i punti uno dopo l'altro (non in proporzione al tempo): notti e fine settimana non diventano lunghe linee dritte

@@ -197,8 +197,10 @@ function creaNodi() {
     n.addEventListener('input', inserito);
     n.addEventListener('change', cambiato);
   }
-  // fuori schermo l'animazione si ferma da sola
-  new IntersectionObserver(es => es.forEach(e => { if (!e.isIntersecting && L.play) pausa(); })).observe(scena);
+  // fuori schermo l'animazione si ferma da sola; se doveva partire mentre non si vedeva, parte appena compare (F12)
+  new IntersectionObserver(es => es.forEach(e => {
+    if (!e.isIntersecting) { if (L.play) pausa(); } else if (L.attesa) gioca();
+  })).observe(scena);
   L.N = { scena, sotto, pannello };
   return L.N;
 }
@@ -458,21 +460,26 @@ function invalida(si) {
 }
 
 // ---------------------------------------------------------------- il tempo: Play, Pausa, Passo, Velocità, barra
+// la scena si vede? (non in una pagina nascosta, non dentro un riquadro chiuso)
+const sivede = () => !!L.N?.scena?.isConnected && L.N.scena.getClientRects().length > 0 && !document.hidden;
 function gioca() {
   if (!L.moto || L.moto.statico || L.invalido) return;
+  if (!sivede()) { L.attesa = true; return; }   // F12: niente animazione che gira dove nessuno la guarda
+  L.attesa = false;
   if (L.t >= L.moto.T - 1e-12) L.t = 0;
   L.play = true; L.last = performance.now();
   bottonePlay();
   if (!L.raf) L.raf = requestAnimationFrame(tick);
 }
 function pausa() {
-  L.play = false;
+  L.play = false; L.attesa = false;
   if (L.raf) { cancelAnimationFrame(L.raf); L.raf = 0; }
   bottonePlay();
 }
 function tick(ora) {
   L.raf = 0;
   if (!L.play || !L.moto) return;
+  if (!sivede()) { pausa(); L.attesa = true; return; }
   const dt = Math.min(0.1, Math.max(0, (ora - L.last) / 1000));
   L.last = ora;
   L.t += dt * PREF.vel * scalaTempo();

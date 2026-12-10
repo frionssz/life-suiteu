@@ -8,7 +8,7 @@
 //   postazione, ricordi, giri e ti valuti con i quattro voti: il voto aggiorna il ripasso di quella scheda)
 // Pulsanti che funzionano ovunque (ascoltatore in fondo): [data-pal-new], [data-pal-open], [data-pal-walk],
 // [data-pal-recall] (con data-pal-solo="1": solo le postazioni da ripassare oggi)
-import { S, api, courseColor, restoreTrash } from './store.js';
+import { S, api, scritture, courseColor, restoreTrash } from './store.js';
 import { $, $$, esc, I, mathText, katexReady, modal, toast, confirmBox, isolaSchermata } from './util.js';
 import { memOn, refreshMemoria, pickCard, cardEditor, openCard, fmtIvl, cardQ, cardA, emptyAnswer, RATE, I_PALACE } from './memoria.js';
 import { hydrate } from './visual.js';
@@ -82,7 +82,8 @@ async function imageSize(f) {
 }
 
 // ---------------------------------------------------------------- elenco dei palazzi (pagina Memoria)
-let cache = null;
+let cache = null, cacheQuando = 0, cacheScritture = -1, inCorso = null;
+const CACHE_PALAZZI_MS = 30000;   // l'elenco non si riscarica a ogni ridisegno della pagina: solo se hai scritto qualcosa o è vecchio (I14)
 export const palacesHTML = () => '<div class="pz-list" data-pal-list></div>';
 export async function mountPalaces(root) {
   if (!root) return;
@@ -101,7 +102,15 @@ export async function mountPalaces(root) {
     }).join('') + `<button type="button" class="pz-card pz-new" data-pal-new>${I.plus}<b>Nuovo palazzo</b><span>Una casa, la tua camera, la strada per l'università: ogni postazione tiene un concetto</span></button>`;
   };
   if (cache) draw(cache);
-  try { cache = await api('memoria/palazzi'); draw(cache); } catch (e) { if (root.isConnected) root.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  if (cache && cacheScritture === scritture.n && Date.now() - cacheQuando < CACHE_PALAZZI_MS) return;
+  try {
+    // due ridisegni ravvicinati fanno una richiesta sola
+    if (!inCorso) {
+      const n = scritture.n;
+      inCorso = api('memoria/palazzi').then(l => { cache = l; cacheQuando = Date.now(); cacheScritture = n; return l; }).finally(() => { inCorso = null; });
+    }
+    draw(await inCorso);
+  } catch (e) { if (root.isConnected) root.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
 // ---------------------------------------------------------------- nuovo palazzo
@@ -270,8 +279,13 @@ async function apriPalazzo(pid) {   // (la schermata del PIN chiude le finestre 
     }
     if (t.closest('[data-pz-rphoto]')) {
       const f = await pickFile(); if (!checkImage(f)) return;
-      const d = await imageSize(f);
-      try { const r = await api(`memoria/stanze/${room().id}/foto`, { method: 'POST', raw: f, headers: { 'X-Width': d.w || '', 'X-Height': d.h || '' } }); trashed(r, 'La foto di prima della stanza'); }
+      const d = await imageSize(f), prima = ratio(room()), conPostazioni = !!room()?.loci?.length;
+      try {
+        const r = await api(`memoria/stanze/${room().id}/foto`, { method: 'POST', raw: f, headers: { 'X-Width': d.w || '', 'X-Height': d.h || '' } });
+        trashed(r, 'La foto di prima della stanza');
+        // M12: le postazioni sono segnate in proporzione alla foto: con altre proporzioni restano dove erano, e non è più il punto giusto
+        if (conPostazioni && Math.abs(ratio(r.room) / prima - 1) > 0.03) toast('La nuova foto ha altre proporzioni: le postazioni sono rimaste negli stessi punti, controlla che siano ancora al loro posto', '', { ms: 8000 });
+      }
       catch (err) { toast(err.message, 'err'); }
       return reload();
     }
