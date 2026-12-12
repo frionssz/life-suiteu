@@ -186,6 +186,14 @@ La Life SuiteU gira anche su Windows 10 e 11, con gli stessi file e gli stessi d
 
 Al posto di launchd c'è quindi un semplice collegamento di avvio: se il server si chiude da solo non si riavvia fino al prossimo accesso (su Mac `KeepAlive` lo riavvia). Dopo aver scaricato lo ZIP da GitHub: **Estrai tutto**, poi doppio clic su `avvia.bat`; se compare «Windows ha protetto il PC» (SmartScreen) → **Ulteriori informazioni** → **Esegui comunque**.
 
+**Dove mettere la cartella.** In un posto stabile, non in Download e non in una cartella sincronizzata con OneDrive (spesso lo sono Desktop e Documenti): la sincronizzazione può disturbare il database. Va bene per esempio `C:\Users\<tuo nome>\LifeSuiteU`. Prima di attivare l'avvio automatico mettila nel suo posto definitivo: il collegamento punta a quella cartella, e se la sposti, rinomini o cancelli smette di funzionare (si rifà `avvio-automatico-attiva.bat` dalla nuova posizione).
+
+**Avvio automatico, in pratica** (provato su un PC Windows 11 il 12/12/2026):
+- l'attivazione non chiede permessi di amministratore e avvia subito il server, senza finestra;
+- dopo un riavvio Windows fa partire i programmi di avvio con ritardo: la Life SuiteU ha risposto dopo circa **3 minuti**. Se il browser dice «Impossibile raggiungere il sito», si aspetta e si ricarica;
+- per controllare che sia attivo: Impostazioni → App → Avvio («Life SuiteU»), oppure Win+R → `shell:startup`;
+- per chiuderla subito senza toglierlo: Gestione attività → «Python» tra i processi in background → Termina attività.
+
 Cosa cambia rispetto al Mac, in breve:
 - **Dispense in PDF:** usano Chrome, Edge (già presente in Windows), Brave o Chromium, cercati in `Program Files` e `AppData\Local` e nel registro.
 - **Testo dei PDF per Ollama:** `pypdf` (in `requirements.txt`), perché PDFKit esiste solo su macOS; su Mac PDFKit resta il primo metodo e `pypdf` la riserva.

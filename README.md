@@ -89,7 +89,7 @@ cd life-suiteu
 ### Su Mac
 
 1. Installa **Python 3.10 o più** da [python.org](https://www.python.org/downloads/) (una volta sola): apri il file scaricato e premi «Continua» fino alla fine
-2. Apri lo ZIP scaricato: esce la cartella `life-suiteu-main`. Spostala dove vuoi (es. Documenti)
+2. Apri lo ZIP scaricato: esce la cartella `life-suiteu-main`. Spostala in un posto stabile (es. Documenti), non in Download. Se Desktop e Documenti sono sincronizzati con iCloud, meglio una cartella fuori da iCloud: la sincronizzazione può disturbare il database
 3. Doppio clic su `avvia.command`. La prima volta crea l'ambiente Python e installa le librerie (un minuto o due)
 4. Se il Mac la blocca: nell'avviso premi **Fine**, poi **Impostazioni di Sistema → Privacy e sicurezza**, scorri in fondo fino a «Sicurezza» e premi **Apri comunque**; poi di nuovo doppio clic su `avvia.command`
 5. Si apre il browser su `http://localhost:8790`. Lascia aperta la finestra del Terminale: se la chiudi, la Life SuiteU si spegne
@@ -99,7 +99,7 @@ cd life-suiteu
 ### Su Windows
 
 1. **Python 3.10 o più**: se non c'è, `avvia.bat` lo dice e apre la pagina di download. Durante l'installazione spunta **«Add python.exe to PATH»**
-2. Tasto destro sullo ZIP scaricato → **Estrai tutto** (non avviare i file dallo ZIP aperto). Esce la cartella `life-suiteu-main`: mettila dove vuoi (es. Documenti)
+2. Tasto destro sullo ZIP scaricato → **Estrai tutto** (non avviare i file dallo ZIP aperto). Esce la cartella `life-suiteu-main`: spostala in un posto stabile, **non in Download** e **non in una cartella sincronizzata con OneDrive** (spesso lo sono Desktop e Documenti). Va bene per esempio `C:\Users\<tuo nome>\LifeSuiteU`
 3. Doppio clic su `avvia.bat`. La prima volta crea l'ambiente Python e installa le librerie (un minuto o due)
 4. Se compare **«Windows ha protetto il PC»**: premi **Ulteriori informazioni** → **Esegui comunque**
 5. Si apre il browser su `http://localhost:8790`. Lascia aperta la finestra nera: se la chiudi, la Life SuiteU si spegne
@@ -114,6 +114,8 @@ Per averla **sempre accesa, senza finestra**, e farla partire da sola ogni volta
 2. Lo script mette un collegamento «Life SuiteU» nella cartella **Esecuzione automatica** del tuo utente e la avvia subito, senza finestra
 3. Dopo qualche secondo apri `http://localhost:8790`
 
+Dopo un riavvio, Windows fa partire i programmi di avvio con un po' di ritardo: la Life SuiteU può impiegare **anche 2 o 3 minuti** prima di rispondere. Se il browser dice «Impossibile raggiungere il sito», aspetta un momento e ricarica.
+
 Per controllare che sia attivo: **Impostazioni → App → Avvio** (c'è «Life SuiteU»), oppure premi **Win+R**, scrivi `shell:startup` e premi Invio: nella cartella deve esserci il collegamento «Life SuiteU».
 
 Per **toglierlo**: doppio clic su `avvio-automatico-disattiva.bat` (oppure spegni «Life SuiteU» in Impostazioni → App → Avvio). I dati restano dove sono. Se in quel momento è accesa, resta accesa fino al riavvio: per chiuderla subito apri **Gestione attività**, cerca «Python» tra i processi in background e scegli **Termina attività**.
@@ -122,7 +124,7 @@ Se lo script non riesce a creare il collegamento, ti scrive come farlo a mano: *
 
 Quello che fa il server mentre gira senza finestra è scritto in `data\server.log`.
 
-> **Attenzione**: l'avvio automatico usa la cartella in cui si trova ora la Life SuiteU. Se sposti o rinomini la cartella, rifai `avvio-automatico-attiva.bat`.
+> **Attenzione**: l'avvio automatico usa la cartella in cui si trova ora la Life SuiteU. Prima di attivarlo mettila nel suo posto definitivo (non in Download, non in OneDrive). Se poi sposti, rinomini o cancelli la cartella, l'avvio automatico smette di funzionare: rifai `avvio-automatico-attiva.bat` dalla nuova posizione.
 
 C e C++ nel Laboratorio codice, su Windows, vanno accesi una volta in **Impostazioni → Laboratorio codice**, leggendo l'avvertenza (su Windows i programmi non sono isolati come su Mac: vedi [`SECURITY.md`](SECURITY.md)).
 
