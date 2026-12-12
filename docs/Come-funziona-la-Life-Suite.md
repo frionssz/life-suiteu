@@ -199,6 +199,7 @@ Cosa cambia rispetto al Mac, in breve:
 - **Testo dei PDF per Ollama:** `pypdf` (in `requirements.txt`), perché PDFKit esiste solo su macOS; su Mac PDFKit resta il primo metodo e `pypdf` la riserva.
 - **C e C++:** compilatori cercati nel PATH e nei posti usuali (MinGW-w64 di MSYS2, w64devkit, LLVM, Scoop, WinGet, Visual Studio). I programmi stanno in un **Job Object** (`winjob.py`): tetto alla memoria, un solo processo (niente `system()`), tempo di calcolo e chiusura di tutto insieme. Non c'è invece l'isolamento di file e rete di `sandbox-exec`: per questo C e C++ restano spenti finché non li confermi una volta in Impostazioni → Laboratorio codice. Cosa protegge e cosa no: `SECURITY.md` e la guida del laboratorio.
 - **Testi:** dove c'era «Mac» l'app scrive «PC» (o «computer» su Linux).
+- **Fusi orari:** `tzdata` (in `requirements.txt`): Windows non ha il database dei fusi, e la borsa ne ha bisogno per gli orari di Twelve Data; Mac e Linux usano quello di sistema.
 - **Prove:** `strumenti\prova-tutto.bat` per i gruppi che girano su Windows; `.github/workflows/prove.yml` le fa girare a ogni push su un Windows e su un Mac veri; i controlli a mano sono in `tests/PROVA-WINDOWS.md`.
 
 ### Da altri dispositivi

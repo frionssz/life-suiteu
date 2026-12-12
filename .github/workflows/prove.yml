@@ -21,10 +21,11 @@ jobs:
     env:
       PYTHONUTF8: "1"             # come avvia.bat: Python in UTF-8 anche con la console di Windows
       PYTHONIOENCODING: utf-8
+      LS_PROVE_ATTESA: "90"       # secondi che le prove aspettano la copia del server: le macchine di GitHub, appena accese, sono lente
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5          # v5 e v6 girano con Node 24 (Node 20 è deprecato)
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6      # v6 gira con Node 24
         with:
           python-version: "3.12"
 
@@ -36,11 +37,32 @@ jobs:
         run: |
           for c in gcc g++ clang clang++ cl; do printf '%s: ' "$c"; command -v "$c" || echo "non nel PATH"; done
 
-      # Windows: i gruppi che non dipendono dal «claude» finto (su Windows non si può fingere con uno script) né da
-      # Chrome con interfaccia. Gli altri restano alle prove sul Mac.
+      - name: Quanto ci mette il nome del computer (solo informativo)
+        shell: bash
+        run: |
+          python - <<'EOF'
+          import socket, time
+          for nome, f in (("gethostname", socket.gethostname), ("getfqdn(127.0.0.1)", lambda: socket.getfqdn("127.0.0.1"))):
+              t = time.time(); r = f(); print(f"{nome}: {r!r} in {time.time() - t:.2f} s")
+          EOF
+
+      # Windows: i gruppi che passano. Il «claude» finto qui è un claude.cmd che avvia lo script Python (aiuti.py).
+      # «frontend» e «interfaccia» usano Chrome con interfaccia: restano alle prove sul Mac.
       - name: Prove (Windows)
         if: runner.os == 'Windows'
         run: python tests/esegui.py db conversazioni allegati palazzi memoria widget borsa nome windows coderun pdf server sicurezza
+
+      - name: Riepilogo (Windows)
+        if: runner.os == 'Windows' && always()
+        shell: bash
+        run: cat tests/ultimo-risultato.txt || true
+
+      # Windows, gruppi in più: mai provati su un Windows vero. Finché non si vede com'è andata non fanno fallire il
+      # lavoro (continue-on-error): se il riepilogo in fondo è tutto verde, spostali nella riga di «Prove (Windows)».
+      - name: Prove (Windows, gruppi in più)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        run: python tests/esegui.py modelli fornitori gemini ai agenda_ai
 
       # macOS: tutte tranne quelle con Chrome con interfaccia.
       - name: Prove (macOS)

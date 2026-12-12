@@ -4,7 +4,7 @@
 Avvio:  ./avvia.command (Mac) o avvia.bat (Windows)   (oppure: .venv/bin/python server.py)
 Apri:   http://localhost:8790
 """
-import atexit, email.utils, hashlib, hmac, ipaddress, json, math, mimetypes, os, re, secrets, shutil, signal, socket, sqlite3, sys, tempfile, threading, time, traceback, urllib.parse, urllib.request
+import atexit, email.utils, hashlib, hmac, ipaddress, json, math, mimetypes, os, re, secrets, shutil, signal, socket, socketserver, sqlite3, sys, tempfile, threading, time, traceback, urllib.parse, urllib.request
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from http.cookies import SimpleCookie
 
@@ -1839,7 +1839,11 @@ class Server(ThreadingHTTPServer):
     def server_bind(self):
         if piattaforma.IS_WIN and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        super().server_bind()
+        # HTTPServer.server_bind chiama socket.getfqdn(): una ricerca DNS inversa che su un computer appena configurato
+        # (o senza rete) può durare decine di secondi, con il server fermo prima ancora di rispondere. Il nome non serve
+        # a nessuno (server_name non è usato): si apre la porta e basta
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[0], self.server_address[1]
 
 
 def lan_ip():
@@ -1853,8 +1857,13 @@ def lan_ip():
         return None
 
 
+BACKUP_ATTESA_S = 4
+
+
 def backup_loop():
-    """Un backup completo del database ogni giorno (controlla ogni ora)."""
+    """Un backup completo del database ogni giorno (controlla ogni ora). Il primo controllo parte qualche secondo dopo
+    l'avvio: all'avvio la pagina deve avere la precedenza sul disco."""
+    time.sleep(BACKUP_ATTESA_S)
     while True:
         try:
             name = db.auto_backup_if_needed()
@@ -1877,20 +1886,9 @@ def hash_loop():
         print(f"    Impronte dei materiali non calcolate: {e}", flush=True)
 
 
-def main():
-    global HOST
-    os.makedirs(db.DATA_DIR, exist_ok=True)
-    piattaforma.avvia(os.path.join(db.DATA_DIR, "server.log"))   # Windows: console UTF-8, log su file senza console, niente finestre nere
-    db.init()
-    if not HOST_ENV:
-        HOST = "0.0.0.0" if db.get_settings()["security"].get("lan") is True else "127.0.0.1"
-    # Laboratorio codice: cerca i compilatori C e C++ (qualche secondo, in sottofondo) e chiude i programmi rimasti da prima;
-    # quando il server si ferma, chiude quelli che stanno girando
-    coderun.rileva_in_sottofondo(PORT)
-    atexit.register(coderun.chiudi_tutto)
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    threading.Thread(target=backup_loop, daemon=True).start()
-    threading.Thread(target=hash_loop, daemon=True).start()
+def dopo_l_avvio():
+    """Le pulizie e i controlli che non servono per rispondere alla prima richiesta, in sottofondo: il server è già
+    in ascolto. Nessuno di questi passi può rallentare o bloccare l'avvio (Ollama che non risponde, un disco lento)."""
     # gli allegati mai partiti con un messaggio (più di 24 ore) e le cartelle delle richieste rimaste a metà (A2)
     try:
         n = db.allegati_orfani()
@@ -1900,11 +1898,29 @@ def main():
     except Exception as e:
         print(f"    Pulizia degli allegati non riuscita: {e}", flush=True)
     try:
-        ai.migra_riserva()          # il modello di riserva (qwen3.5:9b se c'è), una volta sola
+        ai.migra_riserva()          # il modello di riserva (qwen3.5:9b se c'è), una volta sola: chiede a Ollama
     except Exception as e:
         print(f"    Modello di riserva non impostato: {e}", flush=True)
-    srv = Server((HOST, PORT), Handler)
+
+
+def main():
+    global HOST
+    t_avvio = time.time()
+    os.makedirs(db.DATA_DIR, exist_ok=True)
+    piattaforma.avvia(os.path.join(db.DATA_DIR, "server.log"))   # Windows: console UTF-8, log su file senza console, niente finestre nere
+    db.init()
+    if not HOST_ENV:
+        HOST = "0.0.0.0" if db.get_settings()["security"].get("lan") is True else "127.0.0.1"
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    srv = Server((HOST, PORT), Handler)       # prima la porta: da qui in poi la pagina può già collegarsi
     srv.daemon_threads = True
+    # Laboratorio codice: cerca i compilatori C e C++ (qualche secondo, in sottofondo) e chiude i programmi rimasti da prima;
+    # quando il server si ferma, chiude quelli che stanno girando
+    coderun.rileva_in_sottofondo(PORT)
+    atexit.register(coderun.chiudi_tutto)
+    threading.Thread(target=backup_loop, daemon=True).start()
+    threading.Thread(target=hash_loop, daemon=True).start()
+    threading.Thread(target=dopo_l_avvio, daemon=True).start()
     ip = lan_ip()
     print("\n  ✦ Life SuiteU è attiva", flush=True)
     print(f"    Su questo {piattaforma.nome_dispositivo()}:".ljust(21) + f"http://localhost:{PORT}", flush=True)
@@ -1913,6 +1929,7 @@ def main():
     elif HOST == "127.0.0.1":
         print(f"    Accesso dalla rete spento: si apre solo da questo {piattaforma.nome_dispositivo()} (Impostazioni → PIN e sicurezza)", flush=True)
     print(f"    Database:        {db.DB_PATH}", flush=True)
+    print(f"    Pronta in {time.time() - t_avvio:.1f} s", flush=True)
     print("    Per fermarla premi Ctrl+C\n", flush=True)
     try:
         srv.serve_forever()

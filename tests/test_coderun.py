@@ -40,11 +40,22 @@ class Controlli(unittest.TestCase):
         self.assertEqual(coderun.limiti({"cpu_s": 0, "input_min": 999, "out_mb": "x", "mem_mb": 10**9}),
                          {"cpu_s": 1, "input_min": 60, "out_mb": 2.0, "mem_mb": 8192})
 
+    @unittest.skipUnless(sys.platform == "darwin", "il profilo è di sandbox-exec: esiste solo su macOS")
     def test_profilo_della_sandbox(self):
         p = coderun.profilo("/tmp/x")
         self.assertIn("(deny network-outbound (remote ip))", p)
         self.assertIn("(deny file-write*)", p)
         self.assertIn(f'(deny file-read* (subpath "{os.path.realpath(os.path.expanduser("~"))}"))', p)
+
+
+    def test_fine_riga_di_windows(self):
+        """Su Windows printf scrive «\\r\\n»: la console e i programmi salvati hanno lo stesso testo che sul Mac."""
+        d = coderun.Decodifica(True)
+        pezzi = [b"ciao \xc3", b"\xa8\r", b"\nriga\r", b"\r\nbarra\r", b"ancora\r"]
+        self.assertEqual("".join(d(p) for p in pezzi) + d.fine(), "ciao è\nriga\r\nbarra\rancora\r",
+                         "«\\r\\n» diventa «\\n» anche tra due pezzi; un «\\r» da solo resta")
+        m = coderun.Decodifica(False)
+        self.assertEqual(m(b"a\r\n") + m.fine(), "a\r\n", "sul Mac non cambia niente")
 
 
 class InputDiPython(unittest.TestCase):

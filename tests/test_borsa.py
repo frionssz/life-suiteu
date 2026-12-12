@@ -132,6 +132,19 @@ class OrariTwelveData(unittest.TestCase):
         self.assertIsNone(borsa._ts("ieri", "America/New_York"))
         self.assertIsNone(borsa._ts(None, "America/New_York"))
 
+    def test_ts_senza_database_dei_fusi(self):
+        """Windows senza il pacchetto tzdata non conosce nessun fuso: un messaggio chiaro, non orari spostati di ore.
+        Un nome sbagliato, con il database presente, resta il caso di prima (fuso del computer)."""
+        from unittest import mock
+        def senza(nome, *a, **kw):
+            raise borsa.zoneinfo.ZoneInfoNotFoundError(nome)
+        with mock.patch.object(borsa.zoneinfo, "ZoneInfo", senza):
+            with self.assertRaises(borsa.Errore) as c:
+                borsa._ts("2026-12-03 10:00:00", "America/New_York")
+            self.assertIn("tzdata", str(c.exception))
+            self.assertIsNotNone(borsa._ts("2026-12-03 10:00:00"), "senza fuso non serve il database")
+        self.assertIsNotNone(borsa._ts("2026-12-03 10:00:00", "Marte/Olimpo"))
+
 
 class Rotte(unittest.TestCase):
     @classmethod

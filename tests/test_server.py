@@ -34,6 +34,47 @@ class ConServer(unittest.TestCase):
         return r.json
 
 
+class Avvio(ConServer):
+    """L'avvio deve rispondere subito, anche su un computer appena configurato (le prove su GitHub, o il Mac di un utente
+    nuovo): niente ricerche di rete prima di aprire la porta, e le pulizie dopo."""
+
+    def test_la_porta_si_apre_senza_ricerca_dns(self):
+        """HTTPServer di Python chiama socket.getfqdn() (DNS inverso, a volte decine di secondi): qui non deve succedere."""
+        from unittest import mock
+        import server
+        def mai(*a, **kw):
+            raise AssertionError("getfqdn chiamata all'apertura della porta")
+        with mock.patch.object(socket, "getfqdn", mai), mock.patch.object(socket, "gethostbyaddr", mai):
+            srv = server.Server(("127.0.0.1", 0), server.Handler)
+        try:
+            self.assertEqual(srv.server_port, srv.server_address[1])
+        finally:
+            srv.server_close()
+
+    def test_il_registro_dice_in_quanto_e_partita(self):
+        self.assertRegex(self.s.registro(), r"Pronta in \d+\.\d s")
+
+    def test_le_pulizie_vanno_dopo_l_avvio(self):
+        """main() apre la porta prima di allegati orfani, richieste a metà e modello di riserva (che chiede a Ollama)."""
+        import inspect, server
+        main = inspect.getsource(server.main)
+        self.assertLess(main.index("Server((HOST, PORT), Handler)"), main.index("dopo_l_avvio"))
+        for chiamata in ("allegati_orfani", "pulisci_richieste", "migra_riserva"):
+            self.assertNotIn(chiamata, main)
+            self.assertIn(chiamata, inspect.getsource(server.dopo_l_avvio))
+
+    def test_le_richieste_a_meta_di_questo_avvio_non_si_toccano(self):
+        import ai, db
+        base = os.path.join(ai.WORKDIR, "richieste")
+        os.makedirs(os.path.join(base, "vecchia"), exist_ok=True)
+        os.makedirs(os.path.join(base, "nuova"), exist_ok=True)
+        passato = ai.AVVIO - 100
+        os.utime(os.path.join(base, "vecchia"), (passato, passato))
+        ai.pulisci_richieste()
+        self.assertFalse(os.path.exists(os.path.join(base, "vecchia")))
+        self.assertTrue(os.path.exists(os.path.join(base, "nuova")))
+
+
 class Statici(ConServer):
     def test_pagina_e_script(self):
         r = self.s.get("/")
@@ -405,9 +446,13 @@ class LimitiDiFrequenza(ConServer):
         cls.s = aiuti.Server(host=cls.host, nome=cls.__name__, ambiente={"HTTPS_PROXY": "http://127.0.0.1:9", "https_proxy": "http://127.0.0.1:9"})
 
     def test_ricerca_della_citta(self):
-        stati = [self.s.get("/api/geocode?q=Roma").stato for _ in range(31)]
-        self.assertEqual(set(stati[:30]), {502}, "fino al limite la richiesta parte (qui internet è chiuso)")
-        self.assertEqual(stati[30], 429)
+        """Il limite scatta prima di chiamare internet. Le 31 richieste partono a gruppi di 8 insieme: una dopo
+        l'altra, su Windows, ognuna aspetta due secondi il rifiuto della connessione e dopo un minuto la finestra del limite
+        si è già svuotata (31 insieme sarebbero troppe per la coda di connessioni del server)."""
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(8) as ex:
+            stati = sorted(ex.map(lambda _: self.s.get("/api/geocode?q=Roma").stato, range(31)))
+        self.assertEqual(stati, [429] + [502] * 30, "30 richieste partono (qui internet è chiuso), la 31ª è respinta prima")
 
     def test_aggiorna_del_meteo(self):
         stati = [self.s.get("/api/weather?lat=45&lon=7&refresh=1").stato for _ in range(7)]
@@ -502,7 +547,12 @@ class AiConFinto(ConServer):
         self.assertIn("Spiegami le derivate", chiamata["prompt"])
         i = chiamata["argv"].index("--tools")
         self.assertEqual(chiamata["argv"][i + 1], "")           # senza materiali: nessuno strumento
-        self.assertIn("Esame di prova", chiamata["argv"][chiamata["argv"].index("--system-prompt") + 1])
+        sistema = chiamata["argv"][chiamata["argv"].index("--system-prompt") + 1]
+        if os.name == "nt":
+            # un claude.cmd non riceve argomenti su più righe: su Windows le istruzioni di sistema vanno nella richiesta
+            self.assertEqual(sistema, "")
+            sistema = chiamata["prompt"]
+        self.assertIn("Esame di prova", sistema)
         self.assertEqual(self.s.delete(f"/api/ai/conversations/{cid}").stato, 200)
         self.assertEqual(self.s.get(f"/api/ai/conversations?scope=course:{c['id']}").json, [])
         self.assertEqual(self.s.get(f"/api/ai/conversations/{cid}").stato, 404)

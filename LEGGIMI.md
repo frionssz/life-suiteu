@@ -7,7 +7,7 @@ La tua web app personale, dal design pulito a colori pieni (testi e controlli le
 - **Una volta:** doppio clic su `avvia.command`. Si apre il browser su http://localhost:8790.
 - **Sempre acceso:** doppio clic su `avvio-automatico-attiva.command`. Il server parte a ogni accesso al Mac e si riavvia da solo se si chiude. Per toglierlo usa `avvio-automatico-disattiva.command`.
 - **Su Windows:** doppio clic su `avvia.bat` (e `avvio-automatico-attiva.bat` per tenerla sempre accesa): vedi «Su Windows» qui sotto.
-- **Librerie:** `requirements.txt` (`anthropic`, `certifi`, `pypdf`). Gli script di avvio le installano da soli con `strumenti/avvio.py prepara`; se `pypdf` (facoltativa) non si installa, l'app parte lo stesso.
+- **Librerie:** `requirements.txt` (`anthropic`, `certifi`, `tzdata`, `pypdf`). `tzdata` serve a Windows per i fusi orari della borsa (Mac e Linux li hanno di sistema). Gli script di avvio le installano da soli con `strumenti/avvio.py prepara`; se `pypdf` (facoltativa) non si installa, l'app parte lo stesso.
 - **Da telefono o tablet:** in Impostazioni → PIN e sicurezza imposta un PIN e accendi **Accesso dalla rete** (spento di base: vale dal riavvio successivo della Life SuiteU). Poi apri l'indirizzo mostrato lì, ad esempio `http://192.168.1.X:8790`, dalla stessa rete Wi-Fi. Senza PIN l'accesso dalla rete è bloccato. Il collegamento è in `http`, non cifrato: PIN e cookie di sessione viaggiano in chiaro sulla rete, quindi usalo solo sul Wi-Fi di casa (mai su reti pubbliche). Il PIN si toglie solo dal Mac. Cosa protegge l'app e cosa no è in `SECURITY.md`.
 
 ## Su Windows
@@ -129,7 +129,7 @@ Un editor con la console al centro del Tutor AI, per Programmazione, Calcolo num
 - Se apri un programma dai materiali (o dei file dal tutor) mentre quello in corso ha modifiche non salvate, il laboratorio chiede conferma prima di sostituirlo.
 - Quando il programma chiede un valore, rispondi nella console come nel Terminale. Gli errori sono cliccabili, e «Spiega l'errore» li manda al tutor.
 - I programmi si salvano nella cartella «Programmi» dei materiali e si riaprono da «I miei programmi». Salvare di nuovo manda la versione precedente nel cestino.
-- **Su Windows** C e C++ stanno in un Job Object (memoria, calcolo e un solo processo fanno rispettare a Windows) ma senza isolamento di file e rete: vedi `SECURITY.md`.
+- **Su Windows** C e C++ stanno in un Job Object (memoria, calcolo e un solo processo fanno rispettare a Windows) ma senza isolamento di file e rete: vedi `SECURITY.md`. L'output dei programmi arriva alla console con «a capo» come sul Mac (il «\r\n» di Windows diventa «\n»).
 - C e C++ girano in una cartella temporanea, cancellata alla fine, dentro l'isolamento di macOS: niente rete, nessuna lettura dei documenti e nessun altro programma (`system()`, `open`, shell). Alla fine, e con Ferma, si chiudono anche i processi che si sono staccati. Hanno dei limiti: 10 s di calcolo e memoria contando anche i processi figli (l'attesa dell'input non conta), output, 200 MB e 2000 file nella cartella temporanea e un programma alla volta.
 
 Tutto è spiegato nella guida in PDF del laboratorio, `static/docs/guida-laboratorio-codice.pdf`, che si apre dal pannello del tutor. Se cambi la sorgente HTML che sta accanto, rigenera il PDF con `python3 strumenti/crea-guida-codice.py`. Lo script usa una cartella dati temporanea e non tocca `data/`. I dettagli sono nella guida generale.
@@ -189,7 +189,7 @@ modelli_locali.py  Ollama: modelli installati, capacità (vision, thinking), nom
 pdftesto.py    testo dei PDF per i modelli locali (PDFKit via osascript su macOS; pypdf su Windows e Linux e come riserva), pagine e scansioni
 piattaforma.py differenze tra macOS, Windows e Linux: nome del dispositivo, console UTF-8, sottoprocessi senza finestra, RAM
 winjob.py      Windows: Job Object (ctypes) per i programmi C e C++ e spiegazione dei loro codici d'errore
-requirements.txt  le librerie Python (anthropic, certifi, pypdf)
+requirements.txt  le librerie Python (anthropic, certifi, tzdata, pypdf)
 avvia.bat, avvio-automatico-attiva.bat, avvio-automatico-disattiva.bat  l'avvio su Windows (con strumenti/prepara-windows.bat)
 pdf.py         dispense in PDF (le stampa Chrome senza interfaccia)
 coderun.py     Laboratorio codice: compilatori, esecuzione di C e C++ con limiti e isolamento, input di Python

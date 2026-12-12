@@ -144,8 +144,44 @@ minuti.
 
 | Sistema | Cosa gira | Cosa non gira |
 | --- | --- | --- |
-| `windows-latest` | `db`, `conversazioni`, `allegati`, `palazzi`, `memoria`, `widget`, `borsa`, `nome`, `windows`, `coderun`, `pdf`, `server`, `sicurezza` | `ai`, `agenda_ai`, `fornitori`, `gemini`, `modelli` (si appoggiano a un `claude` finto scritto come script POSIX), `frontend` e `interfaccia` (Chrome con interfaccia) |
+| `windows-latest` | `db`, `conversazioni`, `allegati`, `palazzi`, `memoria`, `widget`, `borsa`, `nome`, `windows`, `coderun`, `pdf`, `server`, `sicurezza`; in un passo a parte, che non fa fallire il lavoro, anche `modelli`, `fornitori`, `gemini`, `ai`, `agenda_ai` | `frontend` e `interfaccia` (Chrome con interfaccia). Alcune prove singole sono saltate (vedi sotto) |
 | `macos-latest` | tutto con `--veloce` | `frontend` e `interfaccia` (Chrome con interfaccia: si fanno sul tuo Mac) |
+
+**Correzioni dopo il primo giro (12 dicembre 2026).** Il primo giro aveva 47 rosse su macOS e 11 su Windows:
+
+- *macOS, «La copia di prova non risponde» (47 prove).* Il server partiva ma non rispondeva in 20 s. Probabile causa: `HTTPServer`
+  di Python chiama `socket.getfqdn()` (ricerca DNS inversa) quando apre la porta, e su una macchina appena accesa può durare molto.
+  Ora `server.py` non la chiama; la porta si apre prima di tutto il resto, e le pulizie (allegati mai inviati, richieste a metà,
+  modello di riserva che chiede a Ollama) e il primo backup partono dopo, in sottofondo. Il registro dice «Pronta in X s». Le prove
+  aspettano `LS_PROVE_ATTESA` secondi (di base 20, su GitHub 90) e, se scade, mostrano le ultime righe di `server.log`. Il passo
+  «Quanto ci mette il nome del computer» del workflow misura `getfqdn` sul runner: se la causa era quella, lo si vede lì.
+  **Da confermare al prossimo giro:** non l'ho potuto riprodurre sul Mac (qui parte in 0,2 s).
+- *Windows, fusi orari della borsa (2 prove).* Windows non ha il database dei fusi: `tzdata` è ora in `requirements.txt` (dato
+  puro, licenza Apache 2.0, pacchetto ufficiale di Python). Se manca lo stesso, la borsa dice di installarlo invece di mostrare
+  orari spostati.
+- *Windows, «percorsi dei dati».* Era la prova: l'ultimo controllo (`a:b.txt` accettato «come su Mac») su un Windows vero è un
+  percorso sul disco A:, fuori dalla cartella, e l'app lo rifiuta giustamente. L'app non rifiutava percorsi validi. Ora su
+  Windows la prova controlla che sia rifiutato.
+- *Windows, ricerca della città (502 invece di 429).* Era la prova, non l'app: il limite scatta prima della chiamata a internet,
+  ma su Windows ogni connessione rifiutata dura circa 2 s, 31 richieste una dopo l'altra durano più di un minuto e la finestra del
+  limite si svuota. Ora le richieste partono a gruppi di 8 insieme.
+- *Windows, fine riga.* Un programma C che scrive «ciao\n» su Windows produce «ciao\r\n». L'app ora normalizza «\r\n» in «\n»
+  nell'output dei programmi (`coderun.Decodifica`: solo su Windows, un «\r» da solo resta), così console e programmi salvati
+  hanno lo stesso testo che sul Mac.
+- *Windows, «claude» finto.* Funziona (un `claude.cmd` che avvia lo script Python). La prova guardava le istruzioni di sistema
+  negli argomenti, ma un `.cmd` non riceve argomenti su più righe e l'app le mette nella richiesta (è voluto: vedi
+  `test_prompt_di_sistema_su_windows`). Su Windows la prova le cerca lì.
+- *Windows, sicurezza.* Con C e C++ spenti finché non c'è il consenso, la prova dà il consenso come farebbe la pagina prima di
+  eseguire; il messaggio sul PIN usa il nome del computer del sistema («PC» o «Mac»).
+- *Sandbox.* «profilo della sandbox» è di `sandbox-exec`: ora si salta fuori da macOS.
+
+**Saltate su Windows, e perché** (nel riepilogo compaiono come «saltate»):
+- `coderun`: `sandbox`, `nessun processo resta acceso`, `processo staccato senza exec viene chiuso`, `cartella temporanea con un
+  tetto` (usano `fork`, `setsid` o `pgrep`), `niente shell né altre app` e `CPU dei figli conta` (sandbox di macOS), `profilo della
+  sandbox` (solo macOS), `sanitizer` se il compilatore non li ha. Su Windows c'è la classe `EsecuzioniWindows` (Job Object).
+- `ai`: `claude che esce subito` (script con shebang) e `interrompere chiude claude` (`os.kill(pid, 0)` su Windows manda Ctrl+C).
+- I gruppi del passo «gruppi in più» non sono mai girati su un Windows vero: se il riepilogo in fondo al giro è verde, spostali
+  nella riga di «Prove (Windows)»; se qualcuna è rossa, scrivi qui il motivo.
 
 - [ ] Alla prima esecuzione **è possibile qualche rosso** per differenze dell'ambiente di GitHub (per esempio un compilatore, o
       Chrome headless per `pdf`). Guarda il passo «Prove» e il «Riepilogo delle prove» in fondo; le prove che dipendono dal

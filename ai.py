@@ -1626,9 +1626,24 @@ def stream_gemini(system, history, message, materials=(), cfg=None, snapshot="")
         yield "\n\n_(" + " ".join(avvisi) + ")_"
 
 
+AVVIO = time.time()      # quando è partito questo server: le cartelle delle richieste più nuove sono di questo avvio
+
+
 def pulisci_richieste():
-    """Le cartelle delle richieste a Claude Code rimaste da un server fermato a metà (A2): all'avvio si tolgono."""
-    shutil.rmtree(os.path.join(WORKDIR, "richieste"), ignore_errors=True)
+    """Le cartelle delle richieste a Claude Code rimaste da un server fermato a metà (A2): all'avvio si tolgono. Va in
+    sottofondo, a server già in ascolto: una richiesta arrivata nel frattempo ha la cartella nuova e non si tocca."""
+    base = os.path.join(WORKDIR, "richieste")
+    try:
+        voci = os.listdir(base)
+    except OSError:
+        return
+    for nome in voci:
+        percorso = os.path.join(base, nome)
+        try:
+            if os.path.getmtime(percorso) < AVVIO:
+                shutil.rmtree(percorso, ignore_errors=True)
+        except OSError:
+            pass
 
 
 PROVIDERS = {"claude_code": stream_claude_code, "anthropic": stream_anthropic, "ollama": stream_ollama,

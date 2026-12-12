@@ -14,6 +14,17 @@ QUI = os.path.dirname(os.path.abspath(__file__))
 RADICE = os.path.dirname(QUI)                                  # la cartella life-suite
 DATI_VERI = os.path.realpath(os.path.join(RADICE, "data"))
 PORTA = int(os.environ.get("LS_PROVE_PORTA", "8799"))
+
+
+def _secondi(nome, base):
+    try:
+        return max(1.0, float(os.environ.get(nome) or base))
+    except ValueError:
+        return float(base)
+
+
+# quanto aspettare che la copia di prova risponda (su un computer appena avviato, come le macchine di GitHub, può servire di più)
+ATTESA = _secondi("LS_PROVE_ATTESA", 20)
 LAVORO = os.path.realpath(tempfile.mkdtemp(prefix="ls-prove-"))
 atexit.register(shutil.rmtree, LAVORO, True)
 
@@ -210,7 +221,7 @@ class Server:
         self.log = open(os.path.join(self.cartella, "server.log"), "wb")
         self.proc = subprocess.Popen([sys.executable, "server.py"], cwd=RADICE, env=env, stdout=self.log,
                                      stderr=subprocess.STDOUT)
-        fine = time.time() + 20
+        fine = time.time() + ATTESA
         while time.time() < fine:
             if self.proc.poll() is not None:
                 raise RuntimeError("La copia di prova non è partita:\n" + self.registro())
@@ -219,8 +230,10 @@ class Server:
                     return
             except OSError:
                 time.sleep(0.15)
+        log = self.registro()
         self.ferma()
-        raise RuntimeError("La copia di prova non risponde")
+        raise RuntimeError(f"La copia di prova non risponde (aspettato {ATTESA:g} s; LS_PROVE_ATTESA la cambia). "
+                           "Ultime righe del server.log:\n" + log)
 
     def registro(self):
         self.log.flush()

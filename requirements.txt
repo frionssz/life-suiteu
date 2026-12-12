@@ -3,3 +3,5 @@ anthropic
 certifi
 # facoltativa: serve solo a leggere il testo dei PDF per i modelli locali (Ollama) su Windows e Linux
 pypdf
+# i fusi orari per gli orari della borsa (Twelve Data): Windows non li ha di suo (Mac e Linux sì); piccolo pacchetto ufficiale di Python, solo dati
+tzdata

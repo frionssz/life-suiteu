@@ -80,7 +80,7 @@ class ScriptBat(unittest.TestCase):
         ga = leggi_bytes(".gitattributes").decode()
         self.assertIn("*.bat text eol=crlf", ga)
         nomi = {avvio.nome_pacchetto(r) for r in avvio.leggi_requisiti(os.path.join(RADICE, "requirements.txt"))}
-        self.assertEqual(nomi, {"anthropic", "certifi", "pypdf"})
+        self.assertEqual(nomi, {"anthropic", "certifi", "pypdf", "tzdata"})
         for rel in ("avvia.command", "avvio-automatico-attiva.command"):
             self.assertIn("avvio.py prepara", leggi_bytes(rel).decode())
             self.assertTrue(os.access(os.path.join(RADICE, rel), os.X_OK), f"{rel} non è eseguibile")
@@ -809,8 +809,14 @@ class AltriPunti(unittest.TestCase):
                 with self.assertRaises(ValueError, msg=brutto):
                     db.inside(base, brutto)
             self.assertTrue(db.inside(base, "esame1/ab12_Dispensa 2 (finale).pdf").startswith(os.path.realpath(base)))
-        with mock.patch.object(db, "_WIN", False):
-            db.inside(base, "a:b.txt")               # su Mac i due punti sono lettere come le altre
+        if os.name != "nt":
+            with mock.patch.object(db, "_WIN", False):
+                db.inside(base, "a:b.txt")           # su Mac i due punti sono lettere come le altre
+        else:
+            # su un Windows vero «a:b.txt» è «b.txt» sul disco A:, cioè fuori dalla cartella: lo rifiuta comunque il
+            # controllo del percorso (la prova di sopra, con _WIN finto, non può dire il contrario)
+            with self.assertRaises(ValueError):
+                db.inside(base, "a:b.txt")
 
     def test_nomi_dei_file_senza_punto_finale(self):
         import re

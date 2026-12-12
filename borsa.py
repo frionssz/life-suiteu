@@ -406,6 +406,15 @@ def _td_storico(sym, p):
             "ritardo": 0, "fuso": meta.get("exchange_timezone") or "", "fonte": "twelvedata"}
 
 
+def _database_fusi():
+    """Vero se il computer conosce i fusi orari (database di sistema o pacchetto tzdata): «UTC» si legge sempre."""
+    try:
+        zoneinfo.ZoneInfo("UTC")
+        return True
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError):
+        return False
+
+
 def _ts(s, fuso=None):
     """L'istante (secondi Unix) di un orario di Twelve Data. W9: quegli orari sono nel fuso della borsa
     (exchange_timezone, es. America/New_York), non in quello del Mac; senza fuso (o con un nome sconosciuto) si usa
@@ -416,6 +425,11 @@ def _ts(s, fuso=None):
             tz = zoneinfo.ZoneInfo(str(fuso))
         except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError):
             tz = None
+            if not _database_fusi():
+                # Windows non ha i fusi orari di suo: senza il pacchetto tzdata i nomi non si leggono. Meglio dirlo che
+                # mostrare orari spostati di ore (quelli del computer, nel fuso sbagliato)
+                raise Errore("Mancano i fusi orari su questo computer: installa il pacchetto «tzdata» "
+                             "(riavvia la Life SuiteU: lo fa da sola con internet) per vedere gli orari della borsa.") from None
     for f in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
         try:
             t = datetime.datetime.strptime(s, f)

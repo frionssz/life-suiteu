@@ -386,6 +386,7 @@ class ClaudeCodeFinto(unittest.TestCase):
         os.chmod(p, 0o755)
         ai.claude_bin = lambda: p
 
+    @unittest.skipIf(os.name == "nt", "usa uno script con shebang: su Windows non esiste")
     def test_claude_che_esce_subito_da_un_errore_chiaro(self):
         """A5: la scrittura del prompt su un claude già chiuso dava BrokenPipeError (la chat restava vuota, senza errore)."""
         self._claude_che_esce_subito("opzione non riconosciuta")
@@ -396,6 +397,7 @@ class ClaudeCodeFinto(unittest.TestCase):
         with self.assertRaisesRegex(ai.AIError, "troppo lunga"):
             list(ai.stream_claude_code("S", [], grande, (), {}))
 
+    @unittest.skipIf(os.name == "nt", "usa os.kill(pid, 0), che su Windows manda Ctrl+C invece di controllare il processo")
     def test_interrompere_chiude_claude(self):
         """se la pagina si chiude (o premi Ferma) il processo «claude» resta acceso e il server aspetta fino a 30 s."""
         self.rispondi("!!LENTO" + "y" * 400)        # 10 pezzi, uno al secondo

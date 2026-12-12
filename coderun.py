@@ -132,6 +132,31 @@ class Errore(Exception):
     pass
 
 
+class Decodifica:
+    """Dai byte dell'output di un programma al testo, a pezzi. Su Windows scrivere «\\n» con printf/cout dà «\\r\\n» (modo
+    testo del sistema): per la console e per i programmi salvati il testo deve essere lo stesso che sul Mac, quindi «\\r\\n»
+    diventa «\\n» (un «\\r» da solo, usato dalle barre di avanzamento, resta com'è). Un «\\r» in fondo a un pezzo aspetta il
+    pezzo dopo per vedere se segue «\\n»."""
+
+    def __init__(self, finestre=None):
+        self.finestre = IS_WIN if finestre is None else finestre
+        self.dec = codecs.getincrementaldecoder("utf-8")("replace")
+        self.cr = False
+
+    def __call__(self, b, fine=False):
+        t = self.dec.decode(b, fine)
+        if not self.finestre:
+            return t
+        if self.cr:
+            t, self.cr = "\r" + t, False
+        if t.endswith("\r") and not fine:
+            t, self.cr = t[:-1], True
+        return t.replace("\r\n", "\n")
+
+    def fine(self):
+        return self(b"", True)
+
+
 class Occupato(Exception):
     pass
 
@@ -852,7 +877,7 @@ def esegui(spec, emit, lim, dati_dir):
         q, letti = queue.Queue(CODA_PEZZI), [0]
         for s_, k in ((p.stdout, "out"), (p.stderr, "err")):
             threading.Thread(target=_leggi, args=(s_, k, q, letti, c.basta), daemon=True).start()
-        decs = {k: codecs.getincrementaldecoder("utf-8")("replace") for k in ("out", "err")}
+        decs = {k: Decodifica() for k in ("out", "err")}
         t0 = attivo = ultimo_battito = time.monotonic()
         cpu, rss, byte, aperti, fermo, motivo, finito, ru = 0.0, 0, 0, 2, False, None, None, None
         # L12: CPU e memoria contano per tutti i processi della corsa (i figli hanno ognuno il suo limite di CPU dal
@@ -866,10 +891,13 @@ def esegui(spec, emit, lim, dati_dir):
                 k, b = q.get(timeout=0.25)
                 if b is None:
                     aperti -= 1
+                    resto = decs[k].fine()
+                    if resto:
+                        emit({"t": k, "s": resto})
                 else:
                     byte += len(b)
                     attivo = time.monotonic()
-                    emit({"t": k, "s": decs[k].decode(b)})
+                    emit({"t": k, "s": decs[k](b)})
                     if fermo:
                         fermo = False
                         emit({"t": "busy"})

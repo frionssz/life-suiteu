@@ -9,6 +9,7 @@ import json, os, random, unittest
 from concurrent.futures import ThreadPoolExecutor
 
 import aiuti
+import piattaforma
 from aiuti import PORTA, leggi_sse
 
 IP = aiuti.ip_lan()
@@ -114,7 +115,8 @@ class DallaReteConPin(ConServer):
         c = self.entra()
         r = self.s.post("/api/auth/pin", {"current": self.pin, "new": ""}, via=IP, cookie=c)
         self.assertEqual(r.stato, 403)
-        self.assertIn("solo dal Mac", r.json["error"])
+        # il nome del computer cambia con il sistema (Mac, PC, computer)
+        self.assertIn(f"solo dal {piattaforma.nome_dispositivo()} dove gira", r.json["error"])
         self.assertTrue(self.s.get("/api/auth/status").json["pin_set"])
 
     def test_le_richieste_automatiche_non_tengono_viva_la_sessione(self):
@@ -561,6 +563,11 @@ class CodiceSoloDaLocalhost(ConServer):
         cls.on = cls.s.post("/api/courses", {"name": "C", "features": {"codice": f}}).json["id"]
         cls.senza_avv = cls.s.post("/api/courses", {"name": "C2", "features": {"codice": {**f, "avvertenze": False}}}).json["id"]
         cls.spento = cls.s.post("/api/courses", {"name": "C3"}).json["id"]
+        if piattaforma.IS_WIN:
+            # su Windows C e C++ restano spenti finché l'utente non conferma (niente isolamento di file e rete):
+            # la prova dà il consenso come farebbe la pagina, con le sue intestazioni
+            r = cls.s.post("/api/code/windows-consenso", {"ok": True}, intestazioni=cls.BUONE)
+            assert r.stato == 200 and r.json["ok"], r
 
     def corsa(self, course, **kw):
         corpo = {"course_id": course, "lang": "c", "files": [{"name": "main.c", "text": '#include <stdio.h>\nint main(){printf("ciao\\n");return 0;}'}]}

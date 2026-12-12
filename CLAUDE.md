@@ -15,7 +15,7 @@ Web app personale di Francesco (studente di ingegneria al Politecnico di Torino)
    5. se non riparte, rimetti subito i file da `backup-stile/`, riavvia di nuovo e dillo.
 4. **Piano prima del codice** per i lavori grandi: mostra il piano e aspetta l'ok. Lavora **a fasi** e fermati alla fine di ognuna dicendo cosa hai fatto e come provarlo.
 5. **Chiedi prima** quando una scelta ha compromessi (librerie nuove, struttura dei dati, sicurezza).
-6. **Niente dipendenze nuove senza chiedere.** Il server usa solo la libreria standard di Python (più `anthropic` e `certifi`, e `pypdf` opzionale per i PDF su Windows/Linux: tutte in `requirements.txt`). Il frontend è JavaScript senza framework. Le librerie esterne stanno in `static/vendor/` (offline, niente CDN) con il loro file di licenza e una riga in `static/vendor/LEGGIMI.md`, e si caricano solo quando servono.
+6. **Niente dipendenze nuove senza chiedere.** Il server usa solo la libreria standard di Python (più `anthropic`, `certifi` e `tzdata` per i fusi orari su Windows, e `pypdf` opzionale per i PDF su Windows/Linux: tutte in `requirements.txt`). Il frontend è JavaScript senza framework. Le librerie esterne stanno in `static/vendor/` (offline, niente CDN) con il loro file di licenza e una riga in `static/vendor/LEGGIMI.md`, e si caricano solo quando servono.
 7. **Non rompere quello che esiste**: i quattro laboratori (circuiti, molecole, fisica, codice), i blocchi del tutor (```grafico, ```svg, ```circuito, ```molecola, ```fisica, blocchi di codice), quiz, flashcard, PDF.
 8. **Documentazione**: se cambi il funzionamento, aggiorna `LEGGIMI.md` e la guida `../Come-funziona-la-Life-Suite.md`.
 9. **Il nome**: quello che si legge è «Life SuiteU» (S e U maiuscole, nessuno spazio). I nomi tecnici restano `life-suite` (database, cartelle, `"app": "life-suite"` e `life-suite.json` nei backup, `local.life-suite`, `life-suite/fisica`, file scaricati, `LifeSuite/1.0`, il file della guida): `tests/test_nome.py` controlla sia che il nome vecchio non torni nei testi, sia che quelli tecnici non cambino.
@@ -40,7 +40,7 @@ pdf.py          PDF con Chrome/Edge senza interfaccia (dispense, guide)
 pdftesto.py     testo dei PDF per i modelli locali: PDFKit su Mac, pypdf su Windows/Linux (e riserva su Mac)
 piattaforma.py  differenze tra sistemi in un posto solo (IS_WIN/IS_MAC, nome_dispositivo, avvia, ram_gb, cartelle programmi)
 winjob.py       Job Object di Windows via ctypes (limiti e chiusura dei programmi C/C++)
-requirements.txt  dipendenze (anthropic, certifi, pypdf opzionale): le installano avvia.bat e avvia.command
+requirements.txt  dipendenze (anthropic, certifi, tzdata, pypdf opzionale): le installano avvia.bat e avvia.command
 avvia.bat, avvio-automatico-*.bat  doppio clic su Windows (strumenti/prepara-windows.bat cerca Python e crea .venv; strumenti/avvio.py fa porta/apri/prepara)
 .github/workflows/prove.yml  prove a ogni push su windows-latest e macos-latest
 coderun.py      Laboratorio codice lato server (input di Python, esecuzione C/C++ solo da localhost)
@@ -67,6 +67,7 @@ data/           DATI VERI: non toccare
 - **Stile**: variabili CSS in `app.css`, tema chiaro e scuro, stile icone Opaco o Vetro (`.sb-ic`, `[data-sbar]`), divisori trascinabili con `split.js`. Deve funzionare anche sul telefono.
 - **Cancellazioni**: passano sempre dal cestino dell'app (tabella `trash`, file in `data/trash-files/`).
 - **Sicurezza**: di base il server ascolta solo su 127.0.0.1; con «Accesso dalla rete» acceso (`security.lan`, vale dal riavvio) anche sulla rete, e da lì si entra solo con il PIN. L'API risponde solo alle pagine della Life SuiteU (controlli su Host, Origin e Sec-Fetch-Site) e i file dei materiali stanno sempre dentro `data/uploads` (`db.upload_path`). Tutto quello che arriva da AI, importazioni o API si mostra con `esc()`, i link con `safeUrl()`, i colori con `safeColor()`. L'esecuzione di codice C/C++ è permessa solo da localhost, in una sandbox che non lascia avviare altri programmi.
+- **Avvio del server**: la porta si apre subito dopo `db.init()`; niente ricerche di rete, di compilatori o di Ollama prima (vanno in sottofondo: `coderun.rileva_in_sottofondo`, `dopo_l_avvio` in `server.py`). `Server.server_bind` non chiama `socket.getfqdn()` (DNS inverso, lento su un computer nuovo).
 - **Scritture nel database**: sempre dentro `with db.tx():` (tutto o niente; annidabile), mai `commit()` a mano.
 
 ## Prove
@@ -76,7 +77,7 @@ copia del server sulla porta 8799 con dati finti in una cartella temporanea e un
 non usano il server vero e non chiamano l'AI vera.
 
 - **Tutte:** doppio clic su `strumenti/prova-tutto.command`, oppure `.venv/bin/python tests/esegui.py` (circa 3 minuti).
-- **Windows:** `strumenti\prova-tutto.bat` (solo i gruppi che girano lì); su GitHub le fa partire `.github/workflows/prove.yml` a ogni push.
+- **Windows:** `strumenti\prova-tutto.bat` (solo i gruppi che girano lì); su GitHub le fa partire `.github/workflows/prove.yml` a ogni push. Su macchine lente la copia di prova può metterci più di 20 s a rispondere: `LS_PROVE_ATTESA=<secondi>` allunga l'attesa (su GitHub è 90) e, se scade, l'errore mostra le ultime righe di `server.log`.
 - **Più veloce:** `.venv/bin/python tests/esegui.py --veloce` (senza Chrome), oppure solo alcune: `… tests/esegui.py db server`.
 - Il riepilogo finale dice quante sono passate e, per ogni prova fallita, cosa controlla e perché è fallita; resta anche in
   `tests/ultimo-risultato.txt`. Le prove rosse sono sempre da guardare: i problemi già noti e chiusi sono elencati in `tests/RAPPORTO.md` e
