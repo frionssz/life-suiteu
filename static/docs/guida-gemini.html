@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="it"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Collegare Google Gemini</title>
+<!-- Sorgente della guida in PDF (guida-gemini.pdf, accanto). Dopo una modifica il PDF si rigenera con
+     «python3 strumenti/crea-guida-gemini.py» (vedi LEGGIMI.md): rifà anche i numeri di pagina dell'indice.
+     Gli indirizzi di Google sono quelli di gemini.py (LINK), verificati il 7 dicembre 2026. -->
+<link rel="stylesheet" href="/css/dispensa.css">
+<style>
+:root { --accent: #3b7be8 }
+@page { @bottom-left { content: "Life SuiteU · Collegare Google Gemini" } }
+@media screen { body { max-width: 780px; margin: 40px auto 80px; padding: 0 22px } }
+body { hyphens: manual }
+.doc { padding-right: .5mm }
+.doc h2.np { break-before: page; page-break-before: always }
+.doc table.rompi { break-inside: auto }
+.doc table.rompi tr { break-inside: avoid }
+.doc .ui { font-family: var(--sans); font-size: .93em; font-weight: 600; white-space: nowrap }
+.doc .lead { font-size: 11.4pt; color: var(--ink-2); margin-bottom: 5mm }
+.doc table.tight td, .doc table.tight th { padding: 1.5mm 2.6mm }
+.doc td.n { font-weight: 600; width: 38% }
+.doc :is(p, li) > code { white-space: nowrap }
+.doc a { color: var(--accent) }
+/* indice */
+.toc { margin: 2mm 0 6mm; font: 10pt/1.4 var(--sans); border-top: 1px solid var(--hair) }
+.toc a { display: flex; align-items: baseline; gap: 2mm; padding: 1.5mm 0; border-bottom: 1px solid var(--hair); color: var(--ink); text-decoration: none }
+.toc a.sub { padding: .8mm 0 .8mm 7mm; font-size: 9pt; color: var(--ink-2); border-bottom-style: dotted }
+.toc b { color: var(--accent); min-width: 5mm }
+.toc .dots { flex: 1; border-bottom: 1px dotted #cfc8bd; transform: translateY(-1.2mm) }
+.toc .pg { font-variant-numeric: tabular-nums; color: var(--ink-3); min-width: 5mm; text-align: right }
+/* passi numerati */
+.doc ol.passi { list-style: none; padding-left: 0; counter-reset: p }
+.doc ol.passi > li { counter-increment: p; position: relative; padding-left: 8mm; margin-bottom: 2.2mm }
+.doc ol.passi > li::before { content: counter(p); position: absolute; left: 0; top: .2mm; width: 5.2mm; height: 5.2mm; border-radius: 50%; background: var(--accent); color: #fff; font: 700 7.6pt/5.2mm var(--sans); text-align: center }
+/* due riquadri affiancati */
+.due { display: grid; grid-template-columns: 1fr 1fr; gap: 3.5mm; margin: 3mm 0 5mm; break-inside: avoid }
+.due > div { border: 1px solid var(--hair); border-radius: 9px; padding: 3mm 4mm; font: 9.1pt/1.45 var(--sans); color: var(--ink-2) }
+.due h4 { margin: 0 0 1.2mm !important; font: 650 10.3pt/1.25 var(--sans) !important; color: var(--ink) !important }
+.due .tag { display: inline-block; font: 700 6.8pt/1 var(--sans); letter-spacing: .1em; text-transform: uppercase; padding: 1.2mm 2mm; border-radius: 20px; margin-bottom: 1.8mm; background: #e6effd; color: #2a62c4 }
+.doc .attenzione { border-left: 3px solid #d9822b; background: #fdf4ea; padding: 2.5mm 4mm; border-radius: 0 8px 8px 0; font: 9.4pt/1.5 var(--sans); margin: 3mm 0 4mm; break-inside: avoid }
+.doc .nota { font: 8.8pt/1.45 var(--sans); color: var(--ink-3) }
+.doc ul.check { list-style: none; padding-left: 0 }
+.doc ul.check > li { position: relative; padding-left: 7mm; margin-bottom: 1.8mm; break-inside: avoid }
+.doc ul.check > li::before { content: ""; position: absolute; left: 0; top: .9mm; width: 3.4mm; height: 3.4mm; border: 1.3px solid #8c847a; border-radius: 1mm }
+</style></head>
+<body>
+<header class="cover">
+  <div class="kicker"><span>Life SuiteU</span><span>Guida</span></div>
+  <h1>Collegare Google Gemini</h1>
+  <div class="byline">La tua chiave API in tre passi, gratis o a pagamento, privacy, come usarlo nell'app e cosa fare se qualcosa non va · aggiornata al 7 dicembre 2026</div>
+</header>
+<main class="doc">
+
+<p class="lead">Oltre a Claude e ai modelli locali di Ollama, la Life SuiteU può usare <strong>Google Gemini</strong>. Ti serve solo una <strong>chiave API</strong> personale, che crei gratis con il tuo account Google. Puoi usare Gemini per tutto, solo per alcune attività (per esempio le flashcard) o come riserva quando Claude non è disponibile.</p>
+
+<nav class="toc" aria-label="Indice">
+  <a href="#idea"><b>1</b>Che cos'è una chiave API<span class="dots"></span><span class="pg" data-pg="idea">1</span></a>
+  <a href="#passi"><b>2</b>Creare e collegare la chiave in tre passi<span class="dots"></span><span class="pg" data-pg="passi">2</span></a>
+  <a href="#gratis"><b>3</b>Gratis o a pagamento?<span class="dots"></span><span class="pg" data-pg="gratis">2</span></a>
+  <a href="#privacy"><b>4</b>Privacy: che cosa vede Google<span class="dots"></span><span class="pg" data-pg="privacy">3</span></a>
+  <a href="#uso"><b>5</b>Usare Gemini nella Life SuiteU<span class="dots"></span><span class="pg" data-pg="uso">4</span></a>
+  <a class="sub" href="#file">PDF, immagini e materiali<span class="dots"></span><span class="pg" data-pg="file">4</span></a>
+  <a class="sub" href="#riserva">Gemini come riserva<span class="dots"></span><span class="pg" data-pg="riserva">5</span></a>
+  <a href="#problemi"><b>6</b>Se qualcosa non va<span class="dots"></span><span class="pg" data-pg="problemi">6</span></a>
+  <a href="#abbonamento"><b>7</b>Perché non posso usare il mio abbonamento Google?<span class="dots"></span><span class="pg" data-pg="abbonamento">6</span></a>
+  <a href="#sicurezza"><b>8</b>Dove sta la chiave<span class="dots"></span><span class="pg" data-pg="sicurezza">7</span></a>
+  <a href="#link"><b>A</b>Indirizzi utili<span class="dots"></span><span class="pg" data-pg="link">7</span></a>
+</nav>
+
+<!-- ============================================================ 1 -->
+<h2 id="idea">1. Che cos'è una chiave API</h2>
+
+<p>Una <strong>chiave API</strong> è un codice personale, lungo e fatto di lettere e numeri, che permette a un programma di usare un servizio a tuo nome. È come una password fatta apposta per le app: la Life SuiteU la mette in ogni richiesta che manda a Gemini, e Google sa così di chi sono i limiti gratuiti (o il credito) da usare.</p>
+<p>La chiave si crea su <strong>Google AI Studio</strong>, il sito di Google per chi usa Gemini dai programmi. Basta un account Google normale: non servono carte di credito per il piano gratuito.</p>
+
+<!-- ============================================================ 2 -->
+<h2 id="passi">2. Creare e collegare la chiave in tre passi</h2>
+
+<p>La strada più comoda è la procedura guidata dell'app: si apre da sola la prima volta che scegli Gemini in un menu (oppure da <span class="ui">Impostazioni → Intelligenza artificiale → Google Gemini → Come creo la chiave?</span>). Gli stessi passi, a mano:</p>
+
+<ol class="passi">
+  <li><strong>Crea la tua chiave gratuita.</strong> Apri <a href="https://aistudio.google.com/apikey">aistudio.google.com/apikey</a>, accedi con il tuo account Google, accetta i termini e premi <span class="ui">Crea chiave API</span> (in inglese <span class="ui">Create API key</span>). Se ti chiede un progetto, va bene quello che propone.</li>
+  <li><strong>Copia la chiave.</strong> Google te la mostra: copiala <strong>per intero</strong> con l'icona di copia accanto. Una chiave tagliata a metà non funziona.</li>
+  <li><strong>Incollala nella Life SuiteU.</strong> Nel terzo passo della procedura (o nel campo di <span class="ui">Impostazioni → Intelligenza artificiale → Google Gemini</span>) incolla la chiave: l'app la prova subito chiedendo a Google l'elenco dei modelli, che non consuma i tuoi limiti. Se va bene vedi <span class="ui">Collegato ✓</span> e il numero di modelli disponibili; se no, il motivo, e la chiave non viene salvata.</li>
+</ol>
+
+<div class="attenzione"><strong>Non dare la chiave a nessuno</strong> e non pubblicarla (per esempio in un progetto su GitHub): chi ce l'ha usa i tuoi limiti o il tuo credito. Se pensi che qualcuno l'abbia vista, cancellala su Google AI Studio e creane una nuova. Google stesso blocca le chiavi che trova pubblicate.</div>
+
+<p>Dopo il collegamento, nelle Impostazioni vedi <span class="ui">Chiave salvata ✓ ···abcd</span> (solo gli ultimi quattro caratteri), il pulsante <span class="ui">Prova la chiave</span> per controllarla di nuovo e <span class="ui">Rimuovi la chiave</span> per toglierla dall'app. Lì scegli anche il <strong>modello predefinito</strong>: l'elenco arriva da Google, quindi è sempre aggiornato. Se non scegli niente, l'app propone il modello Flash più recente, veloce e compreso nel piano gratuito.</p>
+
+<!-- ============================================================ 3 -->
+<h2 id="gratis">3. Gratis o a pagamento?</h2>
+
+<div class="due">
+  <div><span class="tag">Piano gratuito</span><h4>Basta la chiave</h4>Usi i modelli Flash entro dei <strong>limiti di richieste</strong> al minuto e al giorno. Per studiare di solito bastano. Alcuni modelli più grandi non sono compresi.</div>
+  <div><span class="tag">A pagamento</span><h4>Attivi la fatturazione su AI Studio</h4>Limiti molto più alti, tutti i modelli, e paghi <strong>a consumo</strong> (in base a quanto testo mandi e ricevi). Google non usa i tuoi dati per migliorare i suoi prodotti.</div>
+</div>
+
+<p>Prezzi e limiti cambiano spesso, per questo la guida non li riporta: quelli aggiornati sono su <a href="https://aistudio.google.com/docs/pricing">aistudio.google.com/docs/pricing</a> e <a href="https://aistudio.google.com/docs/rate-limits">aistudio.google.com/docs/rate-limits</a>.</p>
+<p>Quando raggiungi un limite, la Life SuiteU te lo dice: <em>«Hai raggiunto il limite gratuito di Gemini, riprova più tardi o usa un altro fornitore.»</em> Se Google indica quando si riparte, l'app aspetta fino ad allora prima di riprovare Gemini; il limite del giorno riparte a mezzanotte, ora del Pacifico (le 9 del mattino in Italia). Intanto, se hai scelto una riserva, risponde quella (sezione 5).</p>
+<p>Se la tua chiave è del piano a pagamento, accendi <span class="ui">La mia chiave è del piano a pagamento</span> nelle Impostazioni: spariscono gli avvisi sulla privacy del piano gratuito e i messaggi sui limiti non parlano più di «limite gratuito».</p>
+
+<!-- ============================================================ 4 -->
+<h2 id="privacy">4. Privacy: che cosa vede Google</h2>
+
+<p>Tutto quello che mandi a Gemini passa dai server di Google: la domanda, la conversazione, i materiali scelti, gli allegati. I termini di Google AI Studio (in vigore dal 23 marzo 2026) dicono che:</p>
+<ul>
+  <li>con il <strong>piano gratuito</strong> Google può usare questi contenuti per migliorare i suoi prodotti, e delle persone possono leggerli dopo averli staccati dal tuo account;</li>
+  <li>con il <strong>piano a pagamento</strong> i contenuti non si usano per migliorare i prodotti.</li>
+</ul>
+<div class="attenzione">Con il piano gratuito <strong>non mandare materiali personali o riservati</strong>: documenti con dati tuoi o di altri, appunti privati, compiti che non puoi condividere. Per quelli usa Claude o un modello locale di Ollama, che non esce dal Mac.</div>
+<p>Per questo l'app ti avvisa: la prima volta che scegli Gemini compare una finestra da confermare con <span class="ui">Ho capito</span>, e accanto al modello del tutor resta l'etichetta <span class="ui">Gemini · piano gratuito</span>, con la spiegazione sotto il puntatore. I termini completi sono su <a href="https://aistudio.google.com/docs/terms">aistudio.google.com/docs/terms</a>.</p>
+
+<!-- ============================================================ 5 -->
+<h2 id="uso" class="np">5. Usare Gemini nella Life SuiteU</h2>
+
+<p>Gemini si sceglie in tre posti, come gli altri fornitori:</p>
+<table class="tight rompi">
+  <tr><th>Dove</th><th>Che cosa cambia</th></tr>
+  <tr><td class="n">Impostazioni → Intelligenza artificiale → Fornitore</td><td>Gemini diventa il fornitore di tutte le attività che non hanno una scelta propria.</td></tr>
+  <tr><td class="n">Modello per attività</td><td>Una riga per attività (tutor, assistente, quiz, flashcard, mappe, dispensa, argomenti): per esempio flashcard e quiz con Gemini Flash, la dispensa con Claude.</td></tr>
+  <tr><td class="n">Il menu sopra la chat</td><td>Solo per quella chat, senza cambiare le impostazioni.</td></tr>
+</table>
+<p>Ogni scelta ha anche lo <strong>sforzo</strong> (basso, medio, alto): con Gemini diventa il livello di ragionamento del modello. Il ragionamento che Google rende visibile compare nel riquadro <span class="ui">Ragionamento</span> sopra la risposta, come per i modelli locali. Più sforzo vuol dire risposte più pensate, ma più lente e (a pagamento) più costose.</p>
+<p>Tutto il resto funziona come con Claude: formule, grafici, disegni, circuiti, molecole, scene di fisica e codice nel tutor, le proposte per l'agenda con il pulsante di conferma, quiz, flashcard, mappe, la dispensa in PDF e la cronologia delle conversazioni. Le risposte si leggono mentre arrivano e <span class="ui">Ferma</span> interrompe davvero la richiesta a Google.</p>
+
+<h3 id="file">PDF, immagini e materiali</h3>
+<p>A Gemini PDF e immagini arrivano <strong>interi</strong>, come a Claude: li legge con figure, formule e tabelle, e anche i PDF scansionati (senza testo da estrarre). Valgono le stesse regole degli altri fornitori: gli allegati vanno solo con il messaggio a cui li alleghi, e dei materiali dell'esame vanno solo quelli che scegli in <span class="ui">Materiali da usare</span>.</p>
+<p>Google pone dei limiti, e l'app li controlla <strong>prima</strong> di mandare il messaggio:</p>
+<ul>
+  <li>in un messaggio stanno circa <strong>13 MB di file</strong> in tutto (una richiesta a Gemini può essere al massimo di 20 MB, e i file vanno codificati);</li>
+  <li>un PDF può avere al massimo <strong>1000 pagine</strong>, e non deve essere protetto da password;</li>
+  <li>le immagini vanno bene in PNG, JPEG, WebP, HEIC e HEIF; <strong>le GIF no</strong>.</li>
+</ul>
+<p>Se un allegato non va bene, il messaggio non parte e l'app dice quale file togliere. Per i materiali scelti invece l'app si arrangia: quelli che non stanno nella richiesta vanno come testo estratto (i PDF) o restano fuori (le immagini), e la risposta lo dice in fondo. Lo stesso se la conversazione supera il contesto del modello: si tolgono prima i materiali meno recenti, poi i messaggi più vecchi, e la risposta dice che cosa è stato tolto.</p>
+
+<h3 id="riserva">Gemini come riserva</h3>
+<p>In <span class="ui">Impostazioni → Intelligenza artificiale → Se il fornitore non è disponibile</span> scegli fino a due modelli di riserva, in ordine: <span class="ui">Prima prova</span> e <span class="ui">Poi prova</span>. Per esempio Claude → Gemini → un modello locale. Se Claude non risponde (limite del piano, niente internet, servizio in difficoltà), risponde la prima riserva disponibile e sotto la risposta compare chi ha risposto e perché. Una riserva senza chiave, o in pausa per un limite, si salta. Anche Gemini può essere il fornitore principale, con un modello locale di riserva.</p>
+<p class="nota">La riserva scatta solo se il fornitore non risponde del tutto. Se una richiesta è rifiutata (per esempio dai filtri di sicurezza) un altro modello non cambierebbe niente, e l'app lo dice invece di riprovare.</p>
+
+<!-- ============================================================ 6 -->
+<h2 id="problemi" class="np">6. Se qualcosa non va</h2>
+<p>I messaggi dell'app e che cosa fare:</p>
+<table class="tight rompi">
+  <tr><th>Il messaggio dice…</th><th>Che cosa fare</th></tr>
+  <tr><td class="n">Manca la chiave di Gemini</td><td>Collega la chiave (sezione 2), oppure scegli un altro fornitore per quell'attività.</td></tr>
+  <tr><td class="n">La chiave di Gemini non è valida o è scaduta</td><td>Ricopiala per intero da Google AI Studio. Se l'hai cancellata lì, creane una nuova.</td></tr>
+  <tr><td class="n">Google ha bloccato questa chiave perché risulta diffusa</td><td>La chiave è finita in pubblico: creane una nuova e non condividerla.</td></tr>
+  <tr><td class="n">Google chiede di verificare l'account</td><td>Apri Google AI Studio e segui le sue istruzioni, poi premi <span class="ui">Prova la chiave</span>.</td></tr>
+  <tr><td class="n">Hai raggiunto il limite gratuito di Gemini</td><td>Aspetta (al minuto passa presto, al giorno riparte alle 9 del mattino) o usa un altro fornitore. Una riserva evita di restare senza risposta.</td></tr>
+  <tr><td class="n">Il modello non è compreso nel piano gratuito</td><td>Scegli un modello Flash, o attiva il piano a pagamento.</td></tr>
+  <tr><td class="n">Il credito di Gemini è finito</td><td>Ricaricalo su Google AI Studio (piano a pagamento con credito prepagato).</td></tr>
+  <tr><td class="n">Il modello non è disponibile con la tua chiave</td><td>Google l'ha tolto o rinominato: scegline un altro nelle Impostazioni (l'elenco è sempre quello aggiornato).</td></tr>
+  <tr><td class="n">Google ha bloccato la domanda o la risposta con i suoi filtri di sicurezza</td><td>Succede, per esempio, con dati personali o testi copiati da libri protetti. Riformula la domanda o usa un altro fornitore.</td></tr>
+  <tr><td class="n">Gemini non è raggiungibile: controlla la connessione</td><td>Manca internet sul Mac. Un modello locale funziona anche senza.</td></tr>
+  <tr><td class="n">Il servizio di Gemini ha un problema</td><td>Un guasto di Google: riprova tra poco.</td></tr>
+  <tr><td class="n">«x» è una GIF, che Gemini non legge</td><td>Togli l'allegato o salvalo come PNG.</td></tr>
+  <tr><td class="n">Gli allegati sono troppo grandi per Gemini</td><td>Manda meno file per messaggio, o usa Claude per quel messaggio.</td></tr>
+</table>
+<p>Se Gemini resta in pausa dopo un problema risolto, nella chat compare il pulsante <span class="ui">Riprova Gemini</span>.</p>
+
+<!-- ============================================================ 7 -->
+<h2 id="abbonamento">7. Perché non posso usare il mio abbonamento Google?</h2>
+<p>Gli abbonamenti Google AI (Plus, Pro, Ultra) valgono per l'app Gemini e per gli strumenti di Google. <strong>Google non offre un modo ufficiale</strong> per usarli da un'app di altri come la Life SuiteU: l'accesso con l'account Google che usano alcuni strumenti (per esempio la Gemini CLI) è riservato a quegli strumenti, e farlo passare da un altro programma va contro i termini di Google, con il rischio che l'account venga sospeso.</p>
+<p>La strada ufficiale per le app è la <strong>chiave API</strong> di Google AI Studio, ed è l'unica che la Life SuiteU usa. L'abbonamento e la chiave sono due cose separate, ognuna con i suoi limiti e le sue condizioni.</p>
+
+<!-- ============================================================ 8 -->
+<h2 id="sicurezza">8. Dove sta la chiave</h2>
+<ul>
+  <li>La chiave resta <strong>solo nel database sul tuo Mac</strong>. Le richieste a Gemini partono dal Mac, mai dal browser, e la chiave viaggia solo nelle intestazioni della richiesta a Google (mai nell'indirizzo).</li>
+  <li>Non torna mai alla pagina: le Impostazioni mostrano solo gli ultimi quattro caratteri.</li>
+  <li>Non finisce nelle esportazioni, nei backup scaricati e nel registro del server. Dopo aver importato i dati su un altro computer, lì la chiave va incollata di nuovo.</li>
+  <li><span class="ui">Rimuovi la chiave</span> la cancella dall'app. Per renderla inutilizzabile del tutto, cancellala anche su Google AI Studio.</li>
+</ul>
+
+<!-- ============================================================ A -->
+<h2 id="link">A. Indirizzi utili</h2>
+<p class="nota">Verificati il 7 dicembre 2026. Google sposta spesso la sua documentazione: se un indirizzo non funziona, cerca la stessa pagina su Google AI Studio.</p>
+<table class="tight rompi">
+  <tr><td class="n">Le tue chiavi</td><td><a href="https://aistudio.google.com/apikey">aistudio.google.com/apikey</a></td></tr>
+  <tr><td class="n">Guida di Google alle chiavi</td><td><a href="https://aistudio.google.com/docs/api-key">aistudio.google.com/docs/api-key</a></td></tr>
+  <tr><td class="n">Prezzi</td><td><a href="https://aistudio.google.com/docs/pricing">aistudio.google.com/docs/pricing</a></td></tr>
+  <tr><td class="n">Limiti di richieste</td><td><a href="https://aistudio.google.com/docs/rate-limits">aistudio.google.com/docs/rate-limits</a></td></tr>
+  <tr><td class="n">Termini e privacy</td><td><a href="https://aistudio.google.com/docs/terms">aistudio.google.com/docs/terms</a></td></tr>
+</table>
+
+</main>
+</body></html>
