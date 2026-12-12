@@ -97,6 +97,7 @@ class InputDiPython(unittest.TestCase):
 
 
 COMP = coderun.rileva().get("c")
+SOLO_POSIX = unittest.skipIf(coderun.IS_WIN, "usa fork, setsid, pgrep o la sandbox di macOS: non esistono su Windows")
 
 
 def esegui(sorgente, lim=None, durante=None, nome="main.c", studio=False):
@@ -172,7 +173,7 @@ class Esecuzioni(unittest.TestCase):
         def durante(o, ev):
             if o["t"] == "run":
                 coderun.ferma(next(x["id"] for x in ev if x["t"] == "start"))
-        ev = esegui("#include <unistd.h>\nint main(void){ sleep(60); }", durante=durante)
+        ev = esegui("int main(void){ volatile unsigned long i = 0; for (;;) i++; }", durante=durante)
         self.assertEqual(uscita(ev)["motivo"], "fermato")
 
     def test_una_esecuzione_alla_volta(self):
@@ -189,6 +190,7 @@ class Esecuzioni(unittest.TestCase):
         self.assertEqual(errori, ["occupato"])
         self.assertFalse(coderun.occupato())
 
+    @SOLO_POSIX
     def test_sandbox(self):
         casa = os.path.realpath(os.path.expanduser("~"))
         bersaglio = os.path.join(casa, "ls-prova-sandbox-non-deve-esistere.txt")
@@ -220,6 +222,7 @@ int main(void){{
         esegui("int main(void){return 0;}")
         self.assertEqual(glob.glob(os.path.join(os.path.realpath(tempfile.gettempdir()), coderun.PREFISSO + "*")), [])
 
+    @SOLO_POSIX
     def test_nessun_processo_resta_acceso(self):
         """un programma che si stacca (fork + setsid + exec) resta acceso dopo la fine e dopo Ferma."""
         src = ('#include <unistd.h>\nint main(void){ if (!fork()) { setsid(); if (!fork()) '
@@ -233,6 +236,7 @@ int main(void){{
             subprocess.run(["pkill", "-f", "sleep 47.123"], capture_output=True)
 
 
+    @SOLO_POSIX
     def test_processo_staccato_senza_exec_viene_chiuso(self):
         """L4: un figlio che si stacca (fork + setsid) e resta in un ciclo, senza avviare altri programmi, viene chiuso
         alla fine: lo si ritrova dal file che esegue, che sta nella cartella temporanea della corsa."""
@@ -274,6 +278,7 @@ int main(void){{
         self.assertEqual(e["motivo"], "cpu")
         self.assertLess(time.monotonic() - t0, 6, "fermato quando la CPU di tutti insieme supera il limite")
 
+    @SOLO_POSIX
     def test_cartella_temporanea_con_un_tetto(self):
         """L12: tanti file piccoli (sotto il limite per file) non riempiono il disco: oltre MAX_TMP_FILE file il
         programma si ferma con «disco»."""
@@ -317,6 +322,36 @@ int main(void){{
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(COMP and coderun.IS_WIN, "solo su Windows, con un compilatore")
+class EsecuzioniWindows(unittest.TestCase):
+    """Il Job Object e i codici d'errore di Windows, con programmi veri (si provano solo su un PC Windows)."""
+
+    def test_violazione_di_accesso_spiegata(self):
+        ev = esegui("int main(void){ volatile int *p = 0; *p = 1; return 0; }")
+        e = uscita(ev)
+        self.assertEqual(e["codice_win"], "0xC0000005", e)
+        self.assertEqual(e["segnale"], "SIGSEGV")
+        self.assertIn("memoria", e["nota"])
+
+    def test_tetto_di_memoria_del_job(self):
+        src = ('#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\nint main(void){ for (int i = 0; i < 100; i++) {'
+               ' char *p = malloc(32u * 1024 * 1024); if (!p) { puts("niente memoria"); return 2; } memset(p, 1, 32u * 1024 * 1024); }'
+               ' puts("finito"); return 0; }')
+        ev = esegui(src, lim={"mem_mb": 128})
+        self.assertEqual(uscita(ev)["motivo"], "memoria", testo(ev))
+        self.assertNotIn("finito", testo(ev))
+
+    def test_niente_altri_programmi(self):
+        src = '#include <stdio.h>\n#include <stdlib.h>\nint main(void){ int r = system("cmd /c echo FIGLIO-PARTITO"); printf("system=%d\\n", r); return 0; }'
+        out = testo(esegui(src))
+        self.assertNotIn("FIGLIO-PARTITO", out)
+
+    def test_il_job_si_chiude_a_fine_corsa(self):
+        esegui("int main(void){return 0;}")
+        for c in list(coderun._corse.values()):
+            self.assertIsNone(c.job)
 
 
 class PulisciOrfani(unittest.TestCase):

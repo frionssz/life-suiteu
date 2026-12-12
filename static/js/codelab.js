@@ -52,7 +52,9 @@ export function codeFormHTML(c) {
 }
 // le avvertenze per C e C++ (nel modulo dell'esame e nel pannello del tutor; la guida in PDF le spiega per esteso)
 const AVVERTENZE = () => `<ul class="code-avv-l">
-    <li>I programmi in C e C++ girano su questo computer, con i tuoi permessi: in generale possono creare, modificare o cancellare file. Su macOS il laboratorio li isola: niente rete, scrivono solo nella loro cartella temporanea (cancellata alla fine) e non leggono i tuoi documenti. Su Windows e Linux valgono solo i limiti.</li>
+    <li>I programmi in C e C++ girano su questo computer, con i tuoi permessi: in generale possono creare, modificare o cancellare file. ${S.server?.sistema === 'Windows' ? '<b>Su Windows non sono isolati</b>: possono leggere i tuoi file e usare la rete. Windows li limita solo in memoria, tempo di calcolo e numero di processi, e li chiude insieme quando si fermano. Per usarli serve anche la conferma in Impostazioni → Laboratorio codice.'
+      : S.server?.sistema === 'Linux' ? 'Su Linux valgono solo i limiti (tempo, memoria, output), senza isolamento di file e rete.'
+      : 'Su macOS il laboratorio li isola: niente rete, scrivono solo nella loro cartella temporanea (cancellata alla fine) e non leggono i tuoi documenti.'}</li>
     <li>Esegui solo codice che capisci, anche quello proposto dal tutor: niente parte da solo, serve Avvia.</li>
     <li>Limiti: ${S.settings?.code?.cpu_s || 10} s di calcolo, ${String(S.settings?.code?.input_min ?? 10).replace('.', ',')} minuti di attesa dell'input, ${String(S.settings?.code?.out_mb ?? 2).replace('.', ',')} MB di output, ${S.settings?.code?.mem_mb || 512} MB di memoria, un programma alla volta.</li>
     <li>Si eseguono solo da questo computer, non dal telefono o da un altro dispositivo. I programmi con finestre grafiche (SDL, tkinter…) non sono supportati.</li>
@@ -60,7 +62,7 @@ const AVVERTENZE = () => `<ul class="code-avv-l">
 // la guida in PDF (static/docs; la sorgente HTML è accanto e il PDF si rigenera con strumenti/crea-guida-codice.py, che
 // controlla anche questi numeri di pagina). Nel pannello del tutor si apre qui accanto (viewer.js), altrove in una scheda
 export const GUIDA = '/docs/guida-laboratorio-codice.pdf';
-const GUIDA_PAG = { come: 1, avvertenze: 3, installare: 5, mac: 5, windows: 5, linux: 7, octave: 7, primi: 8, problemi: 10 };
+const GUIDA_PAG = { come: 1, avvertenze: 3, installare: 6, mac: 6, windows: 6, linux: 8, octave: 8, primi: 9, problemi: 11 };
 export const guidaDoc = c => ({ id: 'guida-codice', title: 'Guida al laboratorio codice', filename: 'guida-laboratorio-codice.pdf', src: GUIDA, course_id: c.id });
 const guidaA = (k, testo) => `<a href="${GUIDA}#page=${GUIDA_PAG[k]}" target="_blank" rel="noopener" data-code-guida="${GUIDA_PAG[k]}" title="Guida al laboratorio codice, pagina ${GUIDA_PAG[k]}">${testo.replace('#', GUIDA_PAG[k])}</a>`;
 function guidaRiga(form) {
@@ -75,7 +77,7 @@ function compilatoreHTML() {
   if (!s) return '<span class="code-stato">Cerco il compilatore C e C++…</span>';
   const x = s.c || s.cpp, os = OS_PAG[s.os] || 'installare';
   if (!x) return `<span class="code-stato ko">Nessun compilatore C o C++ trovato su questo computer: ${guidaA(os, 'come installarlo, guida a pagina #')} · <button type="button" class="linkish" data-code-recheck title="Cerca di nuovo i compilatori, dopo averne installato uno">Controlla di nuovo</button></span>`;
-  return `<span class="code-stato ok" title="${s.sandbox ? 'I programmi girano dentro sandbox-exec: niente rete, scrittura solo nella loro cartella, nessuna lettura dei tuoi documenti' : 'Su questo sistema valgono i limiti, senza isolamento in più'}">${esc(x.nome)} trovato ✓${s.sandbox ? ' · isolamento macOS attivo' : ''}${x.sanitizer ? '' : ` · senza Modalità studio (${guidaA(os, 'guida, pagina #')})`}</span>`;
+  return `<span class="code-stato ok" title="${s.sandbox ? 'I programmi girano dentro sandbox-exec: niente rete, scrittura solo nella loro cartella, nessuna lettura dei tuoi documenti' : s.job ? 'Windows: limiti di memoria, calcolo e processi (Job Object), ma nessun isolamento di file e rete' : 'Su questo sistema valgono i limiti, senza isolamento in più'}">${esc(x.nome)} trovato ✓${s.sandbox ? ' · isolamento macOS attivo' : s.job ? ' · limiti di Windows (senza isolamento)' : ''}${x.sanitizer ? '' : ` · senza Modalità studio (${guidaA(os, 'guida, pagina #')})`}</span>`;
 }
 // «Controlla di nuovo» (dopo aver installato un compilatore): il server rifà la ricerca, qualche secondo
 let ricerca = null;
@@ -134,7 +136,7 @@ export function codeCardHTML(c, f) {
       ${f.cpp ? `<div class="code-cpp">
         <details class="code-avv ${f.avvertenze ? 'ok' : ''}" ${f.avvertenze ? '' : 'open'}><summary>${f.avvertenze ? 'Avvertenze per C e C++ lette ✓' : 'Avvertenze per C e C++'}</summary>${AVVERTENZE()}</details>
         <label class="lab-ck"><input type="checkbox" data-codeset="avvertenze" ${f.avvertenze ? 'checked' : ''}><span>Ho letto le avvertenze</span></label>
-        <div class="code-info">${compilatoreHTML()}${qui() ? `<label class="code-lim">Limite di calcolo <select class="in" data-code-cpu title="Tempo massimo di CPU di un programma C o C++ (l'attesa dell'input non conta)">${[5, 10, 30, 60].map(v => `<option value="${v}" ${v === (S.settings?.code?.cpu_s || 10) ? 'selected' : ''}>${v} s</option>`).join('')}</select></label>` : ''}</div>
+        ${winRiga()}<div class="code-info">${compilatoreHTML()}${qui() ? `<label class="code-lim">Limite di calcolo <select class="in" data-code-cpu title="Tempo massimo di CPU di un programma C o C++ (l'attesa dell'input non conta)">${[5, 10, 30, 60].map(v => `<option value="${v}" ${v === (S.settings?.code?.cpu_s || 10) ? 'selected' : ''}>${v} s</option>`).join('')}</select></label>` : ''}</div>
       </div>` : ''}</div>` : ''}
     </div>`;
 }
@@ -154,7 +156,10 @@ export async function onCodeSet(c, input) {
 const paneHTML = (k, ic, title, size) => `<div class="lab-pane" data-lab-pane="${k}">
       <div class="lab-h"><h4><i class="code">${ic}</i>${title}</h4><span class="lab-tools" data-code-slot="${k}-tools"></span>${sizeBtnHTML(size)}</div>
       <div class="lab-body" data-code-slot="${k}"><div class="lab-empty code-wait">Preparo l'editor…</div></div></div>`;
-const duoHTML = () => `${paneHTML('ed', I.code, 'Editor', '2d')}
+// Windows: il promemoria che C e C++ non sono isolati (il consenso si dà in Impostazioni → Laboratorio codice)
+const winChip = () => S.server?.sistema === 'Windows' ? ` <span class="code-winb" title="Su Windows i programmi C e C++ possono leggere i tuoi file e usare la rete: esegui solo codice che capisci">C/C++ senza isolamento</span>` : '';
+const winRiga = () => S.server?.sistema === 'Windows' ? `<div class="code-winb riga">Windows: i programmi C e C++ <b>non sono isolati</b>: possono leggere i tuoi file e usare la rete. Esegui solo codice che capisci.${S.settings?.codice_windows?.ok ? '' : ' <b>Sono spenti</b>: accendili in Impostazioni → Laboratorio codice.'}</div>` : '';
+const duoHTML = () => `${paneHTML('ed', I.code, 'Editor' + winChip(), '2d')}
     ${splitHTML()}
     ${paneHTML('con', I.terminal, 'Console', '3d')}`;
 export function codeStageHTML(c, f, { labs = [], nascosto = false } = {}) {
@@ -599,6 +604,10 @@ async function avvia(L) {
     const c = S.courses.find(x => x.id === L.cid), f = codeCfg(c);
     if (!qui()) return toast('C e C++ si eseguono solo dal computer dove gira la Life SuiteU, non dal telefono o dalla rete. Python funziona anche da qui.', 'err', { ms: 7000 });
     if (!f.avvertenze) { avvisaAvvertenze(); return; }
+    if (S.server?.sistema === 'Windows' && !S.settings?.codice_windows?.ok) {
+      toast('Su Windows C e C++ sono spenti finché non li accendi una volta in Impostazioni → Laboratorio codice (i programmi non sono isolati: possono leggere i tuoi file e usare la rete).', 'err', { ms: 9000 });
+      return;
+    }
   }
   // gli errori della volta prima non valgono più
   L.ed.pulisci();
@@ -752,6 +761,7 @@ function srvMsg(r, m) {
     // un segno di vita ogni 5 s: se la pagina sparisce senza chiudere la connessione, il server chiude il programma
     r.pingT = setInterval(() => { if (RUN === r) srvPost(r, 'ping', {}); else clearInterval(r.pingT); }, 5000);
     L.con.nuova(`▶ ${m.cmd}`);
+    if (m.job) L.con.sys('Windows: il programma ha limiti di memoria, calcolo e processi, ma non è isolato (può leggere i tuoi file e usare la rete).');
     if (m.studio) L.con.sys('Modalità studio: AddressSanitizer e UndefinedBehaviorSanitizer controllano la memoria e i comportamenti non definiti.');
     return;
   }
@@ -821,6 +831,7 @@ function finaleSrv(r, d) {
     pagina: ['La pagina non dava più segni di vita: il programma è stato fermato.', 'Fermato'],
   }[d.motivo];
   if (msg) { L.con.sys(msg[0], 'ko'); L.stato('ko', msg[1]); }
+  else if (d.codice_win) { L.con.sys(`Terminato dall'errore di Windows ${d.codice_win}${d.nota ? ': ' + d.nota : ''}${cpu}`, 'ko'); L.stato('ko', d.segnale || 'Errore ' + d.codice_win); }
   else if (d.segnale) { L.con.sys(`Terminato dal segnale ${d.segnale}${SEGNALI[d.segnale] ? ': ' + SEGNALI[d.segnale] : ''}${cpu}`, 'ko'); L.stato('ko', d.segnale); }
   else if (d.code === 0) { L.con.sys(`Terminato${cpu}`, 'ok'); L.stato('ok', `Terminato${cpu}`); }
   else { L.con.sys(`Terminato con codice ${d.code}${cpu}`, 'ko'); L.stato('ko', `Errore · codice ${d.code}`); }

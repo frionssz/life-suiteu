@@ -3,7 +3,7 @@
 // «Aggiungi widget» è la galleria con le anteprime vere; «Ripristina predefinito» chiede conferma. Si può sistemare
 // il layout del Mac o quello del telefono. Ogni modifica si salva subito e la Suite dietro si aggiorna da sola.
 // In fondo «Borsa»: la fonte dei dati dei widget Titoli e Grafico titolo (chiave di Twelve Data, Yahoo Finance spento di base).
-import { S } from './store.js';
+import { S, dispositivo } from './store.js';
 import { $, $$, esc, I, confirmBox, toast } from './util.js';
 import { chiaveHTML, bindFonte } from './borsa.js';
 import { TIPI, NOME_MISURA, layout, layoutSalvato, misureDi, salvaLayout, aggiorna, togliConAnnulla, apriOpzioni, galleriaHTML, bindGalleria, tipoSchermo, salvabile, usabile } from './widgets.js';
@@ -22,7 +22,7 @@ export function widgetPane() {
   const salvato = Array.isArray(S_widgets()?.[k]);
   return `<div class="wset" data-wset>
     ${salvabile() ? '' : '<div class="note">Il layout dei widget si potrà salvare dopo il riavvio del server della Life SuiteU. Per ora la Suite mostra quello predefinito.</div>'}
-    <div class="wset-top"><div class="seg" data-wk>${[['mac', 'Mac'], ['telefono', 'Telefono']].map(([v, l]) => `<button type="button" data-v="${v}" class="${v === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="wset-top"><div class="seg" data-wk>${[['mac', dispositivo()], ['telefono', 'Telefono']].map(([v, l]) => `<button type="button" data-v="${v}" class="${v === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <span class="muted" style="font-size:12.5px">${k === 'mac' ? 'Computer e tablet: 6 colonne (4 in una finestra stretta)' : 'Telefono: due colonne di quadrati'}${salvato ? '' : ' · layout predefinito'}</span></div>
     <div class="wset-map ${k}" style="--mc:${k === 'mac' ? 6 : 2}">${lista.map(w => {
       const d = TIPI[w.tipo];
@@ -74,7 +74,7 @@ export function montaWidgetPane(pane) {
     if (row && e.target.closest('[data-wopz]')) return apriOpzioni(kSel, row.dataset.wrow, { dopo: () => setTimeout(ridisegna, 30) });
     if (row && e.target.closest('[data-wdel]')) return togliConAnnulla(kSel, row.dataset.wrow, ridisegna), setTimeout(ridisegna, 30);
     if (e.target.closest('[data-wreset]')) {
-      if (!(await confirmBox('Rimettere i widget predefiniti? Il layout attuale del ' + (kSel === 'mac' ? 'Mac' : 'telefono') + ' si perde.', { ok: 'Ripristina' }))) return;
+      if (!(await confirmBox('Rimettere i widget predefiniti? Il layout attuale del ' + (kSel === 'mac' ? dispositivo() : 'telefono') + ' si perde.', { ok: 'Ripristina' }))) return;
       if (await salvaLayout(kSel, null)) toast('Widget predefiniti ripristinati');
       return ridisegna();
     }

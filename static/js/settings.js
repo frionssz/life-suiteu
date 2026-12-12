@@ -1,5 +1,5 @@
 // ============ impostazioni ============
-import { S, api, saveSettings, changed, loadAll, restoreTrash } from './store.js';
+import { S, api, saveSettings, changed, loadAll, restoreTrash, dispositivo } from './store.js';
 import { $, $$, esc, safeColor, safeUrl, I, modal, toast, confirmBox, debounce, MESI } from './util.js';
 import { PROVIDER_LABEL, loadModels, syncModelUI, gruppiHTML, overrideOf, capacitaLocale } from './ai.js';
 import { widgetPane, montaWidgetPane } from './widgets-impostazioni.js';
@@ -34,7 +34,7 @@ export function applyTheme(t = S.settings?.theme || {}) {
 }
 mq.addEventListener?.('change', () => applyTheme());
 
-const TABS = [['generale', 'Generale', I.user], ['aspetto', 'Aspetto', I.palette], ['widget', 'Widget', I.widgets], ['ai', 'Intelligenza artificiale', I.spark], ['studio', 'Studio', I.clock], ['sicurezza', 'PIN e sicurezza', I.shield], ['dati', 'Dati e backup', I.db], ['guide', 'Guide', I.bookOpen]];
+const TABS = [['generale', 'Generale', I.user], ['aspetto', 'Aspetto', I.palette], ['widget', 'Widget', I.widgets], ['ai', 'Intelligenza artificiale', I.spark], ['studio', 'Studio', I.clock], ['sicurezza', 'PIN e sicurezza', I.shield], ['codice', 'Laboratorio codice', I.code], ['dati', 'Dati e backup', I.db], ['guide', 'Guide', I.bookOpen]];
 
 function generale() {
   const s = S.settings;
@@ -95,9 +95,9 @@ function aiPane() {
     <span style="display:flex;flex-direction:column;gap:3px"><span>${title} ${badge || ''}</span><span class="muted" style="font-weight:500;font-size:12px;line-height:1.45">${desc}</span></span>
     <input type="radio" name="prov" value="${k}" ${a.provider === k ? 'checked' : ''} style="accent-color:var(--accent);width:18px;height:18px;flex:none"></label>`;
   return `<h4>Fornitore predefinito <small class="h4-sub">per le attività a cui non scegli un modello</small></h4>
-    ${prov('claude_code', 'Claude Code · piano Pro', 'Usa Claude Code installato sul Mac e i crediti del tuo abbonamento. Nessuna API key, nessun costo extra.', ok.claude_code ? '<span class="pill" style="color:var(--good)">● trovato</span>' : '<span class="pill" style="color:var(--bad)">● non trovato</span>')}
+    ${prov('claude_code', 'Claude Code · piano Pro', 'Usa Claude Code installato sul ' + dispositivo() + ' e i crediti del tuo abbonamento. Nessuna API key, nessun costo extra.', ok.claude_code ? '<span class="pill" style="color:var(--good)">● trovato</span>' : '<span class="pill" style="color:var(--bad)">● non trovato</span>')}
     ${prov('anthropic', 'API Anthropic', 'Il modo più veloce e completo, legge anche PDF e immagini. Serve una API key da console.anthropic.com e si paga a consumo.')}
-    ${prov('ollama', 'Ollama · 100% locale', 'Modelli open source eseguiti sul Mac, gratis e offline. Meno capaci. Installa Ollama e scarica un modello, ad esempio <code>ollama pull qwen3.5:9b</code>. Puoi anche usarli solo per alcune attività, qui sotto.')}
+    ${prov('ollama', 'Ollama · 100% locale', 'Modelli open source eseguiti sul ' + dispositivo() + ', gratis e offline. Meno capaci. Installa Ollama e scarica un modello, ad esempio <code>ollama pull qwen3.5:9b</code>. Puoi anche usarli solo per alcune attività, qui sotto.')}
     ${prov('gemini', 'Google Gemini · con la tua chiave API', 'I modelli di Google con una chiave gratuita di Google AI Studio (piano gratuito con dei limiti di richieste) o a pagamento. Non usa il tuo abbonamento Google. Puoi anche usarlo solo per alcune attività, qui sotto.', a.has_gemini_key ? '<span class="pill" style="color:var(--good)">● chiave salvata</span>' : '')}
     ${a.gemini_pagamento ? '' : `<p class="gm-privacy-breve"><b>Gemini e la privacy:</b> con il piano gratuito Google può usare quello che mandi (domande, appunti, allegati, materiali) per migliorare i suoi prodotti; non mandare materiali personali o riservati. Dettagli e link nel riquadro di Gemini, qui sotto.</p>`}
     <div id="s-ai-opts" class="fgrid"></div>
@@ -115,12 +115,12 @@ function aiPane() {
 function aiOpts() {
   const a = S.settings.ai;
   const chiave = `<label class="f full">API key ${a.has_api_key ? '<span class="pill" style="color:var(--good)">salvata ✓</span>' : ''}<div class="row"><input class="in grow" type="password" id="s-key" placeholder="${a.has_api_key ? '••••••••••• (lascia vuoto per non cambiarla)' : 'sk-ant-…'}" autocomplete="off">${a.has_api_key ? `<button class="btn danger sm" id="s-keydel">Rimuovi</button>` : ''}</div></label>
-    <div class="note full">La chiave resta solo nel database sul tuo Mac e non viene mai rimandata al browser. Il modello si sceglie per ogni attività, qui sotto.</div>`;
+    <div class="note full">La chiave resta solo nel database sul tuo ${dispositivo()} e non viene mai rimandata al browser. Il modello si sceglie per ogni attività, qui sotto.</div>`;
   // Ollama: l'indirizzo c'è sempre (anche solo alcune attività possono usarlo); il modello predefinito solo se è il fornitore predefinito
   const ollama = `<label class="f">Indirizzo Ollama<input class="in" id="s-ourl" value="${esc(a.ollama_url)}"></label>
     <div class="f s-ostato-box"><span>Stato di Ollama</span><span id="s-ostato" class="muted">controllo…</span></div>
     <label class="f">Tieni il modello in memoria<select class="in" id="s-keep">${[['5m', '5 minuti dopo la risposta (predefinito)'], ['30m', '30 minuti'], ['0', 'Toglilo subito']].map(([v, l]) => `<option value="${v}" ${(a.ollama_keep_alive || '5m') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-    <div class="note full">«Toglilo subito» libera la RAM appena finisce la risposta (la domanda dopo è più lenta); 30 minuti la tiene occupata ma risponde subito. Il contesto di ogni richiesta si adatta da solo al modello e alla RAM del Mac.</div>
+    <div class="note full">«Toglilo subito» libera la RAM appena finisce la risposta (la domanda dopo è più lenta); 30 minuti la tiene occupata ma risponde subito. Il contesto di ogni richiesta si adatta da solo al modello e alla RAM del ${dispositivo()}.</div>
     ${a.provider === 'ollama' ? '<label class="f full">Modello predefinito<span id="s-omodel-box"></span></label>' : ''}`;
   // Gemini: la chiave (mai rimandata alla pagina: solo «salvata» e gli ultimi 4 caratteri), la prova, il modello predefinito
   const gem = `<div class="f full gm-box" id="s-gemini"><span>Google Gemini ${a.has_gemini_key ? `<span class="pill" style="color:var(--good)">Chiave salvata ✓ ···${esc(a.gemini_key_fine || '')}</span>` : ''}</span>
@@ -132,7 +132,7 @@ function aiOpts() {
       ${a.has_gemini_key ? '<label class="f">Modello predefinito di Gemini<span id="s-gmodel-box"><select class="in" disabled><option>Carico i modelli…</option></select></span></label>' : ''}
       <label class="switch"><span>La mia chiave è del piano a pagamento<small class="muted" style="display:block;font-weight:500">Toglie l'avviso ripetuto sulla privacy (la spiegazione resta nella guida)</small></span><input type="checkbox" id="s-gpaga" ${a.gemini_pagamento ? 'checked' : ''}></label>
       ${a.gemini_pagamento ? '' : `<div class="note gm-privacy" role="note"><b>Privacy · piano gratuito.</b> Con la chiave del piano gratuito Google può usare i contenuti che mandi (domande, appunti, allegati, materiali) per migliorare i suoi prodotti, e alcune persone possono leggerli; con il piano a pagamento no. Consiglio: non mandare materiali personali o riservati con il piano gratuito. <a href="${esc(safeUrl('https://aistudio.google.com/docs/terms'))}" target="_blank" rel="noopener noreferrer">Termini di Gemini</a> · <a href="${esc(safeUrl('https://aistudio.google.com/docs/pricing'))}" target="_blank" rel="noopener noreferrer">Prezzi</a></div>`}
-      <div class="note">Ogni studente usa la sua chiave: la crei gratis su <a href="${esc(safeUrl('https://aistudio.google.com/apikey'))}" target="_blank" rel="noopener noreferrer">Google AI Studio</a> con il tuo account Google. La chiave resta solo nel database su questo Mac, non viene mai rimandata al browser e non finisce nei backup scaricati; le richieste a Gemini partono dal Mac. L'abbonamento Google (AI Plus, Pro, Ultra) non si può usare: Google non lo permette alle app come questa.</div></div>`;
+      <div class="note">Ogni studente usa la sua chiave: la crei gratis su <a href="${esc(safeUrl('https://aistudio.google.com/apikey'))}" target="_blank" rel="noopener noreferrer">Google AI Studio</a> con il tuo account Google. La chiave resta solo nel database su questo ${dispositivo()}, non viene mai rimandata al browser e non finisce nei backup scaricati; le richieste a Gemini partono dal ${dispositivo()}. L'abbonamento Google (AI Plus, Pro, Ultra) non si può usare: Google non lo permette alle app come questa.</div></div>`;
   const gemini = a.provider === 'gemini' || a.has_gemini_key ? gem
     : `<details class="full"><summary class="muted" style="cursor:pointer;font-size:13px">Aggiungi una chiave di Google Gemini (facoltativa, per usarlo in alcune attività)</summary><div class="fgrid" style="margin-top:8px">${gem}</div></details>`;
   if (a.provider === 'claude_code') return `<div class="note full">Le risposte consumano i limiti del tuo piano come le chat su claude.ai. Nel pannello dell'assistente vedi la percentuale d'uso. Il modello si sceglie per ogni attività, qui sotto.</div>
@@ -193,7 +193,7 @@ function tasksHTML(m) {
   const spento = t => t.provider === 'gemini' ? (!m.gemini?.has_key ? `<small class="tk-warn">Manca la chiave di Gemini: aggiungila qui sopra</small>` : !m.gemini.ok ? `<small class="tk-warn">${esc(m.gemini.errore || 'Gemini non risponde')}</small>` : !(m.groups.find(g => g.provider === 'gemini')?.choices || []).some(c => c.id === t.model) ? `<small class="tk-warn">«${esc(t.model)}» non è tra i modelli della tua chiave di Gemini</small>` : '')
     : t.provider === 'ollama' && !m.ollama?.running ? `<small class="tk-warn">Ollama non risponde: avvialo (la scelta resta)</small>` : t.provider === 'ollama' && !m.ollama?.installed.includes(t.model) ? `<small class="tk-warn">«${esc(t.model)}» non è tra i modelli di Ollama: scaricalo con ollama pull</small>` : '';
   return `<h4>Modello per attività</h4>
-    <div class="note">Ogni tipo di richiesta usa il fornitore e il modello più adatti. Con Claude: <b>Haiku</b> è veloce e leggero, <b>Sonnet</b> è equilibrato, <b>Opus</b> serve per i compiti più difficili (consuma di più del piano). I modelli di <b>Ollama</b> girano sul Mac, gratis e offline, ma sono meno capaci. Il menu del modello nel tutor e nell'assistente cambia solo la chat aperta.</div>
+    <div class="note">Ogni tipo di richiesta usa il fornitore e il modello più adatti. Con Claude: <b>Haiku</b> è veloce e leggero, <b>Sonnet</b> è equilibrato, <b>Opus</b> serve per i compiti più difficili (consuma di più del piano). I modelli di <b>Ollama</b> girano sul ${dispositivo()}, gratis e offline, ma sono meno capaci. Il menu del modello nel tutor e nell'assistente cambia solo la chat aperta.</div>
     <div class="tk-head"><span>Attività</span><span>Modello</span><span>Sforzo</span></div>
     ${m.tasks.map(t => `<div class="tk-row"><span class="tk-n">${esc(t.label)}</span><select class="in" data-task-model="${t.id}" aria-label="Modello · ${esc(t.label)}">${gruppiHTML(`${t.provider}|${t.model}`)}</select>${eff(t)}${spento(t)}</div>`).join('')}
     <div class="row"><button class="btn ghost sm" id="s-tasks-reset">${I.undo} Ripristina predefiniti</button></div>`;
@@ -208,13 +208,13 @@ async function showTasks(pane) {
 
 function sicurezza() {
   const s = S.settings, lan = S.server?.lan_ip ? `http://${S.server.lan_ip}:${S.server.port}` : null;
-  return `<div class="note">${s.pin_set ? '🔒 Il PIN è attivo. La pagina si blocca all\'avvio e dopo il tempo di inattività scelto.' : '🔓 Nessun PIN impostato. Chiunque usi questo Mac può aprire la pagina, e dagli altri dispositivi non è accessibile.'}</div>
+  return `<div class="note">${s.pin_set ? '🔒 Il PIN è attivo. La pagina si blocca all\'avvio e dopo il tempo di inattività scelto.' : '🔓 Nessun PIN impostato. Chiunque usi questo ' + dispositivo() + ' può aprire la pagina, e dagli altri dispositivi non è accessibile.'}</div>
     <form class="fgrid" id="s-pinf" autocomplete="off">
       ${s.pin_set ? `<label class="f full">PIN attuale<input class="in" type="password" inputmode="numeric" pattern="\\d{4,8}" id="s-pcur" required></label>` : ''}
       <label class="f">${s.pin_set ? 'Nuovo PIN' : 'Scegli un PIN'} (4-8 cifre)<input class="in" type="password" inputmode="numeric" pattern="\\d{4,8}" id="s-pnew" ${s.pin_set ? '' : 'required'}></label>
       <label class="f">Ripeti il PIN<input class="in" type="password" inputmode="numeric" id="s-pnew2"></label>
       <div class="row full"><button class="btn accent">${s.pin_set ? 'Cambia PIN' : 'Attiva il PIN'}</button>${s.pin_set && S.server?.local ? `<button type="button" class="btn danger" id="s-pindel">Rimuovi PIN</button>` : ''}</div>
-      ${s.pin_set && !S.server?.local ? '<p class="muted" style="font-size:12px">Il PIN si può togliere solo dal Mac dove gira la Life SuiteU.</p>' : ''}
+      ${s.pin_set && !S.server?.local ? '<p class="muted" style="font-size:12px">Il PIN si può togliere solo dal ' + dispositivo() + ' dove gira la Life SuiteU.</p>' : ''}
     </form>
     <label class="f">Blocco automatico dopo inattività<select class="in" id="s-autolock" style="max-width:260px">${[[0, 'Mai'], [5, '5 minuti'], [10, '10 minuti'], [15, '15 minuti'], [30, '30 minuti'], [60, '1 ora']].map(([v, l]) => `<option value="${v}" ${+s.security.autolock_min === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <h4>Accesso da altri dispositivi</h4>
@@ -222,11 +222,31 @@ function sicurezza() {
     <div class="note">${lanNote(s, lan)}</div>`;
 }
 
+// Laboratorio codice: i compilatori trovati e, su Windows, la conferma che C e C++ girano senza isolamento (una volta sola)
+const WIN_AVVISO = `Su Windows i programmi C e C++ girano con i tuoi permessi e <b>senza isolamento</b>: <b>possono leggere i tuoi file e usare la rete</b>. Windows li limita solo in memoria, tempo di calcolo e numero di processi, e li chiude insieme quando si fermano. Esegui solo codice che capisci, anche quello proposto dal tutor: niente parte da solo, serve sempre Avvia.`;
+function codice() {
+  const c = S.server?.code, win = S.server?.sistema === 'Windows', ok = !!S.settings.codice_windows?.ok, qui = !!S.server?.local;
+  const comp = !qui ? 'C e C++ si eseguono solo dal computer dove gira la Life SuiteU, non da questo dispositivo.'
+    : !c ? 'Cerco i compilatori…'
+    : (c.c || c.cpp) ? `${['c', 'cpp'].filter(k => c[k]).map(k => `${k === 'c' ? 'C' : 'C++'}: <b>${esc(c[k].nome)}</b>${c[k].sanitizer ? '' : ' (senza Modalità studio)'}`).join(' · ')}`
+    : 'Nessun compilatore C o C++ trovato su questo computer: la guida spiega come installarlo.';
+  const iso = c?.sandbox ? 'I programmi girano dentro <b>sandbox-exec</b> di macOS: niente rete, scrittura solo nella loro cartella temporanea, nessuna lettura dei tuoi documenti.'
+    : win ? 'Su Windows: limiti di memoria, di tempo di calcolo e di processi con un <b>Job Object</b>. Nessun isolamento dei file e della rete.'
+    : 'Su questo sistema valgono i limiti di tempo, di memoria e di output, senza isolamento in più.';
+  return `<div class="note">Python gira nel browser, isolato dall'app. C e C++ si compilano ed eseguono su questo ${dispositivo()}, solo da qui e solo dopo aver spuntato «Ho letto le avvertenze» nell'esame.</div>
+    <h4>Compilatori</h4><div class="note">${comp}</div>
+    <h4>Isolamento</h4><div class="note">${iso}</div>
+    ${win ? `<h4>C e C++ su Windows</h4>
+      <div class="note" style="border:1px solid var(--bad)">${WIN_AVVISO}</div>
+      <label class="switch" style="cursor:pointer"><span style="display:flex;flex-direction:column;gap:3px"><span>Consento a C e C++ di girare su questo PC</span><span class="muted" style="font-weight:500;font-size:12px;line-height:1.45">${ok ? `Acceso${S.settings.codice_windows.quando ? ' il ' + esc(S.settings.codice_windows.quando) : ''}. Lo spegni quando vuoi.` : 'Spento: finché non lo accendi, C e C++ non partono (Python sì).'}</span></span><input type="checkbox" id="s-cwin" ${ok ? 'checked' : ''} ${qui ? '' : 'disabled'}></label>` : ''}
+    <a class="btn ghost sm" href="/docs/guida-laboratorio-codice.pdf" target="_blank" rel="noopener" style="align-self:flex-start">${I.ext} Apri la guida al laboratorio codice</a>`;
+}
+
 // «Accesso dalla rete» vale dal riavvio della Life SuiteU: la nota dice com'è adesso e, se l'interruttore è cambiato, come applicarlo
 function lanNote(s, lan) {
   const now = S.server?.lan ?? !!lan, want = !!s.security.lan;
-  if (want !== now) return `<b>Il cambio vale dal prossimo riavvio della Life SuiteU.</b> ${want ? 'Per ora si apre ancora solo da questo Mac.' : 'Fino ad allora resta raggiungibile dalla rete.'} Per riavviarla: riavvia il Mac, oppure fai doppio clic su <code>avvio-automatico-attiva.command</code> nella cartella della Life SuiteU.`;
-  if (!now) return 'Spento: la Life SuiteU si apre solo da questo Mac. Accendilo per usarla anche dal telefono (serve il PIN).';
+  if (want !== now) return `<b>Il cambio vale dal prossimo riavvio della Life SuiteU.</b> ${want ? 'Per ora si apre ancora solo da questo ' + dispositivo() + '.' : 'Fino ad allora resta raggiungibile dalla rete.'} ${S.server?.sistema === 'Windows' ? 'Per riavviarla: riavvia il PC, oppure chiudila (Gestione attività › Python) e fai doppio clic su <code>avvia.bat</code> nella cartella della Life SuiteU.' : `Per riavviarla: riavvia il ${dispositivo()}, oppure fai doppio clic su <code>avvio-automatico-attiva.command</code> nella cartella della Life SuiteU.`}`;
+  if (!now) return 'Spento: la Life SuiteU si apre solo da questo ' + dispositivo() + '. Accendilo per usarla anche dal telefono (serve il PIN).';
   return `Acceso: ${lan ? `dal telefono o dal tablet apri <b>${lan}</b>` : 'la Life SuiteU è raggiungibile dalla rete'}${s.pin_set ? '' : ' dopo aver impostato un PIN qui sopra (senza PIN gli altri dispositivi restano fuori)'}. Chiunque sia sulla stessa rete (anche all'università o su un hotspot) arriva alla schermata del PIN: spegnilo se non ti serve.`;
 }
 
@@ -245,7 +265,7 @@ function guide() {
 }
 
 function dati() {
-  return `<div class="note">Tutto è salvato in un database SQLite sul tuo Mac: <code>life-suite/data/life-suite.db</code>. Niente viene cancellato per davvero: ciò che elimini va nel <b>cestino</b>, e ogni giorno il server salva una copia completa del database (ultimi 30 giorni).</div>
+  return `<div class="note">Tutto è salvato in un database SQLite sul tuo ${dispositivo()}: <code>life-suite/data/life-suite.db</code>. Niente viene cancellato per davvero: ciò che elimini va nel <b>cestino</b>, e ogni giorno il server salva una copia completa del database (ultimi 30 giorni).</div>
     <h4>${I.archive.replace('<svg', '<svg width="13" height="13" style="vertical-align:-2px"')} Cestino</h4>
     <div id="trash-box" class="list"><span class="muted">Carico…</span></div>
     <h4>${I.save.replace('<svg', '<svg width="13" height="13" style="vertical-align:-2px"')} Backup del database</h4>
@@ -264,7 +284,7 @@ export function openSettings(tab = 'generale') {
   const pane = $('#spane', m.el);
   const show = k => {
     tab = k; $$('[data-st]', m.el).forEach(b => b.classList.toggle('on', b.dataset.st === k));
-    pane.innerHTML = { generale, aspetto, widget: widgetPane, ai: aiPane, studio: studioPane, sicurezza, dati, guide }[k]();
+    pane.innerHTML = { generale, aspetto, widget: widgetPane, ai: aiPane, studio: studioPane, sicurezza, codice, dati, guide }[k]();
     if (k === 'widget') montaWidgetPane(pane);
     if (k === 'studio') montaStudioPane(pane, () => { if (tab === 'studio') { const y = pane.scrollTop; show('studio'); pane.scrollTop = y; } });
     if (k === 'ai') { $('#s-ai-opts', pane).innerHTML = aiOpts(); showTasks(pane); }
@@ -399,6 +419,16 @@ export function openSettings(tab = 'generale') {
     }
     if (id === 's-key' && e.target.value.trim()) { await saveSettings({ ai: { api_key: e.target.value.trim() } }); S.ai = await api('ai/status'); toast('API key salvata'); show('ai'); }
     if (id === 's-autolock') { await saveSettings({ security: { autolock_min: +e.target.value } }); changed('security'); toast('Salvato'); }
+    if (id === 's-cwin') {
+      const voglio = e.target.checked;
+      if (voglio && !await confirmBox(WIN_AVVISO + '<br><br>Vuoi accendere C e C++ su questo PC?', { ok: 'Sì, accendi', danger: false })) { e.target.checked = false; return; }
+      try {
+        const r = await fetch('/api/code/windows-consenso', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-LS-Code': '1' }, body: JSON.stringify({ ok: voglio }) });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'errore ' + r.status);
+        S.settings.codice_windows = await r.json();
+        toast(voglio ? 'C e C++ acceso su questo PC' : 'C e C++ spento'); show('codice');
+      } catch (err) { e.target.checked = !voglio; toast('Non sono riuscito a salvare: ' + err.message, 'err'); }
+    }
     if (id === 's-lan') { await saveSettings({ security: { lan: e.target.checked } }); toast('Salvato: vale dal prossimo riavvio'); show('sicurezza'); }
     if (id === 's-bgfile' && e.target.files[0]) { const f = e.target.files[0]; e.target.value = ''; addBackground(f); }
     if (id === 's-impfile' && e.target.files[0]) importFile(e.target.files[0]);
@@ -461,7 +491,7 @@ export function openSettings(tab = 'generale') {
       if (await apriProcedura({ guida: (await loadModels()).gemini?.guida })) { await loadModels(true); syncModelUI(); show('ai'); }
     }
     if (el.closest('#s-gdel')) {
-      if (!await confirmBox('Rimuovere la chiave di Gemini da questo Mac? Le attività che usano Gemini non risponderanno finché non ne aggiungi una.', { ok: 'Rimuovi' })) return;
+      if (!await confirmBox('Rimuovere la chiave di Gemini da questo ' + dispositivo() + '? Le attività che usano Gemini non risponderanno finché non ne aggiungi una.', { ok: 'Rimuovi' })) return;
       const x = await api('ai/gemini/chiave', { method: 'DELETE' }); S.ai = x.status;
       await saveSettings({}); await loadModels(true); syncModelUI(); changed('ai'); show('ai'); toast('Chiave di Gemini rimossa');
     }
@@ -474,7 +504,7 @@ export function openSettings(tab = 'generale') {
     if (el.closest('#s-pindel')) {
       const cur = $('#s-pcur').value; if (!cur) return toast('Inserisci il PIN attuale', 'err');
       // U11: senza PIN la Life SuiteU si apre solo da questo Mac; dagli altri dispositivi non si entra più
-      if (!await confirmBox('Togliere il PIN? La Life SuiteU si aprirà senza codice da questo Mac, e dagli altri dispositivi (telefono, tablet) non si potrà più entrare finché non ne imposti uno nuovo.', { ok: 'Togli il PIN' })) return;
+      if (!await confirmBox('Togliere il PIN? La Life SuiteU si aprirà senza codice da questo ' + dispositivo() + ', e dagli altri dispositivi (telefono, tablet) non si potrà più entrare finché non ne imposti uno nuovo.', { ok: 'Togli il PIN' })) return;
       try { await api('auth/pin', { method: 'POST', body: { current: cur, new: '' } }); S.settings.pin_set = false; changed('security'); toast('PIN rimosso'); show('sicurezza'); } catch (err) { toast(err.message, 'err'); }
     }
     if (el.closest('#s-imp')) $('#s-impfile').click();

@@ -14,6 +14,8 @@ Poi apri http://localhost:8799 sul Mac. Per il telefono la copia deve ascoltare 
 `HOST=0.0.0.0` davanti al comando, metti un PIN nella copia e apri `http://<ip del Mac>:8799` dal telefono.
 Alla fine chiudi con Ctrl+C e cancella `/tmp/ls-prova`.
 
+I controlli sul PC Windows sono in `PROVA-WINDOWS.md`.
+
 Spunta ogni riga quando l'hai provata. Le righe con «(bug Xn)» rimandano al problema in `RAPPORTO.md`; quelle della
 sezione 8 (secondo controllo) a `RAPPORTO-2.md`.
 

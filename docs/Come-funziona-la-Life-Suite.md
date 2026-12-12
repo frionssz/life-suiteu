@@ -174,6 +174,25 @@ Gli script nella cartella `life-suite`:
 | `avvio-automatico-disattiva.command` | lo disattiva, i dati restano |
 | `avvia.command` | avvia il server a mano, se l'avvio automatico è spento |
 
+### Su Windows
+
+La Life SuiteU gira anche su Windows 10 e 11, con gli stessi file e gli stessi dati; cambiano solo gli script di avvio, che si usano allo stesso modo con il doppio clic:
+
+| Script (doppio clic) | Cosa fa |
+| --- | --- |
+| `avvia.bat` | trova Python 3.10 o più (prima `py -3`, poi `python`), crea `.venv`, installa `requirements.txt`, avvia il server e apre `http://localhost:8790`; se la Life SuiteU è già accesa apre solo la pagina; se Python manca lo spiega in italiano e apre python.org (con «Add python.exe to PATH»). La finestra nera resta aperta finché la Life SuiteU gira |
+| `avvio-automatico-attiva.bat` | mette un collegamento «Life SuiteU» in `shell:startup` (la cartella Esecuzione automatica dell'utente) che avvia `pythonw.exe server.py` a ogni accesso, senza finestra e senza amministratore; il registro è in `data\server.log` |
+| `avvio-automatico-disattiva.bat` | toglie il collegamento (i dati restano) |
+
+Al posto di launchd c'è quindi un semplice collegamento di avvio: se il server si chiude da solo non si riavvia fino al prossimo accesso (su Mac `KeepAlive` lo riavvia). Dopo aver scaricato lo ZIP da GitHub: **Estrai tutto**, poi doppio clic su `avvia.bat`; se compare «Windows ha protetto il PC» (SmartScreen) → **Ulteriori informazioni** → **Esegui comunque**.
+
+Cosa cambia rispetto al Mac, in breve:
+- **Dispense in PDF:** usano Chrome, Edge (già presente in Windows), Brave o Chromium, cercati in `Program Files` e `AppData\Local` e nel registro.
+- **Testo dei PDF per Ollama:** `pypdf` (in `requirements.txt`), perché PDFKit esiste solo su macOS; su Mac PDFKit resta il primo metodo e `pypdf` la riserva.
+- **C e C++:** compilatori cercati nel PATH e nei posti usuali (MinGW-w64 di MSYS2, w64devkit, LLVM, Scoop, WinGet, Visual Studio). I programmi stanno in un **Job Object** (`winjob.py`): tetto alla memoria, un solo processo (niente `system()`), tempo di calcolo e chiusura di tutto insieme. Non c'è invece l'isolamento di file e rete di `sandbox-exec`: per questo C e C++ restano spenti finché non li confermi una volta in Impostazioni → Laboratorio codice. Cosa protegge e cosa no: `SECURITY.md` e la guida del laboratorio.
+- **Testi:** dove c'era «Mac» l'app scrive «PC» (o «computer» su Linux).
+- **Prove:** `strumenti\prova-tutto.bat` per i gruppi che girano su Windows; `.github/workflows/prove.yml` le fa girare a ogni push su un Windows e su un Mac veri; i controlli a mano sono in `tests/PROVA-WINDOWS.md`.
+
 ### Da altri dispositivi
 
 Di base il server ascolta **solo sul Mac** (`http://localhost:8790`). Per usarla dal telefono accendi **Accesso dalla rete** in Impostazioni → PIN e sicurezza: il cambio vale dal riavvio successivo della Life SuiteU (riavvia il Mac, oppure doppio clic su `avvio-automatico-attiva.command`). Da lì risponde anche sulla rete a cui è collegato il Mac, all'indirizzo mostrato nelle impostazioni (es. `http://192.168.1.X:8790`), e dagli altri dispositivi si entra **solo con il PIN**. Attenzione: acceso, la schermata del PIN è raggiungibile da chiunque sia sulla stessa rete, anche fuori casa (università, hotspot); spegnilo se non ti serve. Il collegamento è in `http`, **non cifrato**: il PIN quando lo scrivi e il cookie della sessione viaggiano in chiaro sulla rete, e chi è sulla stessa rete potrebbe leggerli. Per questo va usato solo sul Wi-Fi di casa (per uscire di casa servirebbe una VPN come Tailscale, mai una porta aperta sul router).
@@ -596,6 +615,7 @@ Per Programmazione, Calcolo numerico e le altre materie in cui si scrive codice.
 
 Dove gira il codice:
 - **Python** gira nel browser: è Pyodide, cioè Python 3.14 con numpy e matplotlib, copiato in `static/vendor/pyodide` (26 MB, caricato solo al primo Avvia). È isolato dal Mac **e dall'app**: gira in una cornice nascosta con `sandbox` (un'origine a parte, senza il cookie della sessione) e con una regola (CSP) che gli lascia caricare solo i file di Pyodide. Così un programma, anche con `import js`, non può leggere né cambiare i tuoi dati, né andare su internet. Funziona anche dal telefono e senza internet. Per l'input il browser passa dal server, che fa solo da passacarte e non esegue niente: ogni esecuzione ha il suo canale con un codice segreto, aperto dalla pagina dell'app (al massimo 16 canali e 256 righe in attesa).
+- **Su Windows** (vedi il capitolo 3) C e C++ stanno in un Job Object, senza isolamento di file e rete, e sono spenti finché non li accendi in Impostazioni → Laboratorio codice; i compilatori sono MinGW-w64, LLVM o Visual Studio. Il resto di questo elenco descrive il Mac.
 - **C e C++** girano sul Mac, compilati con clang. All'avvio il server prova i compilatori che trova, compilando ed eseguendo un piccolo programma, e usa il primo che funziona: sul tuo Mac è quello dei Command Line Tools. Il pannello lo mostra («Apple clang 21.0.0 trovato ✓ · isolamento macOS attivo»).
 - Per C e C++ valgono regole precise:
   - partono solo se la richiesta arriva dal Mac stesso, dalla pagina della Life SuiteU, e dopo la spunta **Ho letto le avvertenze**;
@@ -627,7 +647,7 @@ Puoi chiedere al tutor una dispensa in PDF su un argomento, ad esempio "creami u
 
 Nel riquadro finiscono anche i grafici che salvi dalla chat con **Salva nei materiali**. Nella scheda Materiali questi file portano la scritta "creato dal tutor". La stessa dispensa non viene salvata due volte. Se elimini il PDF, nella chat compare il pulsante **Crea il PDF** per rifarlo.
 
-Serve Google Chrome installato sul Mac; vanno bene anche Edge, Brave o Chromium. Il codice è in `life-suite/pdf.py`, `static/js/dispensa.js` e `static/css/dispensa.css`, che dà lo stile alla pagina stampata.
+Serve Google Chrome installato sul computer; vanno bene anche Edge (già presente in Windows), Brave o Chromium. Il codice è in `life-suite/pdf.py`, `static/js/dispensa.js` e `static/css/dispensa.css`, che dà lo stile alla pagina stampata.
 
 ### Dettatura con il microfono
 

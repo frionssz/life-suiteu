@@ -1,5 +1,5 @@
 // ============ AI: chat riutilizzabile + pannello assistente ============
-import { S, api, db, changed, onChange, saveSettings, convAperte } from './store.js';
+import { S, api, db, changed, onChange, saveSettings, convAperte, dispositivo } from './store.js';
 import { $, esc, I, md, toast, today, fmtShort, debounce, modal, confirmBox } from './util.js';
 import { hydrate, releasePlots } from './visual.js';
 import { splitDoc, docHTML, makePdf, fillDocRead } from './dispensa.js';
@@ -299,8 +299,8 @@ function attachVoice(btn, ta, root, placeholder) {
   const stop = (discard = false) => { if (!rec) return; if (discard) rec.onresult = null; try { rec.stop(); } catch { } };
   btn.addEventListener('click', () => {
     if (rec) return stop();
-    if (!SpeechRec) return toast('Questo browser non riconosce la voce: usa Chrome o Safari, oppure la dettatura del Mac.', 'err', { ms: 7000 });
-    if (!window.isSecureContext) return toast('Da questo indirizzo il browser non permette di usare il microfono. Funziona dal Mac (localhost). Sul telefono usa il microfono della tastiera.', 'err', { ms: 8000 });
+    if (!SpeechRec) return toast('Questo browser non riconosce la voce: usa Chrome o Safari, oppure la dettatura del ' + dispositivo() + '.', 'err', { ms: 7000 });
+    if (!window.isSecureContext) return toast('Da questo indirizzo il browser non permette di usare il microfono. Funziona dal ' + dispositivo() + ' (localhost). Sul telefono usa il microfono della tastiera.', 'err', { ms: 8000 });
     rec = new SpeechRec();
     rec.lang = 'it-IT'; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 1;
     base = ta.value.trim() ? ta.value.replace(/\s*$/, ' ') : '';

@@ -25,9 +25,10 @@ come segnalare un problema.
   - *Python* gira nel browser (Pyodide) dentro un iframe con `sandbox="allow-scripts"`: origine opaca, nessun cookie, una CSP
     che permette solo i file di Pyodide e la rotta dell'input (protetta da un segreto per ogni esecuzione). Un programma non
     può usare l'API dell'app né andare su internet, nemmeno con `import js`.
-  - *C e C++* si compilano ed eseguono sul computer solo se la richiesta arriva dal computer stesso, dentro l'isolamento di
-    macOS (`sandbox-exec`): niente rete, niente lettura dei documenti, niente altri programmi; limiti di CPU e memoria contati
-    su tutti i processi, di output e di spazio nella cartella temporanea.
+  - *C e C++* si compilano ed eseguono sul computer solo se la richiesta arriva dal computer stesso. Su **macOS** dentro
+    l'isolamento del sistema (`sandbox-exec`): niente rete, niente lettura dei documenti, niente altri programmi; limiti di
+    CPU e memoria contati su tutti i processi, di output e di spazio nella cartella temporanea. Su **Windows** dentro un Job
+    Object (vedi sotto), che limita ma non isola, e solo dopo una conferma esplicita.
 - **Chiavi delle API** (Anthropic, Gemini, Twelve Data): restano nel server, non arrivano mai alla pagina e non entrano nei
   backup né nelle esportazioni.
 
@@ -42,6 +43,27 @@ come segnalare un problema.
   ferma con «Ferma» o ricaricando la pagina.
 - **C e C++** girano davvero sul computer: l'isolamento di macOS riduce molto il rischio, ma non è una macchina virtuale.
   Esegui solo codice che capisci.
+- **C e C++ su Windows e su Linux non sono isolati.** Un programma può leggere e scrivere i tuoi file e usare la rete, come
+  qualsiasi programma che avvii tu. Cosa c'è e cosa manca, sistema per sistema:
+
+  | | macOS | Windows | Linux |
+  | --- | --- | --- | --- |
+  | Limite di CPU (tutti i processi) | sì | sì: Job Object + controllo del server | sì |
+  | Tetto alla memoria | controllo del server | **sì, del sistema** (limite di memoria impegnata del Job) | sì (`RLIMIT_AS`) |
+  | Nessun altro programma avviato | sì (sandbox) | **sì** (un solo processo attivo nel Job, nessuna uscita dal Job) | no |
+  | Chiusura di tutto insieme | sì | **sì** (anche se il server si ferma di colpo: `KILL_ON_JOB_CLOSE`) | sì |
+  | Niente appunti né finestre di altri | no | **sì** (limiti dell'interfaccia del Job) | no |
+  | Rete bloccata | **sì** | **no** | **no** |
+  | Lettura dei tuoi file bloccata | **sì** | **no** | **no** |
+  | Scrittura solo nella cartella temporanea | **sì** | **no** | **no** |
+
+  Su Windows i Job Object (`winjob.py`, solo `ctypes`) servono a contenere le *risorse*, non a isolare: per bloccare file e
+  rete servirebbero un token ristretto o un AppContainer, che non ci sono. Per questo: C e C++ restano **spenti finché non
+  li accendi una volta** in Impostazioni → Laboratorio codice, dopo aver letto l'avviso (la conferma è di quel computer: non
+  entra nei backup e un ripristino non la cambia); il laboratorio mostra un promemoria e la console lo ricorda a ogni
+  esecuzione; l'esecuzione vale solo dal computer dove gira la Life SuiteU, dalla pagina dell'app. Se Windows non riesce a
+  mettere il programma nel Job, il programma non parte. Un programma molto ostile può comunque danneggiare i file
+  dell'utente: non eseguire codice che non capisci.
 - **L'AI** riceve i testi e i file che le mandi (Claude, Gemini o un modello locale con Ollama, a tua scelta): valgono le
   regole di quei servizi.
 

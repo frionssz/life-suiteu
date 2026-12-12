@@ -300,15 +300,33 @@ def image_kind(head):
 ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
+_WIN = os.name == "nt"
+
+
 def inside(base, rel):
     """Il percorso di un file dentro una cartella dei dati. Solo percorsi relativi che restano dentro la cartella
-    (niente «..», niente percorsi assoluti, niente collegamenti che portano fuori): altrimenti ValueError."""
+    (niente «..», niente percorsi assoluti, niente collegamenti che portano fuori): altrimenti ValueError.
+    Windows: maiuscole e minuscole non contano, i «:» (flussi alternativi «file:flusso», lettere di unità) e i nomi fatti
+    solo di punti e spazi («...») non sono ammessi, perché Windows li legge in modo diverso da come sono scritti."""
     rel = str(rel or "")
+    if _WIN and (":" in rel or any(p and not p.strip(" .") for p in re.split(r"[\\/]", rel))):
+        raise ValueError("Percorso non valido")
     root = os.path.realpath(base)
     full = os.path.realpath(os.path.join(root, rel))
-    if not rel or os.path.isabs(rel) or not full.startswith(root + os.sep):
+    if not rel or os.path.isabs(rel) or not os.path.normcase(full).startswith(os.path.normcase(root + os.sep)):
         raise ValueError("Percorso non valido")
     return full
+
+
+def _sposta(src, dst):
+    """shutil.move. Su Windows un file può essere occupato per un attimo (un lettore, l'antivirus): si riprova."""
+    for tentativo in range(6 if _WIN else 1):
+        try:
+            return shutil.move(src, dst)
+        except PermissionError:
+            if tentativo == 5 or not _WIN:
+                raise
+            time.sleep(0.3)
 
 
 def upload_path(stored):
@@ -330,7 +348,7 @@ def _move_file(src_base, dst_base, stored):
     if not os.path.isfile(src):
         return False
     os.makedirs(os.path.dirname(dst), exist_ok=True)
-    shutil.move(src, dst)
+    _sposta(src, dst)
     return True
 
 
@@ -352,7 +370,7 @@ def add_background(path_tmp, filename, kind, size):
     """Mette nella galleria un file già scritto in path_tmp (che viene spostato, non copiato)."""
     rid = new_id()
     stored = f"{rid}.{kind[0]}"
-    shutil.move(path_tmp, bg_path(stored))
+    _sposta(path_tmp, bg_path(stored))
     return insert("backgrounds", {"filename": filename, "stored": stored, "mime": kind[1], "size": size}, rid=rid)
 
 
@@ -522,6 +540,10 @@ DEFAULT_SETTINGS = {
     "security": {"autolock_min": 15, "lan": False},
     # Laboratorio codice, C e C++: secondi di CPU, minuti di attesa dell'input, MB di output, MB di memoria (coderun.limiti)
     "code": {"cpu_s": 10, "input_min": 10, "out_mb": 2, "mem_mb": 512},
+    # Windows: C e C++ girano senza isolamento di file e rete (vedi SECURITY.md), quindi partono solo dopo una conferma
+    # esplicita, data una volta in Impostazioni → Laboratorio codice. È di questo computer: non entra nei backup scaricati
+    # né nei ripristini (SEGRETI_INTERI). Su macOS e Linux non serve.
+    "codice_windows": {"ok": False, "quando": None},
     # il ripasso delle schede (memoria.clean_settings): schede nuove al giorno per esame, ritenzione obiettivo, intervallo massimo
     "memoria": {"nuove_al_giorno": 20, "ritenzione": 0.9, "max_intervallo": 365},
     # la Suite a widget (clean_widgets): un elenco per il Mac e uno per il telefono; None = il layout predefinito
@@ -874,7 +896,7 @@ def _all_move(stored, to_trash):
     if not os.path.isfile(src):
         return False
     os.makedirs(os.path.dirname(dst), exist_ok=True)
-    shutil.move(src, dst)
+    _sposta(src, dst)
     return True
 
 
@@ -1204,7 +1226,7 @@ def _mem_move(rel, to_trash):
     if not os.path.isfile(src):
         return False
     os.makedirs(os.path.dirname(dst), exist_ok=True)
-    shutil.move(src, dst)
+    _sposta(src, dst)
     return True
 
 
@@ -1289,7 +1311,7 @@ def soft_delete(table, rid):
         os.makedirs(os.path.join(TRASH_FILES, "backgrounds"), exist_ok=True)
         for name in (row.get("stored"), f"{rid}.thumb.jpg"):
             if name and os.path.isfile(bg_path(name)):
-                shutil.move(bg_path(name), os.path.join(TRASH_FILES, "backgrounds", os.path.basename(name)))
+                _sposta(bg_path(name), os.path.join(TRASH_FILES, "backgrounds", os.path.basename(name)))
                 bgfiles.append(os.path.basename(name))
         theme = get_settings()["theme"]
         if theme.get("bg_image") == rid:
@@ -1339,7 +1361,7 @@ def replace_file(mid, data, mime=None):
     m = get_row("materials", mid)
     if not m:
         raise KeyError("Materiale non trovato")
-    safe = re.sub(r"[^\w.\- ]+", "_", os.path.basename(m.get("filename") or "file"))[:120] or "file"
+    safe = re.sub(r"[^\w.\- ]+", "_", os.path.basename(m.get("filename") or "file"))[:120].rstrip(" .") or "file"
     stored = f"{m['course_id']}/{new_id()}_{safe}"
     dest = upload_path(stored)          # ValueError se l'esame del materiale porterebbe fuori da data/uploads
     os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -1635,8 +1657,8 @@ def restore_trash(tid):
             src = os.path.join(TRASH_FILES, "backgrounds", os.path.basename(name))
             if os.path.isfile(src):
                 os.makedirs(BACKGROUNDS, exist_ok=True)
-                shutil.move(src, bg_path(name))
-                moved.append(lambda s=src, n=name: shutil.move(bg_path(n), s))
+                _sposta(src, bg_path(name))
+                moved.append(lambda s=src, n=name: _sposta(bg_path(n), s))
         for rel in p.get("memfiles", []):
             if _mem_move(rel, to_trash=False):
                 moved.append(lambda x=rel: _mem_move(x, to_trash=True))
@@ -1697,7 +1719,7 @@ KEEP_DELETED_DAYS = 30
 def _keep_deleted(src, rel):
     dst = os.path.join(TRASH_FILES, ELIMINATI, time.strftime("%Y-%m-%d"), rel)
     os.makedirs(os.path.dirname(dst), exist_ok=True)
-    shutil.move(src, dst)
+    _sposta(src, dst)
 
 
 def clean_deleted(days=KEEP_DELETED_DAYS):
@@ -1763,7 +1785,7 @@ def recupera_file_mancanti(anche_eliminati=True):
                 break
             if os.path.isfile(src):
                 os.makedirs(os.path.dirname(live), exist_ok=True)
-                shutil.move(src, live)
+                _sposta(src, live)
                 rimessi += 1
                 break
         else:
@@ -1909,7 +1931,7 @@ def backup(reason="manuale", keep=()):
 
 # le chiavi e il PIN che non devono uscire dal Mac: tolti dai backup scaricati (nell'esportazione non ci sono mai stati)
 SEGRETI = {"ai": ("api_key", "gemini_key"), "borsa": ("twelvedata_key",)}
-SEGRETI_INTERI = ("pin_hash", "pin_salt")
+SEGRETI_INTERI = ("pin_hash", "pin_salt", "codice_windows")
 
 
 def _ripulisci(path, chiavi=False):
@@ -2140,7 +2162,7 @@ def restore_backup(name, esito=None):
     cancellare proprio il file da ripristinare (al suo posto prima veniva copiato un database vuoto)."""
     path = backup_path(name)
     mem = _read_backup(path)
-    keep = {k: get_raw(k) for k in ("pin_hash", "pin_salt", "ai", "borsa")}   # le chiavi di adesso restano
+    keep = {k: get_raw(k) for k in ("pin_hash", "pin_salt", "ai", "borsa", "codice_windows")}   # le chiavi di adesso restano
     sessions = [tuple(r) for r in conn().execute("SELECT token, created_at, last_seen FROM sessions")]
     safety = backup("prima-di-ripristinare", keep={name})
     with WRITE_LOCK:

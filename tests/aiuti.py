@@ -119,8 +119,16 @@ out({{"type": "result", "is_error": False, "result": testo}})
 def crea_finto_claude(cartella):
     os.makedirs(cartella, exist_ok=True)
     p = os.path.join(cartella, "claude")
-    # lo shebang non sopporta gli spazi («cartella con spazi nel nome»): si usa il percorso vero dell'interprete
     py = os.path.realpath(sys.executable)
+    if os.name == "nt":
+        # su Windows non c'è lo shebang: un .cmd avvia lo script con Python. Basta per le prove che non guardano gli
+        # argomenti (un .cmd non passa bene quelli su più righe): le prove dell'AI si fanno sul Mac
+        with open(p + ".py", "w", encoding="utf-8") as f:
+            f.write(FINTO_CLAUDE.format(python=py).split("\n", 1)[1])
+        with open(p + ".cmd", "w") as f:
+            f.write(f'@echo off\r\n"{py}" "{p}.py" %*\r\n')
+        return p + ".cmd"
+    # lo shebang non sopporta gli spazi («cartella con spazi nel nome»): si usa il percorso vero dell'interprete
     with open(p, "w") as f:
         f.write(FINTO_CLAUDE.format(python=py if " " not in py else "/usr/bin/env python3"))
     os.chmod(p, 0o755)
@@ -182,8 +190,14 @@ class Server:
         self.log_ai = os.path.join(self.cartella, "finto-claude.jsonl")
         self.file_risposta = os.path.join(self.cartella, "risposta.txt")
         self.host, self.porta = host, PORTA
-        env = {"PATH": self.bin + ":/usr/bin:/bin:/usr/sbin:/sbin", "HOME": os.environ.get("HOME", "/tmp"),
-               "LANG": "it_IT.UTF-8", "TMPDIR": os.environ.get("TMPDIR", "/tmp"), "PORT": str(PORTA),
+        if os.name == "nt":      # Windows: il sistema ha bisogno delle sue variabili (SystemRoot…) per far partire Python e le prese di rete
+            base = {k: v for k, v in os.environ.items() if not (k == "ANTHROPIC_API_KEY" or k.startswith("CLAUDE"))}
+            base["PATH"] = self.bin + os.pathsep + os.environ.get("PATH", "")
+            base["PYTHONUTF8"] = "1"
+        else:
+            base = {"PATH": self.bin + ":/usr/bin:/bin:/usr/sbin:/sbin", "HOME": os.environ.get("HOME", "/tmp"),
+                    "LANG": "it_IT.UTF-8", "TMPDIR": os.environ.get("TMPDIR", "/tmp")}
+        env = {**base, "PORT": str(PORTA),
                "LS_DATA_DIR": self.dati, "LS_FINTO_LOG": self.log_ai, "LS_FINTO_RISPOSTA": self.file_risposta,
                "PYTHONDONTWRITEBYTECODE": "1"}
         if host:

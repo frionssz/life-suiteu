@@ -11,6 +11,8 @@ vieta script, cornici e collegamenti: solo i fogli di stile dell'app, i suoi fon
 """
 import datetime, html, os, re, secrets, shutil, subprocess, tempfile, threading, time
 
+import piattaforma
+
 CANDIDATES = [
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "~/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -18,6 +20,13 @@ CANDIDATES = [
     "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
     "/Applications/Chromium.app/Contents/MacOS/Chromium",
     "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
+]
+# Windows: dove stanno i browser basati su Chromium (Edge c'è in ogni Windows 10 e 11)
+WIN_BROWSER = [
+    ("Chrome", ("Google", "Chrome", "Application", "chrome.exe"), "chrome.exe"),
+    ("Edge", ("Microsoft", "Edge", "Application", "msedge.exe"), "msedge.exe"),
+    ("Brave", ("BraveSoftware", "Brave-Browser", "Application", "brave.exe"), "brave.exe"),
+    ("Chromium", ("Chromium", "Application", "chrome.exe"), "chrome.exe"),
 ]
 MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre",
         "novembre", "dicembre"]
@@ -34,12 +43,54 @@ class PdfError(Exception):
     pass
 
 
+def _registro_windows(exe):
+    """Windows: il percorso di un programma dal registro («App Paths»), o None."""
+    try:
+        import winreg
+    except ImportError:
+        return None
+    for radice in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        try:
+            with winreg.OpenKey(radice, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + exe) as k:
+                return winreg.QueryValue(k, None) or None
+        except OSError:
+            continue
+    return None
+
+
+def candidati():
+    """I percorsi dove cercare il browser, in ordine: Chrome, Edge, Brave, Chromium."""
+    if not piattaforma.IS_WIN:
+        return [os.path.expanduser(c) for c in CANDIDATES]
+    out = []
+    for _, rel, exe in WIN_BROWSER:
+        out += [os.path.join(base, *rel) for base in piattaforma.cartelle_programmi()]
+        reg = _registro_windows(exe)
+        if reg:
+            out.append(reg.strip('"'))
+    for d in os.environ.get("PATH", "").split(os.pathsep):       # un Chrome portatile o messo nel PATH
+        out += [os.path.join(d.strip('"'), n) for n in ("chrome.exe", "msedge.exe") if d]
+    visti = []
+    for p in out:
+        if p.lower() not in [v.lower() for v in visti]:
+            visti.append(p)
+    return visti
+
+
 def chrome_bin():
-    for c in CANDIDATES:
-        p = os.path.expanduser(c)
+    for p in candidati():
         if os.path.isfile(p) and os.access(p, os.X_OK):
             return p
     return None
+
+
+def _togli_cartella(percorso):
+    """Cancella la cartella temporanea. Su Windows Chrome tiene qualche file ancora un attimo: si riprova."""
+    for _ in range(6 if piattaforma.IS_WIN else 1):
+        shutil.rmtree(percorso, ignore_errors=True)
+        if not os.path.exists(percorso):
+            return
+        time.sleep(0.5)
 
 
 def take_job(token):
@@ -87,7 +138,7 @@ def render(page_html, port, timeout=120):
     """Stampa la pagina in PDF con Chrome senza interfaccia. Restituisce i byte del PDF."""
     exe = chrome_bin()
     if not exe:
-        raise PdfError("Per creare i PDF serve Google Chrome (o Edge, Brave, Chromium) installato sul Mac.")
+        raise PdfError("Per creare i PDF serve Google Chrome (o Edge, Brave, Chromium) installato su questo computer.")
     token = None
     tmp = tempfile.mkdtemp(prefix="ls-pdf-")
     out = os.path.join(tmp, "dispensa.pdf")
@@ -122,4 +173,4 @@ def render(page_html, port, timeout=120):
         with JOBS_LOCK:
             JOBS.pop(token, None)
             SERVED.discard(token)
-        shutil.rmtree(tmp, ignore_errors=True)
+        _togli_cartella(tmp)

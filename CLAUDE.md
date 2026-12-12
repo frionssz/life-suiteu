@@ -15,7 +15,7 @@ Web app personale di Francesco (studente di ingegneria al Politecnico di Torino)
    5. se non riparte, rimetti subito i file da `backup-stile/`, riavvia di nuovo e dillo.
 4. **Piano prima del codice** per i lavori grandi: mostra il piano e aspetta l'ok. Lavora **a fasi** e fermati alla fine di ognuna dicendo cosa hai fatto e come provarlo.
 5. **Chiedi prima** quando una scelta ha compromessi (librerie nuove, struttura dei dati, sicurezza).
-6. **Niente dipendenze nuove senza chiedere.** Il server usa solo la libreria standard di Python (più `anthropic` e `certifi`). Il frontend è JavaScript senza framework. Le librerie esterne stanno in `static/vendor/` (offline, niente CDN) con il loro file di licenza e una riga in `static/vendor/LEGGIMI.md`, e si caricano solo quando servono.
+6. **Niente dipendenze nuove senza chiedere.** Il server usa solo la libreria standard di Python (più `anthropic` e `certifi`, e `pypdf` opzionale per i PDF su Windows/Linux: tutte in `requirements.txt`). Il frontend è JavaScript senza framework. Le librerie esterne stanno in `static/vendor/` (offline, niente CDN) con il loro file di licenza e una riga in `static/vendor/LEGGIMI.md`, e si caricano solo quando servono.
 7. **Non rompere quello che esiste**: i quattro laboratori (circuiti, molecole, fisica, codice), i blocchi del tutor (```grafico, ```svg, ```circuito, ```molecola, ```fisica, blocchi di codice), quiz, flashcard, PDF.
 8. **Documentazione**: se cambi il funzionamento, aggiorna `LEGGIMI.md` e la guida `../Come-funziona-la-Life-Suite.md`.
 9. **Il nome**: quello che si legge è «Life SuiteU» (S e U maiuscole, nessuno spazio). I nomi tecnici restano `life-suite` (database, cartelle, `"app": "life-suite"` e `life-suite.json` nei backup, `local.life-suite`, `life-suite/fisica`, file scaricati, `LifeSuite/1.0`, il file della guida): `tests/test_nome.py` controlla sia che il nome vecchio non torni nei testi, sia che quelli tecnici non cambino.
@@ -36,13 +36,26 @@ server.py       server HTTP (libreria standard), PIN e sessioni, API, meteo, fil
 db.py           SQLite: SCHEMA, MIGRATIONS, JSON_COLS, FEATURES (funzioni per esame), cestino, backup, export/import
 ai.py           Claude Code (piano Pro), API Anthropic, Ollama, Gemini; prompt di assistente e tutor (course_context, *_protocol)
 gemini.py       Google Gemini con la chiave API dell'utente (solo dal server, chiave mai alla pagina né nei backup)
-pdf.py          PDF con Chrome senza interfaccia (dispense, guide)
+pdf.py          PDF con Chrome/Edge senza interfaccia (dispense, guide)
+pdftesto.py     testo dei PDF per i modelli locali: PDFKit su Mac, pypdf su Windows/Linux (e riserva su Mac)
+piattaforma.py  differenze tra sistemi in un posto solo (IS_WIN/IS_MAC, nome_dispositivo, avvia, ram_gb, cartelle programmi)
+winjob.py       Job Object di Windows via ctypes (limiti e chiusura dei programmi C/C++)
+requirements.txt  dipendenze (anthropic, certifi, pypdf opzionale): le installano avvia.bat e avvia.command
+avvia.bat, avvio-automatico-*.bat  doppio clic su Windows (strumenti/prepara-windows.bat cerca Python e crea .venv; strumenti/avvio.py fa porta/apri/prepara)
+.github/workflows/prove.yml  prove a ogni push su windows-latest e macos-latest
 coderun.py      Laboratorio codice lato server (input di Python, esecuzione C/C++ solo da localhost)
 strumenti/      script di servizio (es. crea-guida-codice.py)
 static/         index.html, css/app.css, js/ (pagine in js/pages/), docs/ (guide PDF), vendor/, icons/, manifest.json
 backup-stile/   copie dei file prima di ogni modifica
 data/           DATI VERI: non toccare
 ```
+
+## Windows (dal 12 dicembre 2026)
+
+- Le differenze tra sistemi stanno in `piattaforma.py`: non scrivere `sys.platform` sparsi. Nei testi per l'utente usa `nome_dispositivo()` (server) o `dispositivo()` di `store.js` (pagina): «Mac», «PC» o «computer», mai «Mac» fisso.
+- File `.bat`: righe CRLF (`.gitattributes`), UTF-8 senza BOM, `chcp 65001` come prima riga, niente espansione ritardata; parentesi e `&` negli `echo` con `^`. Non toccare le politiche di PowerShell né chiedere l'amministratore.
+- C e C++ su Windows restano spenti finché l'utente non li conferma (`settings.codice_windows`, mai nei backup scaricati); Job Object ≠ sandbox: file e rete non sono protetti, e va detto ovunque si parli di sicurezza (`SECURITY.md`, guida del laboratorio).
+- Quello che non si può provare sul Mac è in `tests/PROVA-WINDOWS.md`; le prove che si possono fare senza Windows (percorsi, script, Job Object con chiamate finte) sono in `tests/test_windows.py`.
 
 ## Come è fatta (convenzioni da rispettare)
 
@@ -63,6 +76,7 @@ copia del server sulla porta 8799 con dati finti in una cartella temporanea e un
 non usano il server vero e non chiamano l'AI vera.
 
 - **Tutte:** doppio clic su `strumenti/prova-tutto.command`, oppure `.venv/bin/python tests/esegui.py` (circa 3 minuti).
+- **Windows:** `strumenti\prova-tutto.bat` (solo i gruppi che girano lì); su GitHub le fa partire `.github/workflows/prove.yml` a ogni push.
 - **Più veloce:** `.venv/bin/python tests/esegui.py --veloce` (senza Chrome), oppure solo alcune: `… tests/esegui.py db server`.
 - Il riepilogo finale dice quante sono passate e, per ogni prova fallita, cosa controlla e perché è fallita; resta anche in
   `tests/ultimo-risultato.txt`. Le prove rosse sono sempre da guardare: i problemi già noti e chiusi sono elencati in `tests/RAPPORTO.md` e

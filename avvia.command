@@ -5,8 +5,9 @@ cd "$(dirname "$0")" || exit 1
 if [ ! -x ".venv/bin/python" ]; then
   echo "Prima installazione: creo l'ambiente Python…"
   python3 -m venv .venv || { echo "Serve Python 3 (https://www.python.org)"; read -r; exit 1; }
-  .venv/bin/pip install -q --upgrade pip anthropic certifi || { echo "Installazione non riuscita"; read -r; exit 1; }
 fi
+# le librerie di requirements.txt (le stesse di avvia.bat); si reinstalla solo se il file è cambiato
+.venv/bin/python strumenti/avvio.py prepara || { echo "Installazione non riuscita"; read -r; exit 1; }
 
 PORT="${PORT:-8790}"
 if lsof -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then

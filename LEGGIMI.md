@@ -6,7 +6,25 @@ La tua web app personale, dal design pulito a colori pieni (testi e controlli le
 
 - **Una volta:** doppio clic su `avvia.command`. Si apre il browser su http://localhost:8790.
 - **Sempre acceso:** doppio clic su `avvio-automatico-attiva.command`. Il server parte a ogni accesso al Mac e si riavvia da solo se si chiude. Per toglierlo usa `avvio-automatico-disattiva.command`.
+- **Su Windows:** doppio clic su `avvia.bat` (e `avvio-automatico-attiva.bat` per tenerla sempre accesa): vedi «Su Windows» qui sotto.
+- **Librerie:** `requirements.txt` (`anthropic`, `certifi`, `pypdf`). Gli script di avvio le installano da soli con `strumenti/avvio.py prepara`; se `pypdf` (facoltativa) non si installa, l'app parte lo stesso.
 - **Da telefono o tablet:** in Impostazioni → PIN e sicurezza imposta un PIN e accendi **Accesso dalla rete** (spento di base: vale dal riavvio successivo della Life SuiteU). Poi apri l'indirizzo mostrato lì, ad esempio `http://192.168.1.X:8790`, dalla stessa rete Wi-Fi. Senza PIN l'accesso dalla rete è bloccato. Il collegamento è in `http`, non cifrato: PIN e cookie di sessione viaggiano in chiaro sulla rete, quindi usalo solo sul Wi-Fi di casa (mai su reti pubbliche). Il PIN si toglie solo dal Mac. Cosa protegge l'app e cosa no è in `SECURITY.md`.
+
+## Su Windows
+
+Funziona su Windows 10 e 11, senza amministratore e senza toccare i criteri di PowerShell.
+
+1. **Scarica** il progetto (su GitHub: **Code → Download ZIP**) e, in Esplora file, tasto destro sullo ZIP → **Estrai tutto…**. Non usare la cartella dentro lo ZIP: va estratta. Il percorso può avere spazi e lettere accentate.
+2. **Doppio clic su `avvia.bat`.**
+   - Se compare **«Windows ha protetto il PC»** (SmartScreen, perché il file viene da internet): premi **Ulteriori informazioni** → **Esegui comunque**. Succede solo la prima volta.
+   - Serve **Python 3.10 o più recente**. Se manca, la finestra lo dice in italiano e apre la pagina di download (python.org): nella prima schermata dell'installatore spunta **«Add python.exe to PATH»**, poi rifai doppio clic su `avvia.bat`.
+   - La prima volta crea l'ambiente Python (`.venv`) e installa le librerie di `requirements.txt` (serve internet, ci vuole un minuto). Poi si apre il browser su `http://localhost:8790`.
+   - **Lascia aperta la finestra nera** («Life SuiteU»): chiudendola, la Life SuiteU si spegne.
+3. **Sempre acceso, senza finestra:** doppio clic su `avvio-automatico-attiva.bat`. Mette un collegamento «Life SuiteU» nella cartella Esecuzione automatica del tuo utente (`shell:startup`), e la Life SuiteU parte a ogni accesso a Windows senza finestra; il registro è in `data\server.log`. Per toglierlo: `avvio-automatico-disattiva.bat` (oppure Impostazioni di Windows → App → Avvio). Se sposti la cartella, rifai doppio clic su `avvio-automatico-attiva.bat` dalla nuova posizione. A differenza del Mac, se la Life SuiteU si chiude da sola non si riavvia fino al prossimo accesso: rifai doppio clic su `avvia.bat`.
+4. **Chrome o Edge** servono per le dispense in PDF: Edge c'è già in Windows, quindi funzionano subito.
+5. **Testo dei PDF per i modelli locali (Ollama):** su Windows e Linux si usa `pypdf`, installato da `avvia.bat` insieme alle altre librerie (su macOS resta PDFKit, con `pypdf` come riserva). Se non si è installato, l'app parte lo stesso e lo dice; Claude e Gemini leggono i PDF da soli.
+6. **C e C++** (Laboratorio codice): vanno in un contenitore di Windows (Job Object) che ne limita memoria, tempo di calcolo e processi, ma **non sono isolati: possono leggere i tuoi file e usare la rete**. Per questo sono **spenti finché non li accendi una volta** in Impostazioni → Laboratorio codice, dopo aver letto l'avviso. Serve un compilatore (MinGW-w64/MSYS2, LLVM o Visual Studio Build Tools): il laboratorio li cerca da solo, e la guida in PDF spiega come installarli. Dettagli in `SECURITY.md`.
+7. **Prove automatiche:** `strumenti\prova-tutto.bat`, che fa girare i gruppi che non dipendono dal «claude» finto. L'elenco dei controlli da fare a mano su un PC Windows, in ordine, è in `tests/PROVA-WINDOWS.md`.
 
 ## Le quattro pagine
 
@@ -107,10 +125,11 @@ Il gemello del Laboratorio circuiti, per Chimica e le materie con le molecole: s
 Un editor con la console al centro del Tutor AI, per Programmazione, Calcolo numerico e simili. Si attiva allo stesso modo e si accende e spegne dal pannello del Tutor AI.
 
 - **Python** gira nel browser: Python 3.14 con numpy e matplotlib, anche dal telefono e offline. È isolato: gira in una cornice con un'origine a parte, senza la sessione dell'app, e non può leggere né cambiare i tuoi dati né andare su internet (anche `import js` è bloccato).
-- **C e C++** girano sul Mac, compilati con clang. Si avviano solo da questo computer, dopo la spunta «Ho letto le avvertenze».
+- **C e C++** girano sul computer del server, compilati con clang, gcc o MSVC. Si avviano solo da questo computer, dopo la spunta «Ho letto le avvertenze» (su Windows anche dopo la conferma in Impostazioni → Laboratorio codice).
 - Se apri un programma dai materiali (o dei file dal tutor) mentre quello in corso ha modifiche non salvate, il laboratorio chiede conferma prima di sostituirlo.
 - Quando il programma chiede un valore, rispondi nella console come nel Terminale. Gli errori sono cliccabili, e «Spiega l'errore» li manda al tutor.
 - I programmi si salvano nella cartella «Programmi» dei materiali e si riaprono da «I miei programmi». Salvare di nuovo manda la versione precedente nel cestino.
+- **Su Windows** C e C++ stanno in un Job Object (memoria, calcolo e un solo processo fanno rispettare a Windows) ma senza isolamento di file e rete: vedi `SECURITY.md`.
 - C e C++ girano in una cartella temporanea, cancellata alla fine, dentro l'isolamento di macOS: niente rete, nessuna lettura dei documenti e nessun altro programma (`system()`, `open`, shell). Alla fine, e con Ferma, si chiudono anche i processi che si sono staccati. Hanno dei limiti: 10 s di calcolo e memoria contando anche i processi figli (l'attesa dell'input non conta), output, 200 MB e 2000 file nella cartella temporanea e un programma alla volta.
 
 Tutto è spiegato nella guida in PDF del laboratorio, `static/docs/guida-laboratorio-codice.pdf`, che si apre dal pannello del tutor. Se cambi la sorgente HTML che sta accanto, rigenera il PDF con `python3 strumenti/crea-guida-codice.py`. Lo script usa una cartella dati temporanea e non tocca `data/`. I dettagli sono nella guida generale.
@@ -167,12 +186,17 @@ ai.py          Claude Code, API Anthropic, Ollama, prompt di assistente e tutor,
 gemini.py      Google Gemini con la chiave API dell'utente: elenco dei modelli, prova della chiave, risposte a pezzi, errori
                (PDF e immagini interi: ai.pezzi_gemini e ai.file_gemini)
 modelli_locali.py  Ollama: modelli installati, capacità (vision, thinking), nomi leggibili, contesto (num_ctx) per modello e RAM
-pdftesto.py    testo dei PDF per i modelli locali (PDFKit via osascript e strumenti/pdf-testo.js), pagine e scansioni
+pdftesto.py    testo dei PDF per i modelli locali (PDFKit via osascript su macOS; pypdf su Windows e Linux e come riserva), pagine e scansioni
+piattaforma.py differenze tra macOS, Windows e Linux: nome del dispositivo, console UTF-8, sottoprocessi senza finestra, RAM
+winjob.py      Windows: Job Object (ctypes) per i programmi C e C++ e spiegazione dei loro codici d'errore
+requirements.txt  le librerie Python (anthropic, certifi, pypdf)
+avvia.bat, avvio-automatico-attiva.bat, avvio-automatico-disattiva.bat  l'avvio su Windows (con strumenti/prepara-windows.bat)
 pdf.py         dispense in PDF (le stampa Chrome senza interfaccia)
 coderun.py     Laboratorio codice: compilatori, esecuzione di C e C++ con limiti e isolamento, input di Python
 static/        interfaccia (HTML, CSS, JavaScript; KaTeX, Plotly, Three.js, CodeMirror e Pyodide copiati in static/vendor)
 static/js/fisica/  Laboratorio fisica: catalogo delle scene, unità, controllo del blocco, motore numerico, scene, disegni 2D e 3D
 static/docs/   guide in PDF del Laboratorio codice, della Memoria e di Google Gemini (con le sorgenti HTML)
 static/img/    stanze illustrate dei palazzi della memoria (SVG)
-strumenti/     crea-guida-codice.py, crea-guida-memoria.py e crea-guida-gemini.py, che rigenerano le guide in PDF
+strumenti/     crea-guida-*.py (rigenerano le guide in PDF), avvio.py (porta, apri, prepara le librerie), prova-tutto.command/.bat
+.github/workflows/prove.yml  le prove automatiche a ogni push, su Windows e su Mac (GitHub Actions)
 ```

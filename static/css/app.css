@@ -2269,6 +2269,8 @@ figure.mol-err{padding:12px;border-radius:14px;background:color-mix(in srgb,var(
 .code-cpp .lab-ck{padding:4px 0}
 .code-info{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:11.5px;color:var(--ink-3)}
 .code-stato.ok{color:var(--good)}
+.code-winb{font-size:11px;font-weight:600;color:var(--ink-2);background:var(--chip);border-radius:8px;padding:2px 7px;margin-left:6px;white-space:nowrap}
+.code-winb.riga{display:block;white-space:normal;font-weight:500;line-height:1.45;padding:7px 10px;margin:0 0 4px;border-radius:10px;margin-left:0}
 .code-stato.ko{color:var(--bad)}
 .code-stato a,.code-avv a{color:inherit;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px}
 .code-stato .linkish{font-size:inherit}

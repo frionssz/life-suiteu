@@ -97,11 +97,15 @@ def stdin_wait(run_id):
 # Il programma viene compilato ed eseguito in una cartella temporanea nuova (cancellata alla fine), con un ambiente ripulito,
 # i limiti del sistema (tempo di CPU, file scritti, processi, memoria dove si può) e, su macOS, dentro sandbox-exec: niente
 # rete, scrittura solo nella sua cartella, nessuna lettura della cartella utente (Documenti, Scrivania, data/ della Life
-# Suite). L'output arriva alla pagina mentre il programma gira (server.py lo manda in streaming) e quello che scrivi nella
+# Suite). Su Windows il programma sta in un Job Object (winjob.py): tetto di memoria, un solo processo, chiusura di tutto
+# insieme; ma NIENTE isolamento di file e rete (vedi SECURITY.md), per questo si accende a parte (Impostazioni). L'output arriva alla pagina mentre il programma gira (server.py lo manda in streaming) e quello che scrivi nella
 # console arriva al suo stdin. Il limite di CPU non scatta mentre il programma aspetta l'input: fermo su read() non consuma
 # CPU. Per l'attesa c'è un tempo a parte, misurato da quando il programma smette di calcolare e di scrivere.
 # Un'esecuzione alla volta. Le rotte che chiamano tutto questo rispondono solo da questo computer (server.py, code_api).
 import codecs, ctypes, glob, os, platform, secrets, shutil, signal, subprocess, sys, tempfile
+
+import piattaforma
+import winjob
 
 IS_MAC, IS_WIN, IS_LINUX = sys.platform == "darwin", os.name == "nt", sys.platform.startswith("linux")
 LIMITI = {"cpu_s": 10, "input_min": 10, "out_mb": 2, "mem_mb": 512}
@@ -228,7 +232,10 @@ def _ambiente(tmp, extra=None):
             if os.environ.get(k):
                 env[k] = os.environ[k]
         env["PATH"] = os.environ.get("PATH", "")
+        extra = {k.upper(): v for k, v in (extra or {}).items()}
     env.update(extra or {})
+    if IS_WIN:
+        env = {k.upper(): v for k, v in env.items()}
     return env
 
 
@@ -266,12 +273,9 @@ def misura(pid, handle=None):
                 st = f.read().rsplit(")", 1)[1].split()
             tick = os.sysconf("SC_CLK_TCK")
             return (int(st[11]) + int(st[12])) / tick, int(st[21]) * os.sysconf("SC_PAGE_SIZE")
-        if IS_WIN and handle:
-            k = ctypes.windll.kernel32
-            t = [ctypes.c_ulonglong() for _ in range(4)]
-            if not k.GetProcessTimes(int(handle), *[ctypes.byref(x) for x in t]):
-                return None
-            return (t[2].value + t[3].value) / 1e7, 0
+        if IS_WIN and handle is not None:       # handle = il Job Object: CPU di tutto il contenitore e memoria impegnata
+            m = handle.misure()
+            return (m[0], m[1]) if m else None
     except (OSError, ValueError, IndexError):
         return None
     return None
@@ -360,7 +364,11 @@ def _uccidi(p, tmp=None):
     if p is None:
         return
     if IS_WIN:
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+        job = getattr(p, "_ls_job", None)
+        if job is not None and job.h:
+            job.uccidi()                     # il programma e tutti i suoi processi, in un colpo solo
+        else:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
         return
     figli = _discendenti(p.pid) + _della_corsa(tmp)
     for f in (lambda: os.killpg(p.pid, signal.SIGKILL), *[lambda c=c: os.kill(c, signal.SIGKILL) for c in figli]):
@@ -390,7 +398,7 @@ _ril_lock = threading.Lock()
 
 def _run(cmd, timeout=20, **kw):
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, **kw)
+        return subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout, stdin=subprocess.DEVNULL, **kw)
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -422,35 +430,97 @@ def _candidati():
             if shutil.which(a) and shutil.which(b):
                 out.append((t, shutil.which(a), shutil.which(b), {}))
     elif IS_WIN:
-        for a, b, t in (("clang", "clang++", "clang"), ("gcc", "g++", "gcc")):
-            if shutil.which(a) and shutil.which(b):
-                out.append((t, shutil.which(a), shutil.which(b), {}))
-        if shutil.which("cl"):
-            out.append(("msvc", shutil.which("cl"), shutil.which("cl"), {}))
-        else:
-            env = _vcvars()
-            if env:
-                cl = shutil.which("cl", path=env.get("PATH") or env.get("Path"))
-                if cl:
-                    out.append(("msvc", cl, cl, env))
+        out += _candidati_windows()
+    return out
+
+
+def _anteponi(cartella):
+    """Windows: l'ambiente con la cartella del compilatore in testa al PATH. GCC e LLVM di MinGW cercano lì le loro DLL e
+    i programmi di servizio (cc1, as, ld): senza, «gcc.exe» da solo spesso non parte."""
+    return {"PATH": cartella + os.pathsep + os.environ.get("PATH", "")}
+
+
+def _cartelle_compilatori_windows():
+    """Dove cercare MinGW-w64, LLVM e simili, oltre al PATH: i posti dove li mettono gli installer più comuni (MSYS2,
+    w64devkit, WinLibs, LLVM, Scoop, Chocolatey, WinGet, Dev-C++, Code::Blocks)."""
+    sd = (os.environ.get("SystemDrive") or "C:") + os.sep
+    casa = os.path.expanduser("~")
+    progdata = os.environ.get("ProgramData") or os.path.join(sd, "ProgramData")
+    loc = os.environ.get("LocalAppData") or ""
+    cart = []
+    for r in (sd + "msys64", os.path.join(casa, "msys64")):
+        cart += [os.path.join(r, s_, "bin") for s_ in ("ucrt64", "clang64", "mingw64")]
+    cart += [os.path.join(sd, d, "bin") for d in ("mingw64", "mingw32", "MinGW", "w64devkit", "TDM-GCC-64", "llvm-mingw", "winlibs")]
+    cart += [os.path.join(sd, d, "mingw64", "bin") for d in ("winlibs", "mingw")]
+    cart += [os.path.join(casa, d, "bin") for d in ("w64devkit", "mingw64", "llvm-mingw")]
+    cart += [os.path.join(casa, "scoop", "shims"), os.path.join(casa, "scoop", "apps", "mingw", "current", "bin"),
+             os.path.join(casa, "scoop", "apps", "w64devkit", "current", "bin"),
+             os.path.join(casa, "scoop", "apps", "llvm", "current", "bin"),
+             os.path.join(progdata, "chocolatey", "bin"), os.path.join(progdata, "mingw64", "mingw64", "bin")]
+    for pf in piattaforma.cartelle_programmi():
+        cart += [os.path.join(pf, "LLVM", "bin"), os.path.join(pf, "Dev-Cpp", "MinGW64", "bin"),
+                 os.path.join(pf, "CodeBlocks", "MinGW", "bin")]
+        cart += sorted(glob.glob(os.path.join(pf, "mingw-w64", "*", "mingw64", "bin")), reverse=True)
+    if loc:
+        cart.append(os.path.join(loc, "Microsoft", "WinGet", "Links"))
+        pacchetti = os.path.join(loc, "Microsoft", "WinGet", "Packages")
+        for pat in ("*/mingw64/bin", "*/ucrt64/bin", "*/bin", "*/*/bin"):
+            cart += sorted(glob.glob(os.path.join(pacchetti, pat)))
+    visti, out = set(), []
+    for c in cart:
+        k = os.path.normcase(os.path.normpath(c))
+        if k not in visti:
+            visti.add(k)
+            out.append(c)
+    return out
+
+
+def _candidati_windows():
+    """Windows, in ordine: GCC e clang già nel PATH, poi quelli nei posti usuali (MinGW), poi Visual Studio (MSVC)."""
+    out, visti = [], set()
+
+    def aggiungi(tipo, cc, cxx, env):
+        k = os.path.normcase(os.path.normpath(cc))
+        if k not in visti:
+            visti.add(k)
+            out.append((tipo, cc, cxx, env))
+    cartelle = [None] + _cartelle_compilatori_windows()
+    for tipo, a, b in (("gcc", "gcc", "g++"), ("clang", "clang", "clang++")):
+        for c in cartelle:
+            pa = shutil.which(a, path=c) if c else shutil.which(a)
+            pb = shutil.which(b, path=c) if c else shutil.which(b)
+            if pa and pb:
+                aggiungi(tipo, pa, pb, _anteponi(os.path.dirname(pa)))
+    cl = shutil.which("cl")
+    if cl:
+        aggiungi("msvc", cl, cl, {})
+    else:
+        env = _vcvars()
+        if env:
+            cl = shutil.which("cl", path=env.get("PATH") or env.get("Path"))
+            if cl:
+                aggiungi("msvc", cl, cl, env)
     return out
 
 
 def _vcvars():
     """Windows: l'ambiente di Visual Studio Build Tools (vswhere + vcvars64.bat), se installati."""
-    vsw = os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe")
+    vsw = os.path.join(os.environ.get("ProgramFiles(x86)") or os.environ.get("ProgramFiles") or "C:\\Program Files (x86)",
+                       "Microsoft Visual Studio", "Installer", "vswhere.exe")
     if not os.path.isfile(vsw):
         return None
-    r = _run([vsw, "-latest", "-products", "*", "-property", "installationPath"], 20)
+    r = _run([vsw, "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+              "-property", "installationPath"], 20)
     if not r or not r.stdout.strip():
         return None
-    bat = os.path.join(r.stdout.strip().splitlines()[0], r"VC\Auxiliary\Build\vcvars64.bat")
+    bat = os.path.join(r.stdout.strip().splitlines()[0], "VC", "Auxiliary", "Build", "vcvars64.bat")
     if not os.path.isfile(bat):
         return None
-    r = _run(["cmd", "/c", f'"{bat}" >nul && set'], 60)
+    # una sola stringa, che cmd legge com'è (con una lista Python metterebbe i \" che cmd non capisce)
+    r = _run(f'cmd /s /c ""{bat}" >nul && set"', 60)
     if not r or r.returncode != 0:
         return None
-    return dict(l.split("=", 1) for l in r.stdout.splitlines() if "=" in l)
+    return {k.upper(): v for k, v in (l.split("=", 1) for l in r.stdout.splitlines() if "=" in l)}
 
 
 def _versione(tipo, cc, env):
@@ -475,8 +545,9 @@ def _comando(tipo, cc, lang, std, studio, sorgenti, exe):
         return [cc, "/nologo", f"/std:{s}", "/W4", "/EHsc", "/utf-8", *(["/Zi", "/fsanitize=address"] if studio else []),
                 *sorgenti, f"/Fe:{exe}"]
     return [cc, f"-std={std}", "-Wall", "-Wextra", "-g", "-fdiagnostics-color=never",
-            *(["-fsanitize=address,undefined", "-fno-omit-frame-pointer"] if studio else []), *sorgenti, "-o", exe,
-            *(["-lm"] if lang == "c" else [])]
+            *(["-fsanitize=address,undefined", "-fno-omit-frame-pointer"] if studio else []),
+            *(["-static"] if IS_WIN and tipo == "gcc" else []),    # MinGW: le sue DLL stanno dentro il programma
+            *sorgenti, "-o", exe, *(["-lm"] if lang == "c" else [])]
 
 
 def _prova(tipo, cc, env, lang, studio=False):
@@ -502,7 +573,7 @@ def rileva(forza=False):
     with _ril_lock:
         if not forza and _ril["v"] is not None and time.time() - _ril["t"] < 600:
             return _ril["v"]
-        out = {"c": None, "cpp": None, "sandbox": sandbox_ok(), "os": platform.system()}
+        out = {"c": None, "cpp": None, "sandbox": sandbox_ok(), "job": IS_WIN, "os": platform.system()}
         for tipo, cc, cxx, env in _candidati():
             for lang, exe in (("c", cc), ("cpp", cxx)):
                 if out[lang] is None and _prova(tipo, exe, env, lang):
@@ -520,7 +591,7 @@ def stato(forza=False, attendi=True):
         return None
     v = rileva(forza)
     pub = lambda x: {"nome": x["nome"], "sanitizer": x["sanitizer"], "tipo": x["tipo"]} if x else None
-    return {"c": pub(v["c"]), "cpp": pub(v["cpp"]), "sandbox": v["sandbox"], "os": v["os"]}
+    return {"c": pub(v["c"]), "cpp": pub(v["cpp"]), "sandbox": v["sandbox"], "job": v.get("job", False), "os": v["os"]}
 
 
 def rileva_in_sottofondo(porta):
@@ -541,6 +612,7 @@ class _Corsa:
     def __init__(self):
         self.id = secrets.token_urlsafe(12)
         self.proc = None
+        self.job = None      # Windows: il Job Object del programma (winjob.py)
         self.tmp = None
         self.fermato = False
         self.ping = time.monotonic()   # l'ultimo segno di vita della pagina (ogni 5 s mentre il programma gira)
@@ -585,6 +657,8 @@ def valida(b):
         nome, testo = str((f or {}).get("name") or ""), (f or {}).get("text")
         if not NOME.fullmatch(nome) or not nome.lower().endswith(EXT[lang]) or nome.startswith("__ls_") or not isinstance(testo, str):
             raise Errore(f"Nome di file non valido: «{nome[:60]}»")
+        if IS_WIN and RISERVATI_WIN.fullmatch(nome):
+            raise Errore(f"«{nome}» è un nome riservato di Windows (come con, nul, aux, com1…): scegline un altro")
         if nome.lower() in visti:
             raise Errore(f"File ripetuto: «{nome}»")
         visti.add(nome.lower())
@@ -595,6 +669,60 @@ def valida(b):
     if not any(n.lower().endswith(SORGENTI[lang]) for n, _ in out):
         raise Errore("Manca un file da compilare (" + " o ".join(SORGENTI[lang]) + ")")
     return {"lang": lang, "std": std, "studio": bool(b.get("studio")), "files": out}
+
+
+RISERVATI_WIN = re.compile(r"(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?")
+
+
+def _riga_msvc(riga):
+    """«main.c(12,5): error C2065: 'x': identificatore non dichiarato» → «main.c:12:5: error: C2065: 'x'…» (come GCC)."""
+    m = re.match(r"^(\s*)(.+?)\((\d+)(?:,(\d+))?\)\s*:\s*(fatal error|error|warning)\s+(\w+)\s*:\s*(.*)$", riga)
+    if not m:
+        return riga
+    sp, f, l, c, tipo, cod, msg = m.groups()
+    return f"{sp}{f}:{l}:{c or 1}: {'error' if 'error' in tipo else 'warning'}: {cod}: {msg}"
+
+
+class _RigheMsvc:
+    """Converte l'output di cl riga per riga (una riga può arrivare a metà: il resto si tiene per il pezzo dopo)."""
+
+    def __init__(self):
+        self.resto = ""
+
+    def __call__(self, testo, fine=False):
+        testo = self.resto + testo
+        righe = testo.split("\n")
+        self.resto = "" if fine else righe.pop()
+        return "\n".join(_riga_msvc(r) for r in righe) + ("\n" if righe and not fine else "")
+
+
+def _popen(cmd, job=None, **kw):
+    """Popen. Su Windows, con un Job Object, il programma parte sospeso, entra nel Job e solo allora riparte: non fa in
+    tempo a creare processi che ne restino fuori."""
+    if not (IS_WIN and job):
+        return subprocess.Popen(cmd, **kw)
+    p = subprocess.Popen(cmd, creationflags=kw.pop("creationflags", 0) | winjob.CREATE_SUSPENDED | piattaforma.CREATE_NO_WINDOW, **kw)
+    p._ls_job = job
+    try:
+        job.assegna(p)
+        job.riprendi(p)
+    except BaseException:
+        try:
+            p.kill()
+        except OSError:
+            pass
+        raise
+    return p
+
+
+def _togli_cartella(tmp):
+    """Cancella la cartella della corsa. Su Windows un file resta occupato ancora un attimo dopo la chiusura del programma
+    (e l'antivirus lo controlla): si riprova per qualche secondo."""
+    for _ in range(10 if IS_WIN else 1):
+        shutil.rmtree(tmp, ignore_errors=True)
+        if not os.path.exists(tmp):
+            return
+        time.sleep(0.5)
 
 
 def _leggi(stream, k, q, letti=None, basta=None):
@@ -658,14 +786,17 @@ def esegui(spec, emit, lim, dati_dir):
         exe = os.path.join(tmp, "programma.exe" if IS_WIN else "programma")
         cmd = _comando(comp["tipo"], comp["cmd"], spec["lang"], spec["std"], spec["studio"], sorgenti + [un_nome], exe)
         vis = [os.path.basename(cmd[0]).replace(".exe", "")] + [a for a in cmd[1:] if a not in (un_nome, "-o", exe, "-fdiagnostics-color=never", "/nologo") and not a.startswith("/Fe:")]
-        emit({"t": "start", "id": c.id, "compilatore": comp["nome"], "cmd": " ".join(vis), "studio": spec["studio"], "sandbox": ril["sandbox"]})
+        emit({"t": "start", "id": c.id, "compilatore": comp["nome"], "cmd": " ".join(vis), "studio": spec["studio"], "sandbox": ril["sandbox"], "job": IS_WIN})
         env = _ambiente(tmp, comp["env"])
 
         # --- compilazione (con tempo massimo: un compilatore bloccato non blocca il laboratorio)
         t0 = time.monotonic()
+        cjob = winjob.Job() if IS_WIN else None      # solo per chiudere insieme compilatore e collegatore, se serve
+        c.job = cjob
+        msvc = _RigheMsvc() if comp["tipo"] == "msvc" else (lambda t, fine=False: t)
         with c.lock:
-            c.proc = p = subprocess.Popen(_avvolto(cmd, tmp, cpu=60), cwd=tmp, env=env, stdin=subprocess.DEVNULL,
-                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=not IS_WIN)
+            c.proc = p = _popen(_avvolto(cmd, tmp, cpu=60), job=cjob, cwd=tmp, env=env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=not IS_WIN)
         q = queue.Queue(CODA_PEZZI)
         threading.Thread(target=_leggi, args=(p.stdout, "cc", q, None, c.basta), daemon=True).start()
         dec, aperti, ultimo_battito = codecs.getincrementaldecoder("utf-8")("replace"), 1, time.monotonic()
@@ -675,9 +806,14 @@ def esegui(spec, emit, lim, dati_dir):
                 k, b = q.get(timeout=0.25)
                 if b is None:
                     aperti -= 1
+                    resto = msvc("", True)
+                    if resto:
+                        emit({"t": "cc", "s": resto})
                 elif cc_byte <= MAX_CC:
                     cc_byte += len(b)
-                    emit({"t": "cc", "s": dec.decode(b).replace(tmp + os.sep, "")})
+                    testo = msvc(dec.decode(b).replace(tmp + os.sep, ""))
+                    if testo:
+                        emit({"t": "cc", "s": testo})
                     if cc_byte > MAX_CC:
                         emit({"t": "cc", "s": "\n(… i messaggi del compilatore continuano: mostrato solo il primo MB)\n"})
             except queue.Empty:
@@ -691,6 +827,9 @@ def esegui(spec, emit, lim, dati_dir):
                 emit({"t": "exit", "motivo": "fermato" if c.fermato else "compilazione-lenta"})
                 return
         rc = p.wait()
+        if cjob:
+            cjob.chiudi()      # chiude anche quello che il compilatore si è lasciato dietro (es. mspdbsrv di Visual Studio)
+            c.job = None
         emit({"t": "ccfatto", "ok": rc == 0, "ms": round((time.monotonic() - t0) * 1000)})
         if rc != 0 or not os.path.isfile(exe):
             emit({"t": "exit", "motivo": "compilazione", "code": rc})
@@ -699,11 +838,16 @@ def esegui(spec, emit, lim, dati_dir):
         # --- esecuzione
         nproc = (_processi_utente() + 64) if not IS_WIN else 0
         mem_as = lim["mem_mb"] * 1024 * 1024 if IS_LINUX and not spec["studio"] else 0
+        # Windows: tetto alla memoria impegnata (con un po' di margine, così la pagina può dire «troppa memoria» prima che
+        # malloc fallisca; in modalità studio, con i controlli della memoria, nessun tetto duro), un solo processo, CPU
+        rjob = winjob.Job(memoria_mb=0 if spec["studio"] else lim["mem_mb"] + 16, processi=1, cpu_s=lim["cpu_s"] + 2,
+                          interfaccia=True) if IS_WIN else None
+        c.job = rjob
         with c.lock:
-            c.proc = p = subprocess.Popen(_avvolto([exe], tmp, cpu=lim["cpu_s"], nproc=nproc, mem=mem_as, prog=exe), cwd=tmp,
-                                          env=env,
-                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                          start_new_session=not IS_WIN)
+            c.proc = p = _popen(_avvolto([exe], tmp, cpu=lim["cpu_s"], nproc=nproc, mem=mem_as, prog=exe), job=rjob, cwd=tmp,
+                                env=env,
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                start_new_session=not IS_WIN)
         emit({"t": "run"})
         q, letti = queue.Queue(CODA_PEZZI), [0]
         for s_, k in ((p.stdout, "out"), (p.stderr, "err")):
@@ -715,6 +859,8 @@ def esegui(spec, emit, lim, dati_dir):
         # sistema, ma insieme non devono superarlo). L'elenco dei processi e la cartella si ricontrollano ogni secondo
         altri, cpu_altri, rss_altri, ultimo_giro = [], {}, 0, 0.0
         attesa_s, out_max, mem_max = lim["input_min"] * 60, lim["out_mb"] * 1024 * 1024, lim["mem_mb"] * 1024 * 1024
+        if IS_WIN and spec["studio"]:
+            mem_max = 0       # AddressSanitizer impegna molta memoria per i suoi controlli: la si misura solo senza
         while True:
             try:
                 k, b = q.get(timeout=0.25)
@@ -740,18 +886,19 @@ def esegui(spec, emit, lim, dati_dir):
                         finito, ru = os.waitstatus_to_exitcode(st), r
                         p.returncode = finito
             if finito is None:
-                if not IS_WIN and now - ultimo_giro > 1:
+                if now - ultimo_giro > 1:
                     ultimo_giro = now
-                    altri = [x for x in set(_discendenti(p.pid) + _della_corsa(c.tmp)) if x != p.pid]
-                    rss_altri = 0
-                    for x in altri:
-                        mx = misura(x)
-                        if mx:
-                            cpu_altri[x] = max(cpu_altri.get(x, 0.0), mx[0])
-                            rss_altri += mx[1]
+                    if not IS_WIN:
+                        altri = [x for x in set(_discendenti(p.pid) + _della_corsa(c.tmp)) if x != p.pid]
+                        rss_altri = 0
+                        for x in altri:
+                            mx = misura(x)
+                            if mx:
+                                cpu_altri[x] = max(cpu_altri.get(x, 0.0), mx[0])
+                                rss_altri += mx[1]
                     if _cartella_troppo_piena(c.tmp):
                         motivo = "disco"
-                m = misura(p.pid, getattr(p, "_handle", None))
+                m = misura(p.pid, rjob)
                 if m:
                     tot = m[0] + sum(cpu_altri.values())
                     if tot > cpu + 0.005:
@@ -792,12 +939,21 @@ def esegui(spec, emit, lim, dati_dir):
                 break
         if ru is not None:
             cpu = max(cpu, ru.ru_utime + ru.ru_stime + sum(cpu_altri.values()))
+        win = None
+        if rjob:
+            m = rjob.misure()
+            if m:
+                cpu = max(cpu, m[0])
+                # finito con un errore dopo aver toccato il tetto di memoria: malloc non ne ha più data
+                if not motivo and finito and mem_max and m[1] > mem_max:
+                    motivo = "memoria"
+            win = winjob.spiega_uscita(finito)
         _uccidi(p, c.tmp)   # i processi figli rimasti in giro
         sig = -finito if finito is not None and finito < 0 else 0
         if not motivo and sig in (getattr(signal, "SIGXCPU", 24),):
             motivo = "cpu"
         emit({"t": "exit", "code": finito, "signal": sig, "segnale": signal.Signals(sig).name if sig else None,
-              "motivo": motivo, "cpu": round(cpu, 3), "ms": round((time.monotonic() - t0) * 1000), "lim": lim})
+              "motivo": motivo, "cpu": round(cpu, 3), "ms": round((time.monotonic() - t0) * 1000), "lim": lim, **(win or {})})
     finally:
         c.basta.set()
         with c.lock:
@@ -809,9 +965,12 @@ def esegui(spec, emit, lim, dati_dir):
                 p.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 pass
+        if c.job is not None:
+            c.job.chiudi()      # Windows: chiude tutto quello che è ancora nel Job
+            c.job = None
         _corse.pop(c.id, None)
         if tmp:
-            shutil.rmtree(tmp, ignore_errors=True)
+            _togli_cartella(tmp)
         _una.release()
 
 
@@ -820,6 +979,8 @@ def chiudi_tutto():
     for c in list(_corse.values()):
         c.fermato = True
         _uccidi(c.proc, c.tmp)
+        if c.job is not None:
+            c.job.chiudi()
         if c.tmp:
             shutil.rmtree(c.tmp, ignore_errors=True)
 

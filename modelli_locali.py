@@ -93,6 +93,11 @@ CARATTERI_PER_TOKEN = 3          # stima prudente (l'italiano è circa 3,5-4; fo
 
 
 def ram_gb():
+    import piattaforma
+    if piattaforma.IS_WIN:
+        r = piattaforma.ram_gb()
+        if r:
+            return r
     try:
         return int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=2).stdout) / 2**30
     except (OSError, ValueError, subprocess.SubprocessError):

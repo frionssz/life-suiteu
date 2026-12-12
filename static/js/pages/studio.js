@@ -1,5 +1,5 @@
 // ============ STUDIO AI: riquadri degli esami e pagina di ogni esame ============
-import { S, api, db, changed, courseColor, saveSettings } from '../store.js';
+import { S, api, db, changed, courseColor, saveSettings, dispositivo } from '../store.js';
 import { $, $$, esc, safeUrl, I, toast, modal, fmtShort, daysUntil, debounce, fmtSize, parse, GIORNI, MESI, today, mathText, katexReady } from '../util.js';
 import { courseForm, eventForm } from '../forms.js';
 import { createChat, modelSelectHTML, taskOptionsHTML, loadModels, overrideOf } from '../ai.js';
@@ -192,7 +192,7 @@ function materialsTab(c) {
     ${molOf(c) ? molShelfHTML(c) : ''}
     <div class="row"><span class="muted" style="font-size:12px">Collega i nuovi file a:</span><select class="in" id="uptopic" style="width:auto;max-width:min(340px,100%)">${topicOpts(c.id, st.uploadTopic)}</select>
       <span style="flex:1"></span><button class="btn ghost sm" data-newfolder>${I.folderPlus} Nuova cartella</button><button class="btn ghost sm" data-pickdir>${I.folder} Carica una cartella</button></div>
-    <div class="drop" id="drop" data-drop-folder="">${I.upload.replace('<svg', '<svg width="28" height="28"')}<div style="margin-top:6px"><b>Trascina qui file o cartelle</b> oppure clicca per sceglierli</div><div class="muted" style="font-size:12px">Le cartelle vengono ricreate uguali (es. Esercizi, Esami, Teoria) · tutto resta salvato sul tuo Mac</div><input type="file" id="fileinp" multiple hidden><input type="file" id="dirinp" webkitdirectory multiple hidden></div>
+    <div class="drop" id="drop" data-drop-folder="">${I.upload.replace('<svg', '<svg width="28" height="28"')}<div style="margin-top:6px"><b>Trascina qui file o cartelle</b> oppure clicca per sceglierli</div><div class="muted" style="font-size:12px">Le cartelle vengono ricreate uguali (es. Esercizi, Esami, Teoria) · tutto resta salvato sul tuo ${dispositivo()}</div><input type="file" id="fileinp" multiple hidden><input type="file" id="dirinp" webkitdirectory multiple hidden></div>
     <div class="list mat-tree" data-drop-folder="">${nodeRows(c, tree(c.id, mats)) || '<div class="empty">Nessun materiale caricato.</div>'}</div>`;
 }
 
@@ -308,7 +308,7 @@ function tutorTab(c) {
       </div>
       <h4 style="margin-top:8px">Materiali da usare</h4>
       ${mats.length ? `<div class="mat-pick${pickCount(c, mats) > 3 ? ' many' : ''}">${pickRows(tree(c.id, mats), 0)}</div>
-        <div class="note" style="font-size:11.5px;padding:10px 12px">Tocca un nome per leggerlo qui accanto, la spunta lo fa leggere anche al tutor. ${prov === 'ollama' ? 'Con un modello locale arrivano i file di testo e il testo dei PDF, con il numero di pagina (non le scansioni).' : prov === 'anthropic' ? 'PDF, immagini e testi vengono inviati all\'API insieme alla domanda.' : 'Claude Code li legge direttamente dal tuo Mac.'}</div>`
+        <div class="note" style="font-size:11.5px;padding:10px 12px">Tocca un nome per leggerlo qui accanto, la spunta lo fa leggere anche al tutor. ${prov === 'ollama' ? 'Con un modello locale arrivano i file di testo e il testo dei PDF, con il numero di pagina (non le scansioni).' : prov === 'anthropic' ? 'PDF, immagini e testi vengono inviati all\'API insieme alla domanda.' : 'Claude Code li legge direttamente dal tuo ' + dispositivo() + '.'}</div>`
       : '<div class="note" style="font-size:11.5px">Carica PDF o appunti nella scheda Materiali per farli leggere al tutor.</div>'}
       <h4 style="margin-top:8px">Creati dal tutor${made.length ? ` <small>${made.length}</small>` : ''}</h4>
       ${made.length ? `<div class="mat-pick made-list${made.length > 3 ? ' many' : ''}">${made.map(madeRow).join('')}</div>`

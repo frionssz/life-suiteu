@@ -60,14 +60,14 @@ Si attivano per il singolo esame (Modifica esame → Funzioni dell'esame) e comp
 | **Circuiti** | Il tutor scrive l'elenco dei componenti; la pagina disegna lo schema, calcola tensioni e correnti in continua e mostra la scheda in 3D |
 | **Molecole** | Il tutor scrive atomi e legami; la pagina controlla la struttura e la disegna (Lewis, scheletro, risonanza), con il modello 3D, la scheda con massa molare e forma VSEPR, una libreria di composti e la tavola periodica |
 | **Fisica** | Fisica 1 e 2: il tutor sceglie una scena e ne imposta i parametri; la pagina simula e calcola (piano inclinato, proiettile, oscillazioni, urti, gravitazione, cariche e linee di campo, Gauss, condensatori, campi magnetici, forza di Lorentz, induzione), con diagramma delle forze, grafici, vista 2D e 3D e cursori per cambiare i valori |
-| **Codice** | Editor (CodeMirror 6) e console con l'input interattivo. **Python** gira nel browser (Pyodide, con numpy e matplotlib); **C e C++** girano sul computer del server, compilati con clang, gcc o MSVC. La guida in PDF è in [`static/docs/`](static/docs/guida-laboratorio-codice.pdf) |
+| **Codice** | Editor (CodeMirror 6) e console con l'input interattivo. **Python** gira nel browser (Pyodide, con numpy e matplotlib); **C e C++** girano sul computer del server, compilati con clang, gcc o MSVC (su Windows MinGW-w64, LLVM o Visual Studio, cercati da soli). La guida in PDF è in [`static/docs/`](static/docs/guida-laboratorio-codice.pdf) |
 
-Per C e C++ il server accetta l'esecuzione solo dal computer stesso e dalla pagina della Life SuiteU, e solo dopo la spunta «Ho letto le avvertenze». Ogni programma gira in una cartella temporanea, con limiti di tempo di calcolo, attesa dell'input, output, memoria e un programma alla volta. Su macOS gira anche dentro `sandbox-exec`: niente rete, scrittura solo nella sua cartella, nessuna lettura della cartella utente. Su Linux e Windows valgono solo i limiti, e quei percorsi non sono ancora stati provati.
+Per C e C++ il server accetta l'esecuzione solo dal computer stesso e dalla pagina della Life SuiteU, e solo dopo la spunta «Ho letto le avvertenze». Ogni programma gira in una cartella temporanea, con limiti di tempo di calcolo, attesa dell'input, output, memoria e un programma alla volta. Su macOS gira anche dentro `sandbox-exec`: niente rete, scrittura solo nella sua cartella, nessuna lettura della cartella utente. Su Windows ogni programma sta in un Job Object (tetto alla memoria, un solo processo, tempo di calcolo, chiusura di tutto insieme) ma **senza isolamento di file e rete**: per questo C e C++ restano spenti finché non li confermi una volta in Impostazioni → Laboratorio codice. Su Linux valgono solo i limiti. I percorsi Windows e Linux non sono ancora stati provati a lungo su macchine vere.
 
 ## Requisiti
 
 - **Python 3.10 o superiore**
-- **macOS** consigliato: gli script `.command` e l'avvio automatico sono pensati per Mac. Il server funziona anche su Linux e Windows avviandolo a mano
+- **macOS** o **Windows 10/11**, con doppio clic (`avvia.command` o `avvia.bat`) e avvio automatico. Su Linux il server funziona avviandolo a mano
 - **Google Chrome** (o Edge, Brave, Chromium) per l'export in PDF
 - Per C e C++ nel Laboratorio codice, un compilatore: su macOS i Command Line Tools (`xcode-select --install`), su Linux gcc o clang, su Windows Visual Studio Build Tools, LLVM o MinGW-w64. Python non richiede niente
 - Per l'AI, almeno uno tra:
@@ -75,7 +75,7 @@ Per C e C++ il server accetta l'esecuzione solo dal computer stesso e dalla pagi
   - una **API key Anthropic** (a consumo)
   - **Ollama** con un modello scaricato (gratis, offline), es. `ollama pull qwen3.5:9b`
   - una **chiave API di Gemini**, gratuita da [Google AI Studio](https://aistudio.google.com/apikey) (non serve, e non si usa, l'abbonamento Google)
-- Il testo dei PDF per i modelli locali si estrae con PDFKit, già presente in macOS: su Linux e Windows i modelli locali non leggono i PDF (Claude e Gemini sì)
+- Il testo dei PDF per i modelli locali si estrae con PDFKit (già presente in macOS) o, su Windows e Linux, con `pypdf` (in `requirements.txt`, lo installa l'avvio); i PDF protetti da password non si leggono
 
 ## Avvio
 
@@ -92,6 +92,15 @@ cd life-suiteu
 2. Si apre il browser su `http://localhost:8790`
 
 Per tenerla sempre accesa: doppio clic su `avvio-automatico-attiva.command` (per toglierla, `avvio-automatico-disattiva.command`).
+
+### Su Windows
+
+1. Dopo il download dello ZIP: tasto destro → **Estrai tutto** (non avviare dallo ZIP aperto)
+2. Doppio clic su `avvia.bat`. La prima volta crea l'ambiente Python e installa le dipendenze. Se Python 3.10 o più manca, lo script lo dice e apre la pagina di download (spunta «Add python.exe to PATH»)
+3. Se compare «Windows ha protetto il PC»: **Ulteriori informazioni** → **Esegui comunque**
+4. Si apre il browser su `http://localhost:8790`; la finestra nera resta aperta finché la Life SuiteU gira
+
+Per tenerla sempre accesa: doppio clic su `avvio-automatico-attiva.bat` (per toglierla, `avvio-automatico-disattiva.bat`). Non serve essere amministratore. C e C++ nel Laboratorio codice vanno accesi una volta in Impostazioni → Laboratorio codice, leggendo l'avvertenza.
 
 ### A mano (qualsiasi sistema)
 
@@ -124,14 +133,14 @@ Le chiavi (API Anthropic, Gemini, servizio di borsa) restano solo nel database s
 
 - Il server ascolta solo sul computer; dalla rete di casa si entra solo con il PIN, e le richieste che arrivano da altri siti aperti nel browser vengono rifiutate.
 - Il Python del Laboratorio codice gira in una sandbox separata (iframe isolato): un programma non può usare la sessione dell'app né chiamare le sue API.
-- C e C++ girano con limiti di tempo, memoria, output e disco, e su macOS dentro `sandbox-exec`.
+- C e C++ girano con limiti di tempo, memoria, output e disco; su macOS dentro `sandbox-exec`, su Windows in un Job Object senza isolamento di file e rete (per questo sono spenti finché non li accendi tu).
 - Le chiavi restano solo sul computer. Con l'accesso dalla rete il PIN viaggia su http: usalo solo sul Wi‑Fi di casa.
 
 Cosa protegge e cosa no, e come segnalare un problema: [`SECURITY.md`](SECURITY.md).
 
 ## Prove automatiche
 
-`strumenti/prova-tutto.command` (doppio clic, oppure da Terminale) lancia tutte le prove in `tests/` su una copia con dati finti (porta 8799, cartella temporanea): non tocca i dati veri e non usa l'AI vera (al posto di Claude Code, Ollama e Gemini ci sono dei finti che imitano risposte ed errori). Con `--veloce` salta le prove dell'interfaccia in Chrome. Gli esiti dei due controlli completi del codice sono in `tests/RAPPORTO.md` e `tests/RAPPORTO-2.md` (tutti i punti corretti, tranne pochi lasciati con il motivo); i controlli da fare a mano in `tests/CONTROLLI-A-MANO.md`.
+`strumenti/prova-tutto.command` (Mac) o `strumenti\prova-tutto.bat` (Windows: i gruppi che ci girano) (doppio clic, oppure da Terminale) lancia tutte le prove in `tests/` su una copia con dati finti (porta 8799, cartella temporanea): non tocca i dati veri e non usa l'AI vera (al posto di Claude Code, Ollama e Gemini ci sono dei finti che imitano risposte ed errori). Con `--veloce` salta le prove dell'interfaccia in Chrome. Gli esiti dei due controlli completi del codice sono in `tests/RAPPORTO.md` e `tests/RAPPORTO-2.md` (tutti i punti corretti, tranne pochi lasciati con il motivo); i controlli da fare a mano in `tests/CONTROLLI-A-MANO.md` e, per Windows, in `tests/PROVA-WINDOWS.md`. Su GitHub le prove girano a ogni push su un Windows e un Mac veri (`.github/workflows/prove.yml`).
 
 ## Struttura
 

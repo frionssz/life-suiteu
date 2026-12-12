@@ -5,7 +5,7 @@
 // mano con i periodi 1G 5G 1M 6M 1A 5A e il valore sotto il dito o il mouse. Sempre l'ora dell'ultimo aggiornamento,
 // «ritardo 15 min» se i dati sono ritardati, «Mercato chiuso», e senza internet gli ultimi dati salvati con l'avviso.
 // I dati si scaricano solo per i widget che si vedono (widgets.js → carica), con calma: 2 minuti a mercato aperto.
-import { S, api, saveSettings } from './store.js';
+import { S, api, saveSettings, dispositivo } from './store.js';
 import { $, $$, esc, I, modal, toast, debounce, confirmBox, MESI } from './util.js';
 import { registra, ridisegna, layout } from './widgets.js';
 
@@ -290,7 +290,7 @@ const riassuntoFonte = () => {
 export const chiaveHTML = ({ aperto = false } = {}) => {
   const ha = conChiave();
   return `<details class="bs-key" ${aperto || senzaFonte() ? 'open' : ''}><summary>Fonte dei dati · ${riassuntoFonte()}</summary>
-    <p class="muted"><b>Twelve Data</b> (twelvedata.com): crea una chiave gratuita e scrivila qui. Piano gratuito: titoli USA, ETF, cambi e cripto (niente Borsa Italiana), 8 richieste al minuto e 800 al giorno. La chiave resta sul Mac, nel database: la pagina non la vede.</p>
+    <p class="muted"><b>Twelve Data</b> (twelvedata.com): crea una chiave gratuita e scrivila qui. Piano gratuito: titoli USA, ETF, cambi e cripto (niente Borsa Italiana), 8 richieste al minuto e 800 al giorno. La chiave resta sul ${dispositivo()}, nel database: la pagina non la vede.</p>
     <div class="row"><input class="in grow" type="password" data-bkey-in placeholder="${ha ? '••••••••• (lascia vuoto per non cambiarla)' : 'Chiave di Twelve Data'}" autocomplete="off">
       <button type="button" class="btn ghost sm" data-bkey-save>Salva chiave</button>${ha ? '<button type="button" class="btn danger sm" data-bkey-del>Togli</button>' : ''}</div>
     <label class="switch bs-yahoo"><span>Usa anche Yahoo Finance <small class="muted">(azioni italiane e indici, senza chiave)</small></span><input type="checkbox" data-byahoo ${conYahoo() ? 'checked' : ''}></label>

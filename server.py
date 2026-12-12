@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Life SuiteU - server locale.
 
-Avvio:  ./avvia.command   (oppure: .venv/bin/python server.py)
+Avvio:  ./avvia.command (Mac) o avvia.bat (Windows)   (oppure: .venv/bin/python server.py)
 Apri:   http://localhost:8790
 """
 import atexit, email.utils, hashlib, hmac, ipaddress, json, math, mimetypes, os, re, secrets, shutil, signal, socket, sqlite3, sys, tempfile, threading, time, traceback, urllib.parse, urllib.request
@@ -17,6 +17,7 @@ import memoria
 import borsa
 import palazzi
 import pdf
+import piattaforma
 
 PORT = int(os.environ.get("PORT", 8790))
 # su quali reti ascolta il server: di base solo su questo Mac (127.0.0.1). Con «Accesso dalla rete» acceso in
@@ -42,6 +43,12 @@ PIN_MAX_RETE = 15     # errori in tutto dagli altri dispositivi (indirizzi diver
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("text/javascript", ".mjs")
 mimetypes.add_type("text/css", ".css")
+# Windows legge i tipi dal registro, dove un programma installato può averli cambiati (.js come testo, .json come altro):
+# i file dell'app hanno sempre il loro tipo
+for _t, _e in (("application/json", ".json"), ("image/svg+xml", ".svg"), ("font/woff2", ".woff2"), ("font/woff", ".woff"),
+               ("application/manifest+json", ".webmanifest"), ("text/html", ".html"), ("application/pdf", ".pdf"),
+               ("image/png", ".png"), ("image/jpeg", ".jpg"), ("image/x-icon", ".ico")):
+    mimetypes.add_type(_t, _e)
 mimetypes.add_type("application/wasm", ".wasm")   # Python nel browser (vendor/pyodide): il browser la compila mentre arriva
 
 
@@ -483,7 +490,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def deny(self):
         if not pin_set() and not self.code_local():
-            return self.err(403, "Per usare la Life SuiteU da un altro dispositivo imposta prima un PIN dal Mac.",
+            return self.err(403, f"Per usare la Life SuiteU da un altro dispositivo imposta prima un PIN dal {piattaforma.nome_dispositivo()}.",
                             {"code": "pin_required_for_lan"})
         return self.err(401, "Bloccata", {"code": "locked"})
 
@@ -496,7 +503,7 @@ class Handler(BaseHTTPRequestHandler):
         if not host_name_ok(self.headers.get("Host")):
             self.close_connection = True
             return self.err(403, "Indirizzo non riconosciuto: apri la Life SuiteU da http://localhost:%d "
-                                 "o dall'indirizzo IP del Mac" % PORT)
+                                 "o dall'indirizzo IP del %s" % (PORT, piattaforma.nome_dispositivo()))
         if path.startswith("/_print/") and method == "GET":
             return self.print_page(path[len("/_print/"):])
         # il worker di Python aspetta l'input: arriva dall'iframe isolato (origine opaca, senza cookie), quindi niente
@@ -622,7 +629,7 @@ class Handler(BaseHTTPRequestHandler):
             new = str(b.get("new", ""))
             # togliere il PIN: solo da questo Mac (U11). Da un altro dispositivo vorrebbe dire chiudersi fuori da soli
             if new == "" and pin_set() and not self.code_local():
-                return self.err(403, "Il PIN si può togliere solo dal Mac dove gira la Life SuiteU.")
+                return self.err(403, f"Il PIN si può togliere solo dal {piattaforma.nome_dispositivo()} dove gira la Life SuiteU.")
             if pin_set():
                 cur = str(b.get("current", ""))
                 with PIN_LOCK:   # stesso limite di tentativi dello sblocco
@@ -667,6 +674,8 @@ class Handler(BaseHTTPRequestHandler):
                               "features": list(db.FEATURES),
                               # aperta da questo computer: solo qui il Laboratorio codice può eseguire C, C++ e Octave
                               "local": self.code_local(),
+                              # il sistema su cui gira il server: i testi dicono «Mac», «PC» o «computer» di conseguenza
+                              "sistema": piattaforma.nome_sistema(), "dispositivo": piattaforma.nome_dispositivo(),
                               # i compilatori trovati (None finché il rilevamento, che parte all'avvio, non è finito)
                               "code": coderun.stato(attendi=False)}}
             for t in ("events", "tasks", "goals", "courses", "topics", "links", "folders", "materials"):
@@ -1345,7 +1354,7 @@ class Handler(BaseHTTPRequestHandler):
         if n <= 0 or n > MAX_UPLOAD:
             return self.err(413, "File vuoto o troppo grande (max 200 MB)")
         name = urllib.parse.unquote(self.headers.get("X-Filename") or "file")
-        safe = re.sub(r"[^\w.\- ]+", "_", os.path.basename(name))[:120] or "file"
+        safe = re.sub(r"[^\w.\- ]+", "_", os.path.basename(name))[:120].rstrip(" .") or "file"
         # «Sostituisci» (doppioni al caricamento): il file nuovo prende il posto di un materiale dello stesso esame
         old = db.get_row("materials", q.get("replace")) if q.get("replace") else None
         if q.get("replace") and (not old or old["course_id"] != course_id):
@@ -1414,6 +1423,15 @@ class Handler(BaseHTTPRequestHandler):
             except LookupError:
                 return self.err(404, "Il programma è già finito")
             return self.send_json(200, {"ok": True})
+        # Windows: la conferma (una volta) che C e C++ girano senza isolamento di file e rete
+        if parts == ["windows-consenso"] and method == "POST":
+            problema = self.code_gate()
+            if problema:
+                self.drain()
+                return self.err(403, problema)
+            b = self.body_json()
+            db.set_setting("codice_windows", {"ok": b.get("ok") is True, "quando": time.strftime("%Y-%m-%d %H:%M") if b.get("ok") is True else None})
+            return self.send_json(200, db.get_settings()["codice_windows"])
         # i compilatori trovati (refresh=1: «Controlla di nuovo», solo da questo computer)
         if parts == ["status"] and method == "GET":
             return self.send_json(200, coderun.stato(forza=bool(q.get("refresh")) and self.code_local()))
@@ -1448,6 +1466,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.err(403, "C e C++ non sono accesi per questo esame")
         if not f.get("avvertenze"):
             return self.err(403, "Prima leggi le avvertenze e spunta «Ho letto le avvertenze» nel riquadro del laboratorio")
+        if coderun.IS_WIN and not (db.get_settings().get("codice_windows") or {}).get("ok"):
+            return self.err(403, "Su Windows i programmi C e C++ possono leggere i tuoi file e usare la rete: per accenderli "
+                                 "conferma una volta in Impostazioni → Laboratorio codice")
         try:
             spec = coderun.valida(body)
         except coderun.Errore as e:
@@ -1625,7 +1646,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.err(404, "File non trovato")
             if not os.path.isfile(src):
                 return self.err(404, "File non trovato")
-            safe = re.sub(r"[^\w.\- ]+", "_", r["filename"])[:120] or "allegato"
+            safe = re.sub(r"[^\w.\- ]+", "_", r["filename"])[:120].rstrip(" .") or "allegato"
             stored = f"{course['id']}/{db.new_id()}_{safe}"
             dest = db.upload_path(stored)
             os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -1809,6 +1830,18 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self): self._gestisci("DELETE")
 
 
+class Server(ThreadingHTTPServer):
+    """Su Windows SO_REUSEADDR lascia aprire la stessa porta a due server insieme (e il secondo non dà errore): lì si
+    chiede la porta in esclusiva. Su macOS e Linux resta com'è."""
+    if piattaforma.IS_WIN:
+        allow_reuse_address = False
+
+    def server_bind(self):
+        if piattaforma.IS_WIN and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def lan_ip():
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -1846,6 +1879,8 @@ def hash_loop():
 
 def main():
     global HOST
+    os.makedirs(db.DATA_DIR, exist_ok=True)
+    piattaforma.avvia(os.path.join(db.DATA_DIR, "server.log"))   # Windows: console UTF-8, log su file senza console, niente finestre nere
     db.init()
     if not HOST_ENV:
         HOST = "0.0.0.0" if db.get_settings()["security"].get("lan") is True else "127.0.0.1"
@@ -1868,15 +1903,15 @@ def main():
         ai.migra_riserva()          # il modello di riserva (qwen3.5:9b se c'è), una volta sola
     except Exception as e:
         print(f"    Modello di riserva non impostato: {e}", flush=True)
-    srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    srv = Server((HOST, PORT), Handler)
     srv.daemon_threads = True
     ip = lan_ip()
     print("\n  ✦ Life SuiteU è attiva", flush=True)
-    print(f"    Su questo Mac:   http://localhost:{PORT}", flush=True)
+    print(f"    Su questo {piattaforma.nome_dispositivo()}:".ljust(21) + f"http://localhost:{PORT}", flush=True)
     if ip and HOST == "0.0.0.0":
         print(f"    In rete locale:  http://{ip}:{PORT}  (richiede un PIN impostato)", flush=True)
     elif HOST == "127.0.0.1":
-        print("    Accesso dalla rete spento: si apre solo da questo Mac (Impostazioni → PIN e sicurezza)", flush=True)
+        print(f"    Accesso dalla rete spento: si apre solo da questo {piattaforma.nome_dispositivo()} (Impostazioni → PIN e sicurezza)", flush=True)
     print(f"    Database:        {db.DB_PATH}", flush=True)
     print("    Per fermarla premi Ctrl+C\n", flush=True)
     try:

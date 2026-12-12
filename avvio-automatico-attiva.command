@@ -5,8 +5,9 @@ DIR="$(pwd)"
 PLIST="$HOME/Library/LaunchAgents/local.life-suite.plist"
 
 if [ ! -x "$DIR/.venv/bin/python" ]; then
-  python3 -m venv .venv && .venv/bin/pip install -q --upgrade pip anthropic certifi
+  python3 -m venv .venv
 fi
+.venv/bin/python strumenti/avvio.py prepara || { echo "Installazione non riuscita"; exit 1; }
 
 mkdir -p "$HOME/Library/LaunchAgents" "$DIR/data"
 cat > "$PLIST" <<EOF

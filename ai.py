@@ -14,6 +14,7 @@ import db
 import gemini
 import modelli_locali
 import pdftesto
+import piattaforma
 
 WORKDIR = os.path.join(db.DATA_DIR, "ai-workdir")
 PLAN_USAGE = {}  # ultimo rate_limit_event di Claude Code
@@ -52,7 +53,7 @@ MOTIVI_CLAUDE = (
                             r"\b50[234]\b", re.I)),
 )
 FRASE_MOTIVO = {"rete": "manca la connessione a internet", "limite": "limite del piano raggiunto",
-                "assente": "Claude Code non è installato su questo Mac", "login": "serve di nuovo il login a Claude Code",
+                "assente": f"Claude Code non è installato su questo {piattaforma.nome_dispositivo()}", "login": "serve di nuovo il login a Claude Code",
                 "servizio": "il servizio di Claude ha un problema"}
 
 
@@ -76,14 +77,32 @@ def _reset_limite():
 
 
 # ---------------------------------------------------------------- utilità
+def _claude_nativo(shim):
+    """Windows: l'installazione con npm mette un «claude.cmd» che avvia node; il programma vero (claude.exe), se c'è, sta
+    in node_modules accanto. Un .cmd non regge argomenti lunghi o su più righe: meglio il .exe."""
+    base = os.path.join(os.path.dirname(shim), "node_modules", "@anthropic-ai", "claude-code")
+    for rel in (("bin", "claude.exe"), ("claude.exe",)):
+        p = os.path.join(base, *rel)
+        if os.path.isfile(p):
+            return p
+    return None
+
+
 def claude_bin():
     p = shutil.which("claude")
-    if p:
-        return p
-    for c in (os.path.expanduser("~/.local/bin/claude"), "/opt/homebrew/bin/claude", "/usr/local/bin/claude"):
-        if os.path.exists(c):
-            return c
-    return None
+    if not p:
+        if piattaforma.IS_WIN:
+            home = os.path.expanduser("~")
+            elenco = [os.path.join(home, ".local", "bin", "claude.exe"),
+                      os.path.join(piattaforma.variabile("LocalAppData"), "Programs", "claude", "claude.exe"),
+                      os.path.join(piattaforma.variabile("AppData"), "npm", "claude.cmd"),
+                      os.path.join(home, ".claude", "local", "claude.exe"), os.path.join(home, ".claude", "local", "claude.cmd")]
+        else:
+            elenco = [os.path.expanduser("~/.local/bin/claude"), "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
+        p = next((c for c in elenco if os.path.exists(c)), None)
+    if p and piattaforma.IS_WIN and p.lower().endswith((".cmd", ".bat")):
+        p = _claude_nativo(p) or p
+    return p
 
 
 def fmt_date(iso):
@@ -1048,6 +1067,15 @@ def trim_history(history, limit=HISTORY_CHARS):
 # B12: il prompt di sistema va negli argomenti del comando, e macOS limita argomenti e ambiente a circa 1 MB in tutto. Oltre
 # questa misura (in byte) il resto del prompt passa nella richiesta (stdin, senza limite), invece di far fallire il comando
 SYSTEM_ARGV_MAX = 400_000
+# Windows: la riga di comando intera sta in 32.767 caratteri, e un .cmd (la scorciatoia di npm) non passa bene argomenti su
+# più righe: lì il prompt di sistema va quasi tutto nella richiesta (stdin)
+SYSTEM_ARGV_MAX_WIN = 20_000
+
+
+def system_argv_max(exe):
+    if not piattaforma.IS_WIN:
+        return SYSTEM_ARGV_MAX
+    return 0 if (exe or "").lower().endswith((".cmd", ".bat")) else SYSTEM_ARGV_MAX_WIN
 
 
 def dividi_system(system, massimo=SYSTEM_ARGV_MAX):
@@ -1064,7 +1092,7 @@ def dividi_system(system, massimo=SYSTEM_ARGV_MAX):
 def stream_claude_code(system, history, message, materials=(), cfg=None, snapshot=""):
     exe = claude_bin()
     if not exe:
-        raise ClaudeNonDisponibile("Claude Code non trovato su questo Mac. Installalo o scegli un altro fornitore nelle impostazioni.", "assente")
+        raise ClaudeNonDisponibile("Claude Code non trovato su questo " + piattaforma.nome_dispositivo() + ". Installalo o scegli un altro fornitore nelle impostazioni.", "assente")
     os.makedirs(WORKDIR, exist_ok=True)
     transcript = []
     for h in history:
@@ -1101,7 +1129,7 @@ def stream_claude_code(system, history, message, materials=(), cfg=None, snapsho
         prompt += ("Materiali da usare (leggili con lo strumento Read prima di rispondere):\n"
                    + "\n".join(f"- {f}" for f in files) + "\n\n")
     prompt += "Nuovo messaggio dell'utente:\n" + message
-    system, resto = dividi_system(system)
+    system, resto = dividi_system(system, system_argv_max(exe))
     if resto:
         prompt = ("Seguito delle istruzioni di sistema (fanno parte delle istruzioni che hai già, valgono allo stesso modo):\n"
                   + resto + "\n\n" + prompt)
@@ -1117,7 +1145,7 @@ def stream_claude_code(system, history, message, materials=(), cfg=None, snapsho
     env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE_CODE_") and k != "CLAUDECODE"}
     try:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                cwd=cartella or WORKDIR, env=env, text=True, bufsize=1)
+                                cwd=cartella or WORKDIR, env=env, text=True, encoding="utf-8", errors="replace", bufsize=1)
     except BaseException:
         if cartella:
             shutil.rmtree(cartella, ignore_errors=True)
@@ -1196,7 +1224,7 @@ def _anthropic_client(cfg):
     try:
         import anthropic
     except ImportError:
-        raise AIError("Il pacchetto anthropic non è installato. Avvia l'app con avvia.command.")
+        raise AIError("Il pacchetto anthropic non è installato. Avvia l'app con avvia.command (Mac) o avvia.bat (Windows).")
     key = cfg.get("api_key") or os.environ.get("ANTHROPIC_API_KEY")
     if not key:
         raise AIError("Manca la API key Anthropic. Inseriscila in Impostazioni → AI.")

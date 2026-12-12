@@ -6,6 +6,8 @@ export const S = {
   // backgrounds (la galleria degli sfondi) arriva con i dati del server; se manca, il server non è ancora aggiornato
   today: {}, ai: {}, weather: null,
 };
+// come chiamare il computer dove gira la Life SuiteU nei testi: «Mac», «PC» (Windows) o «computer» (Linux)
+export const dispositivo = () => S.server?.dispositivo || 'Mac';
 const listeners = new Set();
 // la conversazione del tutor aperta in ogni esame (ai.js → createChat): i file «Creati dal tutor» (dispense, grafici e
 // disegni salvati, anche dai laboratori) ricordano da quale conversazione vengono

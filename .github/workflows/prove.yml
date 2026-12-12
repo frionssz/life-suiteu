@@ -1,0 +1,53 @@
+# Le prove automatiche della Life SuiteU a ogni push, su un Windows vero e su un Mac vero.
+# Usano una copia del server con dati finti e un «claude» finto: nessuna AI vera, niente Chrome con interfaccia
+# (le prove con Chrome visibile, «frontend» e «interfaccia», non girano qui: si fanno sul tuo Mac con tests/esegui.py).
+# Cosa fa girare ogni sistema è spiegato in tests/PROVA-WINDOWS.md (sezione «Le prove in automatico»).
+name: Prove
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  prove:
+    name: Prove su ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false            # se un sistema va male, l'altro finisce lo stesso e si vede il risultato di tutti e due
+      matrix:
+        os: [windows-latest, macos-latest]
+    env:
+      PYTHONUTF8: "1"             # come avvia.bat: Python in UTF-8 anche con la console di Windows
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Librerie (requirements.txt, le stesse di avvia.bat e avvia.command)
+        run: python -m pip install -r requirements.txt
+
+      - name: Compilatori trovati (solo informativo)
+        shell: bash
+        run: |
+          for c in gcc g++ clang clang++ cl; do printf '%s: ' "$c"; command -v "$c" || echo "non nel PATH"; done
+
+      # Windows: i gruppi che non dipendono dal «claude» finto (su Windows non si può fingere con uno script) né da
+      # Chrome con interfaccia. Gli altri restano alle prove sul Mac.
+      - name: Prove (Windows)
+        if: runner.os == 'Windows'
+        run: python tests/esegui.py db conversazioni allegati palazzi memoria widget borsa nome windows coderun pdf server sicurezza
+
+      # macOS: tutte tranne quelle con Chrome con interfaccia.
+      - name: Prove (macOS)
+        if: runner.os == 'macOS'
+        run: python tests/esegui.py --veloce
+
+      - name: Riepilogo delle prove
+        if: always()
+        shell: bash
+        run: cat tests/ultimo-risultato.txt || true
