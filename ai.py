@@ -1203,15 +1203,26 @@ def _leggi_claude(proc, prompt):
     finally:
         # interrotto a metà (Ferma, pagina chiusa, errore): claude si chiude subito, invece di finire la risposta
         # (consumando il piano) mentre il server lo aspetta fino a 30 s
-        if not finito and proc.poll() is None:
-            proc.kill()
+        stderr = ""
         try:
-            proc.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=5)
+            if not finito and proc.poll() is None:
+                proc.kill()
+            try:
+                proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+            if finito and not got_text:
+                stderr = (proc.stderr.read() or "").strip()
+        finally:
+            # le pipe si chiudono qui, sempre (anche se la pagina si chiude a metà), non quando passa il garbage collector:
+            # ognuna è un file aperto in più
+            for pipe in (proc.stdout, proc.stderr, proc.stdin):
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
     if not got_text:
-        stderr = (proc.stderr.read() or "").strip()
         vuoto = ("Claude Code si è chiuso prima di leggere la richiesta (forse è troppo lunga: prova con meno materiali o una "
                  "conversazione più corta)." if chiuso_subito
                  else "Claude Code non ha restituito risposta. Hai fatto il login con `claude`?")

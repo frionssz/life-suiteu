@@ -4,7 +4,7 @@
 Avvio:  ./avvia.command (Mac) o avvia.bat (Windows)   (oppure: .venv/bin/python server.py)
 Apri:   http://localhost:8790
 """
-import atexit, email.utils, hashlib, hmac, ipaddress, json, math, mimetypes, os, re, secrets, shutil, signal, socket, socketserver, sqlite3, sys, tempfile, threading, time, traceback, urllib.parse, urllib.request
+import atexit, email.utils, errno, gc, hashlib, hmac, ipaddress, json, math, mimetypes, os, re, secrets, shutil, signal, socket, socketserver, sqlite3, sys, tempfile, threading, time, traceback, urllib.parse, urllib.request
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from http.cookies import SimpleCookie
 
@@ -1835,6 +1835,9 @@ class Server(ThreadingHTTPServer):
     chiede la porta in esclusiva. Su macOS e Linux resta com'è."""
     if piattaforma.IS_WIN:
         allow_reuse_address = False
+    # la coda delle connessioni in attesa di essere accettate: di base 5. Con una pagina che apre una decina di richieste
+    # insieme (o una raffica) le ultime ricevevano «Connection reset by peer»
+    request_queue_size = 128
 
     def server_bind(self):
         if piattaforma.IS_WIN and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
@@ -1844,6 +1847,75 @@ class Server(ThreadingHTTPServer):
         # a nessuno (server_name non è usato): si apre la porta e basta
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[0], self.server_address[1]
+
+    def process_request_thread(self, request, client_address):
+        """Ogni connessione del browser ha un thread suo, e ogni thread la sua connessione al database: a fine
+        connessione la si chiude, altrimenti restava aperta per sempre (tre file ciascuna) e dopo qualche giorno i file
+        aperti finivano (Too many open files). Il server smetteva di rispondere senza chiudersi."""
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            db.rilascia_connessione()
+
+    def get_request(self):
+        try:
+            return super().get_request()
+        except OSError as e:
+            # accept() senza file liberi: per il server di base basta tornare a girare a vuoto, per sempre, senza
+            # rispondere a nessuno. Meglio fermarsi con un errore chiaro: launchd (KeepAlive) lo riaccende subito
+            if e.errno in (errno.EMFILE, errno.ENFILE):
+                descrittori_finiti(f"accept: {e}")
+            raise
+
+    def handle_error(self, request, client_address):
+        e = sys.exc_info()[1]
+        if isinstance(e, OSError) and e.errno in (errno.EMFILE, errno.ENFILE):
+            descrittori_finiti(f"richiesta da {client_address[0]}: {e}")
+        super().handle_error(request, client_address)
+
+
+# ---- rete di sicurezza: file aperti che finiscono (Errno 24)
+SOGLIA_FILE = 0.9          # oltre il 90% del limite, dopo una pulizia, il server si ferma
+CONTROLLO_FILE_S = 30
+
+
+def descrittori_finiti(dove):
+    """Il server non ha più file da aprire: da qui non riesce più a rispondere a nessuno (né a leggere il database).
+    Se è un picco passeggero (dopo una pulizia i file aperti sono pochi) non fa niente; se i file restano quasi tutti
+    occupati scrive l'errore nel registro e si chiude: con launchd (KeepAlive) riparte da solo in pochi secondi."""
+    gc.collect()
+    aperti, limite = piattaforma.file_aperti(), piattaforma.limite_file()
+    if aperti is not None and limite and aperti < limite * 0.5:
+        return
+    chiudi_per_descrittori(f"{dove} ({aperti if aperti is not None else '?'} file aperti su {limite or '?'})")
+
+
+def chiudi_per_descrittori(dove):
+    print(f"\n  ✖ ERRORE: i file aperti dalla Life SuiteU sono finiti (Too many open files) - {dove}.\n"
+          "    Non potrebbe più rispondere: si chiude, e launchd la riaccende da sola (se è accesa con l'avvio automatico);\n"
+          "    altrimenti riaprila con avvia.command o avvia.bat. I dati non sono toccati.", file=sys.stderr, flush=True)
+    try:
+        coderun.chiudi_tutto()
+    except Exception:
+        pass
+    os._exit(75)
+
+
+def controllo_file_loop():
+    """Ogni 30 secondi conta i file aperti. Se salgono vicino al limite fa prima una pulizia
+    (garbage collector); se restano alti si chiude con un errore chiaro, prima che il server smetta di rispondere."""
+    while True:
+        time.sleep(CONTROLLO_FILE_S)
+        try:
+            aperti, limite = piattaforma.file_aperti(), piattaforma.limite_file()
+            if aperti is None or not limite or aperti < limite * SOGLIA_FILE:
+                continue
+            gc.collect()
+            aperti = piattaforma.file_aperti()
+            if aperti is not None and aperti >= limite * SOGLIA_FILE:
+                chiudi_per_descrittori(f"controllo periodico: {aperti} file aperti su {limite}")
+        except Exception:
+            pass
 
 
 def lan_ip():
@@ -1907,6 +1979,7 @@ def main():
     global HOST
     t_avvio = time.time()
     os.makedirs(db.DATA_DIR, exist_ok=True)
+    piattaforma.alza_limite_file()    # launchd parte con 256 file aperti al massimo: troppo pochi
     piattaforma.avvia(os.path.join(db.DATA_DIR, "server.log"))   # Windows: console UTF-8, log su file senza console, niente finestre nere
     db.init()
     if not HOST_ENV:
@@ -1919,6 +1992,7 @@ def main():
     coderun.rileva_in_sottofondo(PORT)
     atexit.register(coderun.chiudi_tutto)
     threading.Thread(target=backup_loop, daemon=True).start()
+    threading.Thread(target=controllo_file_loop, daemon=True).start()
     threading.Thread(target=hash_loop, daemon=True).start()
     threading.Thread(target=dopo_l_avvio, daemon=True).start()
     ip = lan_ip()

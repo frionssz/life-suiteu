@@ -52,6 +52,50 @@ def _senza_finestre():
     subprocess.Popen.__init__ = init
 
 
+def alza_limite_file(voluto=4096):
+    """Alza il numero di file che il programma può tenere aperti. Con launchd il limite di base è 256 (con il normale
+    Terminale è 1 milione): bastano 80 connessioni del browser e il server non apre più né un file né il database.
+    Ritorna il limite in vigore (None se non si sa: su Windows il sistema non lo limita così)."""
+    try:
+        import resource
+    except ImportError:
+        return None
+    try:
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        forzato = os.environ.get("LS_LIMITE_FILE")       # solo per le prove: un limite basso, per vedere il server fermarsi
+        if forzato and forzato.isdigit():
+            resource.setrlimit(resource.RLIMIT_NOFILE, (int(forzato), hard))
+            return int(forzato)
+        if hard != resource.RLIM_INFINITY:
+            voluto = min(voluto, hard)
+        if soft != resource.RLIM_INFINITY and soft < voluto:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (voluto, hard))
+            soft = voluto
+        return None if soft == resource.RLIM_INFINITY else soft
+    except (ValueError, OSError):
+        return None
+
+
+def file_aperti():
+    """Quanti file (e socket) ha aperti questo programma adesso, o None se non si può sapere (Windows)."""
+    for cartella in ("/dev/fd", "/proc/self/fd"):
+        try:
+            return len(os.listdir(cartella)) - 1      # -1: il descrittore aperto da listdir stesso
+        except OSError:
+            continue
+    return None
+
+
+def limite_file():
+    """Il limite di file aperti in vigore adesso (None = nessuno o sconosciuto)."""
+    try:
+        import resource
+        soft = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+        return None if soft == resource.RLIM_INFINITY else soft
+    except (ImportError, ValueError, OSError):
+        return None
+
+
 def ram_gb():
     """La memoria del computer in GB, o None se non si sa (macOS e Linux la leggono in modelli_locali)."""
     if IS_WIN:

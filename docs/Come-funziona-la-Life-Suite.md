@@ -184,6 +184,8 @@ La Life SuiteU gira anche su Windows 10 e 11, con gli stessi file e gli stessi d
 | `avvio-automatico-attiva.bat` | mette un collegamento «Life SuiteU» in `shell:startup` (la cartella Esecuzione automatica dell'utente) che avvia `pythonw.exe server.py` a ogni accesso, senza finestra e senza amministratore; il registro è in `data\server.log` |
 | `avvio-automatico-disattiva.bat` | toglie il collegamento (i dati restano) |
 
+Se il server finisce i file che può tenere aperti («Too many open files») si chiude da solo con un errore in `data/server.log` e launchd lo riaccende dopo pochi secondi (`KeepAlive`); in condizioni normali non succede più, perché le connessioni al database si riusano invece di restare aperte (corretto il 15 dicembre 2026, dopo qualche giorno il server non rispondeva più).
+
 Al posto di launchd c'è quindi un semplice collegamento di avvio: se il server si chiude da solo non si riavvia fino al prossimo accesso (su Mac `KeepAlive` lo riavvia). Dopo aver scaricato lo ZIP da GitHub: **Estrai tutto**, poi doppio clic su `avvia.bat`; se compare «Windows ha protetto il PC» (SmartScreen) → **Ulteriori informazioni** → **Esegui comunque**.
 
 **Dove mettere la cartella.** In un posto stabile, non in Download e non in una cartella sincronizzata con OneDrive (spesso lo sono Desktop e Documenti): la sincronizzazione può disturbare il database. Va bene per esempio `C:\Users\<tuo nome>\LifeSuiteU`. Prima di attivare l'avvio automatico mettila nel suo posto definitivo: il collegamento punta a quella cartella, e se la sposti, rinomini o cancelli smette di funzionare (si rifà `avvio-automatico-attiva.bat` dalla nuova posizione).

@@ -241,15 +241,70 @@ def new_id():
     return uuid.uuid4().hex[:12]
 
 
+_LIBERE = []                       # connessioni non usate da nessun thread, pronte a essere riprese
+_LIBERE_LOCK = threading.Lock()
+LIBERE_MAX = 256                   # oltre, una connessione in più si chiude davvero (succede solo con centinaia di richieste insieme)
+
+
+class _Connessione(sqlite3.Connection):
+    percorso = None                    # il database a cui è collegata: se DB_PATH cambia (le prove) non si riusa
+
+
+def _nuova_connessione():
+    c = sqlite3.connect(DB_PATH, timeout=15, check_same_thread=False, factory=_Connessione)   # passa da un thread all'altro, ma una alla volta
+    c.percorso = DB_PATH
+    c.row_factory = sqlite3.Row
+    c.execute("PRAGMA journal_mode=WAL")
+    c.execute("PRAGMA foreign_keys=ON")
+    return c
+
+
 def conn():
     c = getattr(_local, "conn", None)
     if c is None:
-        c = sqlite3.connect(DB_PATH, timeout=15)
-        c.row_factory = sqlite3.Row
-        c.execute("PRAGMA journal_mode=WAL")
-        c.execute("PRAGMA foreign_keys=ON")
+        with _LIBERE_LOCK:
+            c = _LIBERE.pop() if _LIBERE else None
+        if c is not None and c.percorso != DB_PATH:
+            _chiudi(c)
+            c = None
+        if c is None:
+            c = _nuova_connessione()
         _local.conn = c
     return c
+
+
+def rilascia_connessione():
+    """Da chiamare quando un thread ha finito con il database (il server lo fa a fine di ogni connessione del browser).
+
+    Ogni connessione del browser ha un thread suo e ogni thread si faceva la sua connessione SQLite (tre file aperti:
+    database, -wal, -shm) senza mai chiuderla: dopo qualche giorno i file aperti arrivavano al limite di launchd (256)
+    e il server smetteva di rispondere (Too many open files). Chiuderla non basta: SQLite, se una connessione si chiude
+    mentre un'altra dello stesso programma ha un blocco, tiene aperto il file fino a quando i blocchi finiscono, e con
+    le richieste che si sovrappongono qualche file restava aperto per sempre. Quindi la connessione non si chiude: va
+    tra quelle libere, e il prossimo thread la riprende. Ne esistono al massimo quante sono le richieste insieme."""
+    c = getattr(_local, "conn", None)
+    _local.conn = None
+    _local.tx = 0
+    if c is None:
+        return
+    try:
+        if c.in_transaction:
+            c.rollback()
+    except Exception:
+        _chiudi(c)
+        return
+    with _LIBERE_LOCK:
+        if len(_LIBERE) < LIBERE_MAX:
+            _LIBERE.append(c)
+            return
+    _chiudi(c)
+
+
+def _chiudi(c):
+    try:
+        c.close()
+    except Exception:
+        pass
 
 
 def init():

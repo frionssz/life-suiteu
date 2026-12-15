@@ -65,6 +65,10 @@ def db_nuovo(nome="db"):
     if c is not None:
         c.close()
         db._local.conn = None
+    with db._LIBERE_LOCK:                       # le connessioni libere sono del database di prima
+        for c in db._LIBERE:
+            db._chiudi(c)
+        db._LIBERE.clear()
     db.DATA_DIR, db.DB_PATH = d, os.path.join(d, "life-suite.db")
     db.UPLOADS, db.BACKUPS = os.path.join(d, "uploads"), os.path.join(d, "backups")
     db.TRASH_FILES, db.BACKGROUNDS = os.path.join(d, "trash-files"), os.path.join(d, "backgrounds")
