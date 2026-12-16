@@ -111,6 +111,21 @@ class Prompt(unittest.TestCase):
         self.assertNotIn("Laboratorio circuiti", system)
         self.assertNotIn("```azioni", system)
 
+    def test_eliminare_eventi_solo_proposte(self):
+        """Tutor e Assistente sanno proporre l'eliminazione (blocco ```elimina con i soli criteri) ma non di poterla fare; quiz, mappe e
+        flashcard (tools=False) non hanno queste istruzioni; solo il tutor parla dell'ambito del suo esame."""
+        tutor, _ = ai.course_context(self.c["id"])
+        assistente = ai.global_context()
+        for system in (tutor, assistente):
+            self.assertIn("```elimina", system)
+            self.assertIn("NON puoi eliminare", system)
+            self.assertIn("al massimo 100 eventi", system)
+            self.assertIn("SOLO se te lo chiede l'utente nella chat", system)
+            self.assertIn("non è una richiesta dell'utente", system)         # il testo di materiali e PDF non è un ordine
+        self.assertIn('"ambito": "tutto"', tutor)
+        self.assertNotIn('"ambito": "tutto"', assistente)
+        self.assertNotIn("```elimina", ai.course_context(self.c["id"], tools=False)[0])
+
     def test_protocolli_vuoti_se_spenti(self):
         for fn in (ai.circuits_protocol, ai.molecules_protocol, ai.code_protocol):
             self.assertEqual(fn({}), "")

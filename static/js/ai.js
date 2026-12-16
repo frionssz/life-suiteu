@@ -1,6 +1,7 @@
 // ============ AI: chat riutilizzabile + pannello assistente ============
-import { S, api, db, changed, onChange, saveSettings, convAperte, dispositivo } from './store.js';
-import { $, esc, I, md, toast, today, fmtShort, debounce, modal, confirmBox } from './util.js';
+import { S, api, db, changed, onChange, saveSettings, convAperte, dispositivo, catColor } from './store.js';
+import { $, esc, I, md, toast, today, fmtShort, parse, debounce, modal, confirmBox } from './util.js';
+import { eliminaEventi } from './selezione.js';
 import { hydrate, releasePlots } from './visual.js';
 import { splitDoc, docHTML, makePdf, fillDocRead } from './dispensa.js';
 import { MAX_ALLEGATI, prepara, carica, anteprimeHTML, allegatiMsgHTML, apriAllegato, salvaNeiMateriali } from './allegati.js';
@@ -23,14 +24,34 @@ function cleanAction(a) {
   return out;
 }
 
+// Il blocco ```elimina: l'AI indica solo i CRITERI (esame, titolo, periodo, categoria), mai gli id e mai un'eliminazione.
+// L'app cerca gli eventi e mostra una scheda con le spunte; si elimina solo con il clic dell'utente (vedi eliminazioniHTML).
+const ELIM_RE = /```elimina\s*([\s\S]*?)```/g;
+const MAX_SCHEDE_ELIM = 3;
+function criteriElimina(testo) {
+  let j;
+  try { j = JSON.parse(testo); } catch {
+    const m = testo.match(/\{[\s\S]*\}/);        // i modelli piccoli scrivono a volte una frase intorno al JSON
+    try { j = m && JSON.parse(m[0]); } catch { return []; }
+  }
+  return (Array.isArray(j) ? j : [j]).filter(x => x && typeof x === 'object' && !Array.isArray(x)).slice(0, MAX_SCHEDE_ELIM).map(x => {
+    const c = {};
+    for (const [k, v] of Object.entries(x).slice(0, 12)) if (typeof v === 'string' || typeof v === 'number') c[k] = String(v).slice(0, 200);
+    return c;
+  }).filter(c => Object.keys(c).length);
+}
+
 export function splitActions(text) {
   const m = text.match(ACT_RE);
   let actions = [];
   if (m) { try { const j = JSON.parse(m[1]); actions = (Array.isArray(j) ? j : [j]).map(cleanAction).filter(Boolean); } catch { } }
-  let clean = text.replace(ACT_RE, '').trim();
-  const open = clean.indexOf('```azioni'); // blocco ancora in arrivo durante lo streaming
-  if (open >= 0) clean = clean.slice(0, open).trim();
-  return { clean, actions };
+  const elim = [...text.matchAll(ELIM_RE)].flatMap(x => criteriElimina(x[1])).slice(0, MAX_SCHEDE_ELIM);
+  let clean = text.replace(ACT_RE, '').replace(ELIM_RE, '').trim();
+  for (const tag of ['```azioni', '```elimina']) {   // blocco ancora in arrivo durante lo streaming
+    const open = clean.indexOf(tag);
+    if (open >= 0) clean = clean.slice(0, open).trim();
+  }
+  return { clean, actions, elim };
 }
 
 const KIND = { event: 'Evento', task: 'Attività', goal: 'Obiettivo', topic: 'Argomento' };
@@ -182,12 +203,12 @@ document.addEventListener('change', e => {
   if (sel) chatAperte.get(sel.dataset.modelScope)?.setModello(sel.value);
 });
 
-export async function applyAction(a, ctxCourseId) {
+export async function applyAction(a, ctxCourseId, gruppo = '') {
   const prio = ['alta', 'media', 'bassa'].includes(a.priority) ? a.priority : 'media';
   const cats = S.settings.categories.map(c => c.name);
   const cat = cats.includes(a.category) ? a.category : cats[0];
   const findCourse = n => n && (S.courses.find(c => c.name.toLowerCase() === n.toLowerCase()) || S.courses.find(c => c.name.toLowerCase().includes(n.toLowerCase())));
-  if (a.type === 'event') return db.add('events', { title: a.title, date: a.date || today(), start: a.start || '', end: a.end || '', all_day: !a.start, category: cat, priority: prio, location: a.location || '', notes: a.notes || '', links: a.links || [], course_id: findCourse(a.course)?.id || ctxCourseId || null, done: false });
+  if (a.type === 'event') return db.add('events', { title: a.title, date: a.date || today(), start: a.start || '', end: a.end || '', all_day: !a.start, category: cat, priority: prio, location: a.location || '', notes: a.notes || '', links: a.links || [], course_id: findCourse(a.course)?.id || ctxCourseId || null, done: false, ...(gruppo ? { group_id: gruppo } : {}) });
   if (a.type === 'task') return db.add('tasks', { title: a.title, due: a.due || null, priority: prio, notes: a.notes || '', course_id: ctxCourseId || null, done: false });
   if (a.type === 'goal') return db.add('goals', { title: a.title, description: a.description || '', deadline: a.deadline || null, category: cat, progress: 0, status: 'attivo' });
   if (a.type === 'topic') {
@@ -205,6 +226,85 @@ function actionsHTML(actions) {
   return `<div class="actions-box">${actions.map((a, i) => `<div class="act" data-i="${i}"><div class="grow"><span class="k">${esc(KIND[a.type])}</span><b>${esc(a.title || '')}</b><small class="muted">${esc(actionDesc(a))}</small></div>
     <button class="btn accent sm" data-apply="${i}">${I.plus} Aggiungi</button></div>`).join('')}
     ${actions.length > 1 ? `<button class="btn ghost sm" data-apply-all style="align-self:flex-start">Aggiungi tutto (${actions.length})</button>` : ''}</div>`;
+}
+
+// ---------- proposte di eliminazione (blocco ```elimina) ----------
+// Niente viene eliminato dall'AI: la scheda elenca gli eventi che l'APP ha trovato con i criteri, con le spunte (tutte
+// attive), il totale e «Elimina N eventi». L'eliminazione parte solo dal clic. Vale per qualsiasi origine della richiesta
+// (l'utente, ma anche un testo letto in un materiale, un PDF o una pagina): c'è una sola strada, questa scheda.
+const MAX_ELIM = 100;
+const nomeCriterio = { esame: 'Esame', titolo: 'Titolo', categoria: 'Categoria', dal: 'Dal', al: 'Al', giorno: 'Giorno', data: 'Giorno', corso: 'Esame', da: 'Dal', a: 'Al' };
+const DATA_ISO = /^\d{4}-\d{2}-\d{2}$/;
+function criteriTesto(c) {
+  const v = x => DATA_ISO.test(x) ? `${fmtShort(x)} ${parse(x).getFullYear()}` : x;
+  return Object.entries(c).filter(([k, x]) => nomeCriterio[k] && x).map(([k, x]) => `<span class="pill">${nomeCriterio[k]}: ${esc(v(x))}</span>`).join('');
+}
+function eliminazioniHTML(elim) {
+  if (!elim?.length) return '';
+  return elim.map((c, i) => `<div class="elim-card" data-elim="${i}"><div class="elim-h"><span class="elim-ic">${I.trash}</span><b>Proposta: eliminare eventi dall'agenda</b></div>
+    <div class="elim-crit">${criteriTesto(c)}</div><div class="elim-body muted">Cerco gli eventi…</div></div>`).join('');
+}
+// auto = false: un messaggio di una conversazione precedente. La proposta non cerca da sola: l'agenda nel frattempo è cambiata
+// e una vecchia richiesta non deve ripresentarsi pronta da confermare; con «Cerca di nuovo» si rifà la ricerca (e si conferma).
+function collega(el, r, courseId, auto = true) {
+  el._actions = r.actions; el._doc = r.doc; el._elim = r.elim || []; el._courseId = courseId;
+  if (r.actions.some(a => a.type === 'event')) controllaAzioni(el);
+  if (!el._elim.length) return;
+  if (auto) cercaEliminazioni(el, courseId);
+  else el.querySelectorAll('.elim-card .elim-body').forEach(b => { b.className = 'elim-body'; b.innerHTML = `<div class="note">Proposta di una conversazione precedente: gli eventi nel frattempo possono essere cambiati.</div><div><button type="button" class="btn ghost sm" data-elim-ricerca>Cerca di nuovo gli eventi</button></div>`; });
+}
+async function cercaEliminazioni(msg, courseId, solo = null) {
+  await Promise.all(msg._elim.map(async (criteri, i) => {
+    if (solo !== null && solo !== i) return;
+    const card = msg.querySelector(`.elim-card[data-elim="${i}"]`); if (!card) return;
+    try {
+      const r = await api('agenda/eventi/cerca', { method: 'POST', body: { criteri, corso_id: courseId || undefined } });
+      card._res = r;
+      mostraElim(card);
+    } catch (err) { card.querySelector('.elim-body').innerHTML = `<span style="color:var(--bad)">Non riesco a cercare gli eventi: ${esc(err.message)}</span>`; }
+  }));
+}
+function mostraElim(card) {
+  const r = card._res, body = card.querySelector('.elim-body');
+  const evs = r.eventi.slice(0, MAX_ELIM);
+  if (!evs.length) { body.className = 'elim-body'; body.innerHTML = `<div class="note">Nessun evento corrisponde a questi criteri${r.nota ? ` · ${esc(r.nota)}` : ''}. Non c'è niente da eliminare.</div>`; return; }
+  body.className = 'elim-body';
+  body.innerHTML = `${r.nota ? `<div class="muted elim-nota">${esc(r.nota)}</div>` : ''}
+    ${r.totale > evs.length ? `<div class="note">Gli eventi trovati sono ${r.totale}: ne mostro ${evs.length} alla volta (i più vicini nel tempo). Dopo averli eliminati puoi chiedermi di continuare.</div>` : ''}
+    <div class="elim-tools"><button type="button" class="btn ghost sm" data-elim-all></button><span class="muted elim-tot"></span></div>
+    <ul class="elim-list sel-list">${evs.map(e => `<li style="--k:${catColor(e.category)}"><label><input type="checkbox" data-elim-ck="${esc(e.id)}" checked><span class="grow"><b>${esc(e.title)}</b>
+      <small>${fmtShort(e.date)} ${parse(e.date).getFullYear()} · ${e.all_day || !e.start ? 'tutto il giorno' : esc(e.start) + (e.end ? '–' + esc(e.end) : '')}${e.category ? ' · ' + esc(e.category) : ''}${e.course ? ' · ' + esc(e.course) : ''}</small></span></label></li>`).join('')}</ul>
+    <div class="elim-foot"><button type="button" class="btn danger" data-elim-del>${I.trash} <span></span></button><button type="button" class="btn ghost" data-elim-no>Non eliminare</button></div>`;
+  aggiornaElim(card);
+}
+const nEv = n => `${n} ${n === 1 ? 'evento' : 'eventi'}`;
+function aggiornaElim(card) {
+  const cks = [...card.querySelectorAll('[data-elim-ck]')], n = cks.filter(c => c.checked).length;
+  const del = card.querySelector('[data-elim-del]'); if (!del) return;
+  del.querySelector('span').textContent = n ? `Elimina ${nEv(n)}` : 'Elimina';
+  del.disabled = !n;
+  card.querySelector('.elim-tot').textContent = `${n} di ${cks.length} selezionati`;
+  card.querySelector('[data-elim-all]').textContent = n === cks.length ? 'Togli tutti' : 'Seleziona tutti';
+}
+async function clicElim(msg, el) {
+  const card = el.closest('.elim-card');
+  if (el.closest('[data-elim-ricerca]')) {
+    card.querySelector('.elim-body').innerHTML = '<span class="muted">Cerco gli eventi…</span>';
+    return cercaEliminazioni(msg, msg._courseId, +card.dataset.elim);
+  }
+  if (el.closest('[data-elim-all]')) {
+    const cks = [...card.querySelectorAll('[data-elim-ck]')], tutti = cks.every(c => c.checked);
+    cks.forEach(c => { c.checked = !tutti; }); return aggiornaElim(card);
+  }
+  if (el.closest('[data-elim-no]')) { card.querySelector('.elim-body').innerHTML = '<div class="note">Va bene, non elimino niente.</div>'; return; }
+  const del = el.closest('[data-elim-del]'); if (!del || del.disabled) return;
+  const ids = [...card.querySelectorAll('[data-elim-ck]:checked')].map(c => c.dataset.elimCk).slice(0, MAX_ELIM);
+  if (!ids.length) return;
+  del.disabled = true;
+  try {
+    const n = await eliminaEventi(ids);
+    card.querySelector('.elim-body').innerHTML = `<div class="note">${n ? `${nEv(n)} ${n === 1 ? 'eliminato' : 'eliminati'}: ${n === 1 ? 'è' : 'sono'} nel cestino (e per qualche secondo c'è «Annulla»).` : 'Gli eventi non c\'erano più.'}</div>`;
+  } catch (err) { del.disabled = false; toast(err.message, 'err'); }
 }
 
 // ---------- sovrapposizioni: le proposte «evento» controllate dal server contro l'agenda e tra loro ----------
@@ -255,12 +355,12 @@ function sceltaSovrapposti(n) {
 
 // una risposta dell'assistente: testo, eventuale dispensa (scheda del PDF) e azioni da confermare
 function assistantHTML(text, { live = false, courseId = null, fresh = false } = {}) {
-  const { clean, actions } = splitActions(text);
+  const { clean, actions, elim } = splitActions(text);
   let doc = splitDoc(clean);
   if (doc && !live && !doc.body.trim()) doc = null;   // tag rimasto vuoto: si mostra il testo com'è
   const part = t => (t ? `<div class="md">${md(t, { live })}</div>` : '');
   const html = doc ? part(doc.before) + docHTML(doc, { live, courseId, fresh }) + part(doc.after) : part(clean) || (live ? '' : '<div class="md"></div>');
-  return { html: html + (live ? '' : actionsHTML(actions)), actions, doc };
+  return { html: html + (live ? '' : actionsHTML(actions) + eliminazioniHTML(elim)), actions, doc, elim };
 }
 
 // ---------- dettatura: parli e il testo compare nel campo (riconoscimento vocale del browser) ----------
@@ -467,7 +567,7 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
     el.className = `msg ${role} ${cls}`;
     // un messaggio che non si riesce a disegnare si mostra come testo semplice: non ferma più il resto della chat
     try {
-      if (role === 'assistant') { const r = assistantHTML(text, { courseId }); el.innerHTML = r.html; el._actions = r.actions; el._doc = r.doc; if (r.actions.some(a => a.type === 'event')) controllaAzioni(el); }
+      if (role === 'assistant') { const r = assistantHTML(text, { courseId }); el.innerHTML = r.html; collega(el, r, courseId, false); }
       else { userText(el, text); if (att?.length) { el.insertAdjacentHTML('beforeend', allegatiMsgHTML(att)); el._att = att; } }
     } catch (err) {
       console.warn('Messaggio mostrato come testo semplice:', err);
@@ -519,6 +619,7 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
   };
   // la dispensa: "Crea il PDF" / "Riprova", e il testo da leggere in chat preparato solo quando lo apri
   box.addEventListener('toggle', e => { const d = e.target; if (d.matches?.('details.doc-read') && d.open) fillDocRead(d, d.closest('.msg')?._doc, courseId); }, true);
+  box.addEventListener('change', e => { const card = e.target.closest?.('.elim-card'); if (card && e.target.matches('[data-elim-ck]')) aggiornaElim(card); });
   box.addEventListener('click', async e => {
     const it = e.target.closest('[data-att-id]'), am = it && e.target.closest('.msg')?._att?.find(x => x.id === it.dataset.attId);
     if (am && e.target.closest('[data-att-open]')) return apriAllegato(am);
@@ -526,11 +627,12 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
     const msg = e.target.closest('.msg');
     if (msg?._raw && e.target.closest('[data-msg-save]')) return saveCard({ text: msg._raw });
     if (msg?._doc && e.target.closest('[data-doc-make]')) return makePdf(msg, courseId);
+    if (msg?._elim && e.target.closest('.elim-card')) return clicElim(msg, e.target);
     if (!msg || !msg._actions) return;
     const one = e.target.closest('[data-apply]'), all = e.target.closest('[data-apply-all]'), mv = e.target.closest('[data-move]');
     const run = async i => {
       const row = msg.querySelector(`.act[data-i="${i}"]`); if (row.classList.contains('done')) return false;
-      await applyAction(msg._actions[i], courseId);
+      await applyAction(msg._actions[i], courseId, msg._gruppo || '');
       row.classList.add('done'); row.querySelector('.act-warn')?.remove();
       row.querySelector('[data-apply]')?.insertAdjacentHTML('afterend', `<span class="pill">${I.check.replace('<svg', '<svg width="12" height="12"')} Aggiunto</span>`);
       row.querySelector('[data-apply]')?.remove();
@@ -555,6 +657,9 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
         let scelta = 'comunque';
         if (conf.length) { scelta = await sceltaSovrapposti(conf.length); if (!scelta) return; }
         let n = 0, saltate = 0, ferme = 0;
+        // gli eventi aggiunti insieme con «Aggiungi tutto» (piano di studio, ecc.) hanno lo stesso gruppo: si eliminano insieme dalla loro scheda
+        const nuovi = msg._actions.filter((x, i) => x.type === 'event' && !msg.querySelector(`.act[data-i="${i}"]`)?.classList.contains('done')).length;
+        msg._gruppo = nuovi > 1 ? 'g' + Array.from({ length: 11 }, () => Math.floor(Math.random() * 36).toString(36)).join('') : '';   // niente crypto.randomUUID: su http dalla rete (telefono) non c'è
         for (let i = 0; i < msg._actions.length; i++) if (!conf.includes(i) || scelta === 'comunque') n += await run(i) ? 1 : 0;
         if (scelta === 'sposta') {
           for (const i of conf) {   // una alla volta: ognuna si confronta con quelle già aggiunte
@@ -569,6 +674,7 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
         toast(saltate || ferme ? `Aggiunti ${n}; ${saltate ? `${saltate} sovrapposti lasciati da parte` : `${ferme} senza uno spazio libero`}` : 'Tutto aggiunto ✓');
       }
     } catch (err) { toast(err.message, 'err'); }
+    finally { if (msg) msg._gruppo = ''; }
   });
 
   async function send(text, opts = {}) {
@@ -640,7 +746,7 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
       out.innerHTML = think(false) + d.html + `<div class="note msg-cut" style="margin-top:8px">⚠️ ${esc(nota)}${rifai ? `<div><button type="button" class="btn ghost sm" data-rifai>Rifai con ${esc(rifai.label)}</button></div>` : ''}</div>`;
       const rf = rifai, b = out.querySelector('[data-rifai]');
       b?.addEventListener('click', () => { if (busy) return toast('Aspetta la fine della risposta', 'err'); b.disabled = true; send(domanda, { task, model: `${rf.provider || 'ollama'}|${rf.model}` }); });
-      out._actions = d.actions; out._doc = d.doc; if (d.actions.some(a => a.type === 'event')) controllaAzioni(out);
+      collega(out, d, courseId);
       hydrate(out, { courseId }); tools(out, acc);
       etichetta(out, usato);
       history.push({ role: 'assistant', content: acc, model: usato });
@@ -675,7 +781,7 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
       if (!fine) { if (acc.trim()) parziale('Risposta interrotta: la connessione si è chiusa prima della fine. Puoi chiedere al tutor di continuare.'); else throw new Error('Risposta interrotta: la connessione si è chiusa prima della fine'); return; }
       fermaDisegno();
       const done = assistantHTML(acc, { courseId, fresh: true });
-      out.innerHTML = think(false) + done.html; out._actions = done.actions; out._doc = done.doc; if (done.actions.some(a => a.type === 'event')) controllaAzioni(out);
+      out.innerHTML = think(false) + done.html; collega(out, done, courseId);
       hydrate(out, { courseId }); tools(out, acc); etichetta(out, usato);
       history.push({ role: 'assistant', content: acc, model: usato });
       onHistory(history.length);

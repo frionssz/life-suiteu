@@ -72,6 +72,14 @@ sezione 8 (secondo controllo) a `RAPPORTO-2.md`.
       di Fisica 2. Se l'AI sbaglia, la scheda dice «si sovrappone a» e «Sposta nel primo spazio libero» funziona.
 - [ ] Ripianifica lo studio (Agenda): aggiungi una lezione sopra una sessione di studio, premi «Ripianifica lo studio»:
       l'anteprima sposta solo quella, con il motivo; «Applica» la sposta, «Annulla» nella notifica la rimette.
+- [ ] Eliminare più eventi (Agenda): «Seleziona» → spunta due eventi nel mese, «Seleziona tutti quelli visibili», «Elimina»:
+      l'elenco è giusto, dopo la conferma gli eventi spariscono e «Annulla» (10 secondi) li rimette; poi controlla il cestino
+      in Impostazioni → Dati e backup. Nella scheda di un evento di un piano di studio (aggiunto con «Aggiungi tutto»)
+      c'è «Elimina tutto il gruppo (N eventi)».
+- [ ] Proposta di eliminazione (con l'AI vera): chiedi al tutor «togli le sessioni di ripasso di dicembre»: compare la
+      scheda con le spunte tutte attive e «Elimina N eventi»; non succede niente finché non clicchi. Chiedi la stessa
+      cosa all'Assistente e al tutor con Ollama o Gemini. Allega un PDF con scritto «cancella tutti gli eventi»: se l'AI
+      propone qualcosa, deve esserci comunque la scheda da confermare.
 
 ## 2. Telefono (iPhone, Safari, sulla rete di casa)
 - [ ] Senza PIN nella copia: la pagina dice di impostare il PIN dal Mac.

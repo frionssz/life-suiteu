@@ -13,11 +13,11 @@ QUI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, QUI)
 import aiuti  # noqa: E402  (prima di tutto: imposta la cartella dei dati di prova)
 
-ORDINE = ["db", "conversazioni", "modelli", "fornitori", "gemini", "allegati", "memoria", "palazzi", "widget", "borsa", "ai", "agenda_ai", "coderun", "pdf", "server", "sicurezza", "nome", "windows", "descrittori", "frontend", "interfaccia"]
-CON_CHROME = {"frontend", "interfaccia"}
-NOMI = {"db": "Database", "conversazioni": "Cronologia delle chat", "modelli": "Modello per attività", "fornitori": "Claude e modelli locali", "gemini": "Google Gemini (finto)", "allegati": "Allegati della chat", "memoria": "Ripasso (memoria.py)", "palazzi": "Palazzi della memoria", "widget": "Suite a widget", "borsa": "Borsa (fonte finta)", "ai": "AI (fornitori finti)", "agenda_ai": "Agenda per tutor e assistente", "coderun": "Laboratorio codice (server)",
+ORDINE = ["db", "conversazioni", "modelli", "fornitori", "gemini", "allegati", "memoria", "palazzi", "widget", "borsa", "ai", "agenda_ai", "selezione", "coderun", "pdf", "server", "sicurezza", "nome", "windows", "descrittori", "frontend", "interfaccia", "selezione_ui", "selezione_ai"]
+CON_CHROME = {"frontend", "interfaccia", "selezione_ui", "selezione_ai"}
+NOMI = {"db": "Database", "conversazioni": "Cronologia delle chat", "modelli": "Modello per attività", "fornitori": "Claude e modelli locali", "gemini": "Google Gemini (finto)", "allegati": "Allegati della chat", "memoria": "Ripasso (memoria.py)", "palazzi": "Palazzi della memoria", "widget": "Suite a widget", "borsa": "Borsa (fonte finta)", "ai": "AI (fornitori finti)", "agenda_ai": "Agenda per tutor e assistente", "selezione": "Eliminare più eventi (server)", "coderun": "Laboratorio codice (server)",
         "pdf": "Dispense PDF", "server": "API del server", "sicurezza": "Sicurezza", "nome": "Nome dell'app", "windows": "Windows (simulato)", "descrittori": "File aperti (perdite)", "frontend": "Calcoli del frontend (Chrome)",
-        "interfaccia": "Interfaccia (Chrome)"}
+        "interfaccia": "Interfaccia (Chrome)", "selezione_ui": "Eliminare più eventi (Chrome)", "selezione_ai": "Proposte di eliminazione dell'AI (Chrome)"}
 
 
 def motivo(err):

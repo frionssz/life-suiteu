@@ -3832,3 +3832,50 @@ body.ls-velo::after{content:"";position:fixed;inset:0;z-index:199;background:var
   .modal-b{overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
   .modal-f{flex:none}
 }
+
+/* ---------- eliminare più eventi insieme ---------- */
+.pk{display:none;flex:none;width:20px;height:20px;border-radius:7px;border:1.5px solid var(--ink-3);background:var(--card-solid);place-items:center;color:#fff;box-sizing:border-box}
+.pk svg{width:12px;height:12px;opacity:0;stroke-width:3.4}
+.pk.on{background:var(--accent);border-color:var(--accent)}
+.pk.on svg{opacity:1}
+.cal-wrap.pick .pk{display:inline-grid}
+.cal-wrap.pick .evc .ring{display:none}
+.cal-wrap.pick .evc .evc-actions{display:none}
+.cal-wrap.pick .evc{cursor:pointer}
+.cal-wrap.pick .evc .pk{margin-top:1px}
+.ev-chip .pk,.tgrid .blk .pk{width:13px;height:13px;border-radius:4px;border-width:1.3px;vertical-align:-2px;margin-right:4px}
+.ev-chip .pk svg,.tgrid .blk .pk svg{width:9px;height:9px}
+.cal-wrap.pick .ev-chip.picked,.cal-wrap.pick .blk.picked,.cal-wrap.pick .evc.picked,.cal-wrap.pick .res-item.picked{box-shadow:inset 0 0 0 2px var(--accent)}
+.cal-wrap.pick .ev-chip,.cal-wrap.pick .blk,.cal-wrap.pick .res-item{cursor:pointer}
+.cal-wrap.pick .res-item{display:flex;align-items:center;gap:10px}
+.pick-bar{position:sticky;bottom:var(--pad);z-index:30;margin-top:auto;align-self:center;display:flex;align-items:center;flex-wrap:wrap;justify-content:center;gap:8px 10px;padding:10px 14px;border-radius:22px;max-width:100%;box-shadow:0 10px 30px -12px rgba(0,0,0,.45);background:var(--card-solid);border:1px solid var(--stroke)}
+.pick-bar .pk-n{font-weight:700;font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pick-bar .pk-n small{font-weight:500;color:var(--ink-3);font-size:12px;margin-left:4px}
+.btn.pk-btn{display:inline-flex}
+.dp-pick{margin-left:auto}
+.sel-note{line-height:1.5;margin:0 0 10px;color:var(--ink-2);font-size:13.5px}
+.sel-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;max-height:min(46vh,380px);overflow:auto}
+.sel-list li{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border-radius:12px;background:var(--chip)}
+.sel-list .sel-dot{width:8px;height:8px;border-radius:50%;background:var(--k,var(--accent));margin-top:6px;flex:none}
+.sel-list b{display:block;font-size:14px;font-weight:600;line-height:1.3;overflow-wrap:anywhere}
+.sel-list small{color:var(--ink-3);font-size:12px}
+.ev-gruppo{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:14px;background:var(--chip);font-size:13px;color:var(--ink-2)}
+.ev-gruppo .grow{flex:1;min-width:160px}
+@media (max-width:860px){
+  .pick-bar{bottom:calc(var(--pad) + 74px)}
+  .pick-bar .btn{padding-left:12px;padding-right:12px}
+}
+
+/* ---------- la scheda «Proposta: eliminare eventi» nella chat (tutor e Assistente) ---------- */
+.elim-card{margin-top:10px;padding:12px 14px;border-radius:16px;background:color-mix(in srgb,var(--bad) 7%,var(--card-solid));border:1px solid color-mix(in srgb,var(--bad) 28%,var(--stroke));display:flex;flex-direction:column;gap:8px}
+.elim-h{display:flex;align-items:center;gap:8px;font-size:14px}
+.elim-ic{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:color-mix(in srgb,var(--bad) 14%,transparent);color:var(--bad)}
+.elim-ic svg{width:14px;height:14px}
+.elim-crit{display:flex;flex-wrap:wrap;gap:5px}
+.elim-body{display:flex;flex-direction:column;gap:8px;font-size:13px}
+.elim-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.elim-list{max-height:min(40vh,300px)}
+.elim-list li{padding:0}
+.elim-list label{display:flex;gap:10px;align-items:flex-start;width:100%;padding:8px 10px;cursor:pointer}
+.elim-list input{margin-top:3px;flex:none;width:16px;height:16px;accent-color:var(--bad)}
+.elim-foot{display:flex;gap:8px;flex-wrap:wrap}

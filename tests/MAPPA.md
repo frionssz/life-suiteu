@@ -18,6 +18,8 @@ di `test_sicurezza.py`…). Piano e decisioni: `PIANO-PUBBLICAZIONE.md`.
 | Avvio, router (`#/`, `#/agenda`, `#/studio/<id>/<scheda>`, `#/memoria`), barra laterale, orologio | static/index.html, js/app.js | ✓ | ✓ | ✓ |
 | Suite: programma, Attività, Obiettivi, Stato della giornata, settimana, meteo | js/pages/suite.js, js/components.js | ✓ | ✓ | ✓ |
 | Agenda: mese/settimana/giorno, eventi | js/pages/agenda.js, js/forms.js | ✓ | ✓ | ✓ |
+| Agenda: eliminare più eventi (modalità Seleziona, gruppi, cestino e Annulla) | js/selezione.js, js/pages/agenda.js, js/forms.js, js/components.js (eventCard con la casella), db.py (`elimina_eventi`, `ripristina_molti`, `group_id`), server.py (`/api/agenda/eventi/…`, `/api/agenda/gruppo`) | ✓ | ✓ | ✓ |
+| Tutor e Assistente: proposta di eliminare eventi (blocco `elimina`, scheda con le spunte, tetto 100, richieste da PDF) | js/ai.js (`splitActions`, `eliminazioniHTML`, `collega`), agenda_ai.py (`cerca_eventi`), ai.py (`ELIMINA_PROTOCOL`), SECURITY.md | ✓ | ✓ | ✓ |
 | Studio AI: riquadri esami, pagina esame (argomenti, materiali, link, mappe, quiz, flashcard, schede, tutor) | js/pages/studio.js | ✓ | ✓ | ✓ |
 | Memoria (secondo cervello): schede, ripasso FSRS, statistiche | js/pages/memoria.js, js/memoria.js, memoria.py | ✓ | ✓ | ✓ |
 | Moduli: evento, attività, obiettivo, esame | js/forms.js, js/lab.js, js/mollab.js, js/codelab.js (riquadri del modulo esame) | ✓ | ✓ | ✓ |

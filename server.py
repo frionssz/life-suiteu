@@ -700,6 +700,25 @@ class Handler(BaseHTTPRequestHandler):
             r = agenda_ai.controlla(pulite, db.list_rows("events"), db.get_settings().get("studio"), db.list_rows("courses"))
             return self.send_json(200, {"risultati": r})
 
+        # Eliminare più eventi insieme. Niente si perde: ogni evento va nel cestino e «ripristina» li rimette tutti.
+        # «cerca» è la proposta dell'AI: dai criteri (mai dagli id) trova gli eventi, al massimo MAX_PROPOSTA; non elimina.
+        if head == "agenda" and parts[1:] == ["eventi", "elimina"] and method == "POST":
+            b = self.body_json(limit=256 * 1024)
+            ev, mancanti = db.elimina_eventi(b.get("ids"))
+            return self.send_json(200, {"eliminati": ev, "mancanti": mancanti})
+        if head == "agenda" and parts[1:] == ["eventi", "ripristina"] and method == "POST":
+            b = self.body_json(limit=64 * 1024)
+            n, errori = db.ripristina_molti(b.get("trash_ids"))
+            return self.send_json(200, {"ripristinati": n, "errori": errori})
+        if head == "agenda" and parts[1:] == ["eventi", "cerca"] and method == "POST":
+            b = self.body_json(limit=16 * 1024)
+            corso = b.get("corso_id")
+            corso = corso if isinstance(corso, str) and db.get_row("courses", corso) else None
+            return self.send_json(200, agenda_ai.cerca_eventi(b.get("criteri"), db.list_rows("events"), db.list_rows("courses"), corso))
+        if head == "agenda" and len(parts) == 3 and parts[1] == "gruppo" and method == "GET":
+            ev = db.eventi_del_gruppo(parts[2])
+            return self.send_json(200, {"eventi": ev, "totale": len(ev)})
+
         # «Ripianifica lo studio» (Agenda): l'anteprima calcolata da agenda_ai.ripianifica, poi «applica» sposta gli eventi
         # tutti insieme. Ogni spostamento porta l'orario di prima: se nel frattempo l'evento è cambiato o non c'è più, si
         # salta. «Annulla» è lo stesso «applica» con prima e dopo scambiati.

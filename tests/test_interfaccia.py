@@ -2246,7 +2246,7 @@ class SuiteAWidget(ConChrome):
         self.c.aspetta("document.querySelectorAll('.wrow').length === 8")
         # misura: il meteo diventa medio, nel database e subito nella Suite
         self.c.valuta("(() => { const s = document.querySelector('[data-wrow=meteo-mac] [data-wmis]'); s.value = 'm'; s.dispatchEvent(new Event('change', {bubbles: true})); })()")
-        self.aspetta_api("/api/bootstrap", lambda d: (d["settings"]["widgets"]["mac"] or [{}])[1].get("misura") == "m")
+        self.aspetta_api("/api/bootstrap", lambda d: (d["settings"]["widgets"]["mac"] or [{}, {}])[1].get("misura") == "m")
         self.c.aspetta("document.querySelector('#view .wg[data-wtipo=meteo]').classList.contains('wg-m')")
         # galleria: Materie piccolo
         self.c.valuta("(() => { const it = document.querySelector('[data-gt=materie]'); it.querySelector('[data-gmis=s]').click(); it.querySelector('[data-gadd]').click(); })()")
@@ -2380,7 +2380,7 @@ class ModificaWidget(SuiteAWidget):
             self.c.chiama("Input.dispatchMouseEvent", type="mouseMoved", x=a[0] + (z[0] - a[0]) * k / 14, y=a[1] + (z[1] - a[1]) * k / 14, button="left", buttons=1)
             self.c.pompa(0.03)
         self.c.chiama("Input.dispatchMouseEvent", type="mouseReleased", x=z[0], y=z[1], button="left", clickCount=1)
-        lay = self.aspetta_api("/api/bootstrap", lambda d: (d["settings"]["widgets"]["mac"] or [{}])[1].get("tipo") == "stato")
+        lay = self.aspetta_api("/api/bootstrap", lambda d: (d["settings"]["widgets"]["mac"] or [{}, {}])[1].get("tipo") == "stato")
         self.assertEqual(self.ordine()[:3], [x["tipo"] for x in lay["settings"]["widgets"]["mac"]][:3])
         self.assertTrue(self.c.valuta("!!document.querySelector('.wg-grid.editing')"), "dopo il salvataggio resta in modifica")
         # un clic su un widget apre le opzioni e non i suoi pulsanti (qui «+ Evento» del programma)

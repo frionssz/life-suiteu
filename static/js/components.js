@@ -76,7 +76,7 @@ export const subjectPill = (course, attrs = '') => `<a class="subj" href="#/stud
 
 // ---------- scheda evento, come una riga del Calendario di Apple ----------
 // a sinistra l'orario, poi una barretta del colore della categoria, il titolo e i dettagli
-export function eventCard(e, { showDate = false, next = false } = {}) {
+export function eventCard(e, { showDate = false, next = false, pick = null } = {}) {   // pick: true/false = la casella della selezione (Agenda), null = niente
   const st = eventState(e), live = !e.done && st === 'now';
   const course = e.course_id && S.courses.find(c => c.id === e.course_id);
   const links = e.links || [];
@@ -91,8 +91,8 @@ export function eventCard(e, { showDate = false, next = false } = {}) {
     e.location ? `<span class="evc-loc">${I.pin}${esc(e.location)}</span>` : '',
   ].filter(Boolean).join('');
   const bang = e.priority === 'alta' && !e.done ? `<span class="bang" title="${PRIO.alta.label}">${PRIO.alta.bang}</span>` : '';
-  return `<article class="evc ${e.done ? 'done' : ''} ${live ? 'now' : ''} ${!e.done && st === 'past' ? 'past' : ''}" data-ev="${e.id}" style="--k:${e.category ? catColor(e.category) : 'var(--accent)'}">
-    <button class="ring" data-evdone title="${e.done ? 'Segna come da fare' : 'Segna come fatto'}">${I.check}</button>
+  return `<article class="evc ${e.done ? 'done' : ''} ${live ? 'now' : ''} ${!e.done && st === 'past' ? 'past' : ''} ${pick ? 'picked' : ''}" data-ev="${e.id}" style="--k:${e.category ? catColor(e.category) : 'var(--accent)'}">
+    ${pick === null ? '' : `<span class="pk ${pick ? 'on' : ''}" aria-hidden="true">${I.check}</span>`}<button class="ring" data-evdone title="${e.done ? 'Segna come da fare' : 'Segna come fatto'}">${I.check}</button>
     <div class="evc-time ${allDay ? 'allday' : ''}">${time}</div>
     <div class="evc-body">
       <div class="evc-top"><h4 class="evc-title">${bang}${esc(e.title)}</h4>${state}</div>

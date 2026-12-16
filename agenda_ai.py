@@ -788,3 +788,83 @@ def ripianifica(eventi, studio, corsi=(), adesso=None, includi_passate=False):
         spostamenti.append({**voce, "dopo": dopo, "motivo": perche})
         sistemate.append({**e, **dopo})
     return {"spostamenti": spostamenti, "senza_posto": senza, "restano": restano}
+
+
+# ---------------------------------------------------------------- eliminare eventi: la proposta dell'AI
+# L'AI non elimina mai niente e non conosce gli id: indica solo i CRITERI (esame, titolo, periodo, categoria) in un blocco
+# `elimina`; l'app cerca qui gli eventi e li mostra in una scheda con le spunte, e l'eliminazione parte solo dal clic
+# dell'utente. Vale per qualsiasi richiesta di eliminare, anche se nasce da un testo letto in un materiale o in un PDF.
+MAX_PROPOSTA = 100          # eventi al massimo in una proposta
+_ALIAS_CRITERI = {"corso": "esame", "course": "esame", "exam": "esame", "title": "titolo", "category": "categoria",
+                  "da": "dal", "from": "dal", "a": "al", "to": "al", "fino_al": "al", "dal_giorno": "dal"}
+_DATA_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def pulisci_criteri(criteri):
+    """I criteri dell'AI ripuliti: solo testi brevi e date valide. Alias comuni (corso, da, a…) accettati perché i
+    modelli piccoli non rispettano sempre i nomi. Alza ValueError se non resta nessun criterio vero."""
+    if not isinstance(criteri, dict):
+        raise ValueError("I criteri devono essere un oggetto")
+    c = {}
+    for k, v in criteri.items():
+        k = _ALIAS_CRITERI.get(str(k).strip().lower(), str(k).strip().lower())
+        if k in ("esame", "titolo", "categoria", "ambito") and isinstance(v, str) and v.strip():
+            c[k] = v.strip()[:200]
+        elif k in ("dal", "al", "giorno", "data") and isinstance(v, str):
+            v = v.strip()
+            if _DATA_RE.match(v):
+                try:
+                    datetime.date.fromisoformat(v)
+                    c["giorno" if k == "data" else k] = v
+                except ValueError:
+                    raise ValueError(f"La data «{v}» non esiste")
+            elif v:
+                raise ValueError(f"La data «{v[:20]}» non è nel formato AAAA-MM-GG")
+    if "giorno" in c:
+        c.setdefault("dal", c["giorno"])
+        c.setdefault("al", c["giorno"])
+        del c["giorno"]
+    if c.get("dal") and c.get("al") and c["dal"] > c["al"]:
+        c["dal"], c["al"] = c["al"], c["dal"]
+    if not any(k in c for k in ("esame", "titolo", "categoria", "dal", "al")):
+        raise ValueError("Servono dei criteri per trovare gli eventi (esame, titolo, periodo o categoria)")
+    return c
+
+
+def cerca_eventi(criteri, eventi, corsi, corso_ambito=None, massimo=MAX_PROPOSTA):
+    """Gli eventi che corrispondono ai criteri (tutti insieme), dal più vecchio. `corso_ambito` = l'esame del tutor da cui
+    arriva la richiesta: se l'AI non nomina un esame e non dice «ambito: tutto», si cercano solo i suoi eventi.
+    Restituisce {criteri, eventi (al massimo `massimo`), totale, nota}."""
+    c = pulisci_criteri(criteri)
+    ids_corso, nota = None, ""
+    if c.get("esame"):
+        parole = norma(c["esame"])
+        esatti = [k for k in corsi if norma(k.get("name")) == parole]
+        trovati = esatti or [k for k in corsi if corso_nominato(parole, k)]
+        if not trovati:
+            return {"criteri": c, "eventi": [], "totale": 0, "nota": f"Non trovo nessun esame chiamato «{c['esame']}»."}
+        ids_corso = {k["id"] for k in trovati}
+    elif corso_ambito and str(c.get("ambito", "")).lower() not in ("tutto", "tutta l'agenda", "agenda"):
+        ids_corso = {corso_ambito}
+        nota = "Cerco solo tra gli eventi di questo esame."
+    titolo = " ".join(norma(c["titolo"])) if c.get("titolo") else ""
+    cat = " ".join(norma(c["categoria"])) if c.get("categoria") else ""
+    nomi = {k["id"]: k.get("name") or "" for k in corsi}
+    trovati = []
+    for e in eventi:
+        if ids_corso is not None and e.get("course_id") not in ids_corso:
+            continue
+        if c.get("dal") and e["date"] < c["dal"] or c.get("al") and e["date"] > c["al"]:
+            continue
+        if cat and " ".join(norma(e.get("category"))) != cat:
+            continue
+        if titolo:
+            t = " ".join(norma(e.get("title")))
+            if not all(w in t for w in titolo.split()):
+                continue
+        trovati.append(e)
+    trovati.sort(key=lambda e: (e["date"], e.get("start") or "", e["id"]))
+    snello = lambda e: {"id": e["id"], "title": e["title"], "date": e["date"], "start": e.get("start") or "", "end": e.get("end") or "",
+                        "all_day": bool(e.get("all_day")), "category": e.get("category") or "", "course": nomi.get(e.get("course_id") or "", ""),
+                        "group_id": e.get("group_id") or ""}
+    return {"criteri": c, "eventi": [snello(e) for e in trovati[:massimo]], "totale": len(trovati), "nota": nota}

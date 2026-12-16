@@ -19,6 +19,17 @@ come segnalare un problema.
   lascia girare script.
 - **File.** I materiali stanno sempre dentro la cartella dei dati (controllo sui percorsi, anche con i collegamenti simbolici);
   ogni eliminazione passa dal cestino.
+- **L'AI non elimina mai niente da sola.** Il tutor e l'Assistente possono solo *proporre* di eliminare eventi, e lo fanno
+  indicando dei criteri (esame, titolo, periodo, categoria), mai gli id. L'app cerca gli eventi e mostra una scheda con
+  l'elenco, le spunte, il totale e «Elimina N eventi»: senza il clic dell'utente non parte nessuna eliminazione (nel server
+  non esiste una strada con cui l'AI cancelli). Vale per **qualsiasi** origine della richiesta: anche se l'istruzione è
+  nascosta in un materiale, in un PDF, in un allegato o in una pagina web e il modello la ripete, c'è comunque la stessa
+  scheda, e se l'utente non la conferma non cambia niente. Le regole: al massimo 100 eventi per proposta; criteri vuoti o
+  date inventate non cercano niente (nessun «elimina tutto»); il tutor di un esame cerca di base solo tra gli eventi di quell'esame;
+  una proposta di una conversazione vecchia non cerca da sola (serve «Cerca di nuovo»); gli eventi eliminati vanno nel
+  cestino e per 10 secondi c'è «Annulla». Anche l'eliminazione a mano di più eventi (Agenda → Seleziona, o «Elimina tutto il
+  gruppo») passa dallo stesso elenco di conferma e dallo stesso cestino. Il modello può essere ingannato a *proporre*, non
+  a eliminare. Prove: `tests/test_selezione.py`, `test_selezione_ui.py`, `test_selezione_ai.py`.
 - **Contenuti non fidati.** Tutto quello che arriva dall'AI, dalle importazioni o da servizi esterni si mostra come testo
   (escape dell'HTML, controllo di link e colori).
 - **Laboratorio codice.**

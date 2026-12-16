@@ -2,6 +2,7 @@
 import { S, db, catColor, courseColor, shownColor } from './store.js';
 import { $, $$, esc, safeUrl, I, modal, toast, today, confirmBox, toMin, parse, GIORNI, MESI, guardForm, unaVolta, sicuro } from './util.js';
 import { linkKind, hostOf, cpill, prio } from './components.js';
+import { eliminaConConferma, delGruppo } from './selezione.js';
 import { labFormHTML, bindLabForm, labFormValue } from './lab.js';
 import { molFormHTML, bindMolForm, molFormValue } from './mollab.js';
 import { codeFormHTML, bindCodeForm, codeFormValue } from './codelab.js';
@@ -104,6 +105,7 @@ export function eventView(ev) {
   const when = `${GIORNI[d.getDay()].replace(/^./, x => x.toUpperCase())} ${d.getDate()} ${MESI[d.getMonth()]} ${d.getFullYear()}`;
   const links = ev.links || [];
   const p = prio(ev.priority);
+  const gruppo = delGruppo(ev);          // gli eventi creati insieme a questo (stesso gruppo), compreso lui
   const m = modal({
     title: esc(ev.title),
     body: `<div class="ev-view">
@@ -117,6 +119,7 @@ export function eventView(ev) {
       ${course ? `<a class="ev-course" href="#/studio/${course.id}" data-close style="--c:${courseColor(course)}"><span class="badge">${esc(course.name.slice(0, 2).toUpperCase())}</span><div class="grow"><b>${esc(course.name)}</b><span>Apri la pagina dell'esame</span></div>${I.right}</a>` : ''}
       ${links.length ? `<div class="ev-links">${links.map(l => { const k = linkKind(l); return `<a class="ev-link" href="${esc(safeUrl(l.url))}" target="_blank" rel="noopener" style="--c:${k.c}"><span class="ev-link-ic">${k.icon()}</span><div class="grow"><b>${esc(l.title || hostOf(l.url))}</b><span>${k.name} · ${esc(hostOf(l.url))}</span></div>${I.ext}</a>`; }).join('')}</div>` : ''}
       ${ev.notes ? `<div class="note" style="white-space:pre-wrap">${esc(ev.notes)}</div>` : ''}
+      ${gruppo.length > 1 ? `<div class="ev-gruppo"><span class="grow">Creato insieme ad altri ${gruppo.length - 1} ${gruppo.length === 2 ? 'evento' : 'eventi'} (piano di studio, aggiunta multipla o importazione).</span><button class="btn danger sm" data-del-group>${I.trash} Elimina tutto il gruppo (${gruppo.length} eventi)</button></div>` : ''}
     </div>`,
     footer: `<button class="btn danger left" data-del title="Sposta nel cestino">${I.trash}</button><button class="btn ghost" data-edit>${I.edit} Modifica</button>
       <button class="btn ${ev.done ? 'ghost' : 'accent'}" data-done>${ev.done ? 'Segna come da fare' : `${I.check} Segna come fatto`}</button>`,
@@ -124,6 +127,12 @@ export function eventView(ev) {
   $('[data-done]', m.el).onclick = sicuro(async () => { await db.set('events', ev.id, { done: !ev.done }); m.close(); toast(ev.done ? 'Evento rimesso tra quelli da fare' : 'Fatto ✓ · spostato nei completati'); });
   $('[data-edit]', m.el).onclick = () => { m.close(); eventForm(S.events.find(x => x.id === ev.id)); };
   $('[data-del]', m.el).onclick = sicuro(async () => { m.close(); await db.del('events', ev.id, { label: 'Evento eliminato' }); });
+  const dg = $('[data-del-group]', m.el);
+  if (dg) dg.onclick = sicuro(async () => {
+    // l'elenco può essere cambiato da quando si è aperta la scheda: si ricalcola
+    const evs = delGruppo(ev);
+    if (await eliminaConConferma(evs, { titolo: `Eliminare tutto il gruppo (${evs.length} ${evs.length === 1 ? 'evento' : 'eventi'})?` })) m.close();
+  });
   return m;
 }
 

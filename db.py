@@ -21,7 +21,7 @@ KEEP_OTHER_BACKUPS = 30    # backup manuali e di sicurezza (prima di import/ripr
 # Colonne per tabella. Quelle in JSON_COLS sono salvate come JSON.
 TABLES = {
     "events":    ["title", "date", "start", "end", "all_day", "category", "priority", "location", "notes", "links",
-                  "done", "course_id"],
+                  "done", "course_id", "group_id"],
     "tasks":     ["title", "notes", "due", "priority", "done", "done_at", "goal_id", "course_id"],
     "goals":     ["title", "description", "deadline", "category", "progress", "status"],
     "courses":   ["name", "code", "professor", "cfu", "color", "semester", "exam_date", "notes", "passed", "grade",
@@ -74,7 +74,8 @@ AI_TABLES = {"conversations", "chat_files"}
 
 # Colonne aggiunte dopo la prima versione: vengono create se mancano, senza toccare i dati esistenti.
 MIGRATIONS = {
-    "events": [("done", "INTEGER DEFAULT 0"), ("course_id", "TEXT")],
+    # group_id = chi ha creato insieme più eventi (piano di studio dell'AI, «Aggiungi tutto», un'importazione)
+    "events": [("done", "INTEGER DEFAULT 0"), ("course_id", "TEXT"), ("group_id", "TEXT")],
     # features = funzioni facoltative dell'esame (vedi FEATURES): gli esami di prima la leggono vuota, cioè tutto spento
     "courses": [("passed", "INTEGER DEFAULT 0"), ("grade", "TEXT"), ("features", "TEXT")],
     # origin = "tutor" per i file creati dal tutor (dispense PDF, grafici salvati); source_key collega una
@@ -239,6 +240,15 @@ def now_iso():
 
 def new_id():
     return uuid.uuid4().hex[:12]
+
+
+GROUP_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+MAX_ELIMINA = 500        # eventi eliminabili con una sola richiesta (selezione manuale)
+
+
+def new_group_id():
+    """L'identificativo di un gruppo di eventi creati insieme."""
+    return "g" + uuid.uuid4().hex[:11]
 
 
 _LIBERE = []                       # connessioni non usate da nessun thread, pronte a essere riprese
@@ -516,6 +526,8 @@ def _clean(table, data):
                 if len(v) > MAX_TEXT:     # mai tagliare in silenzio: meglio un errore che dice cosa succede
                     raise ValueError(f"Testo troppo lungo nel campo «{col}» ({len(v):,} caratteri, al massimo {MAX_TEXT:,})".replace(",", "."))
             out[col] = v
+    if table == "events" and "group_id" in out and not (isinstance(out["group_id"], str) and GROUP_RE.fullmatch(out["group_id"])):
+        out["group_id"] = None      # un identificativo di gruppo è una sigla breve (lettere, cifre, - e _), niente altro
     return out
 
 
@@ -553,6 +565,49 @@ def update(table, rid, data):
     with tx():
         conn().execute(f"UPDATE {table} SET {sets} WHERE id=?", list(d.values()) + [rid])
     return get_row(table, rid)
+
+
+def elimina_eventi(ids, massimo=MAX_ELIMINA):
+    """Più eventi nel cestino in una volta sola (tutto o niente). ids = id degli eventi; quelli che non esistono più si
+    saltano. Restituisce (eliminati, mancanti): ogni eliminato porta l'id del cestino, per «Annulla»."""
+    if not isinstance(ids, list) or not ids or not all(isinstance(i, str) and i for i in ids):
+        raise ValueError("Servono gli eventi da eliminare")
+    ids = list(dict.fromkeys(ids))
+    if len(ids) > massimo:
+        raise ValueError(f"Si possono eliminare al massimo {massimo} eventi alla volta (ne hai scelti {len(ids)})")
+    eliminati, mancanti = [], []
+    with tx():
+        for i in ids:
+            e = get_row("events", i)
+            if not e:
+                mancanti.append(i)
+                continue
+            tid = soft_delete("events", i)
+            eliminati.append({"id": i, "title": e["title"], "date": e["date"], "start": e.get("start") or "", "trash_id": tid})
+    return eliminati, mancanti
+
+
+def ripristina_molti(trash_ids):
+    """«Annulla» di un'eliminazione multipla: ogni elemento torna per conto suo, quello che non si può rimettere
+    (es. non è più nel cestino) si segnala senza fermare gli altri. Restituisce (ripristinati, errori)."""
+    if not isinstance(trash_ids, list) or not trash_ids or len(trash_ids) > MAX_ELIMINA or \
+            not all(isinstance(i, int) and not isinstance(i, bool) for i in trash_ids):
+        raise ValueError("Servono gli elementi del cestino da rimettere")
+    n, errori = 0, []
+    for t in trash_ids:
+        try:
+            restore_trash(t)
+            n += 1
+        except (KeyError, ValueError) as e:
+            errori.append(str(e.args[0] if e.args else e))
+    return n, errori
+
+
+def eventi_del_gruppo(gid):
+    """Gli eventi creati insieme (stesso group_id), per data e ora."""
+    if not isinstance(gid, str) or not GROUP_RE.fullmatch(gid):
+        return []
+    return sorted(list_rows("events", "group_id=?", (gid,)), key=lambda e: (e["date"], e.get("start") or "", e["id"]))
 
 
 def delete(table, rid):
@@ -2320,6 +2375,7 @@ def import_all(data, mode="merge"):
                 c.execute("DELETE FROM uso_giorni")
         unione = {"aggiunti": 0, "aggiornati": 0, "tenuti": 0}    # il riepilogo di «Unisci» (D7)
         cat_viste = []                                              # le categorie degli eventi che entrano
+        gruppo_imp, in_gruppo = new_group_id(), 0     # «Unisci»: gli eventi nuovi senza gruppo ne formano uno solo
         for t in EXPORT_TABLES:
             rows = data.get(t) or []
             for r in rows:
@@ -2340,8 +2396,17 @@ def import_all(data, mode="merge"):
                             continue
                         if t == "events" and isinstance(r.get("category"), str) and r["category"]:
                             cat_viste.append(r["category"])
+                        if t == "events" and esito == "aggiunti" and not r.get("group_id"):
+                            r = {**r, "group_id": gruppo_imp}
+                            in_gruppo += 1
+                        elif t == "events" and esito == "aggiornati" and not r.get("group_id"):
+                            vecchio = c.execute("SELECT group_id FROM events WHERE id=?", (str(r["id"]),)).fetchone()
+                            if vecchio and vecchio[0]:       # il file di un'altra epoca non fa perdere il gruppo di prima
+                                r = {**r, "group_id": vecchio[0]}
                     insert(t, r, rid=str(r["id"]), keep_ts=True)
             counts[t] = len(rows)
+        if in_gruppo == 1:      # un evento da solo non è un gruppo
+            c.execute("UPDATE events SET group_id=NULL WHERE group_id=?", (gruppo_imp,))
         for r in data.get("daylog") or []:
             if isinstance(r, dict) and r.get("date"):
                 if mode == "replace":
