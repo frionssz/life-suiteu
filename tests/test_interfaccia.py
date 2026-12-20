@@ -498,7 +498,7 @@ class ModelloPerAttivita(ConChrome):
         self.apri("Mac", False)
         self.errori()
         self.apri_ai()
-        self.c.aspetta("document.querySelectorAll('#s-tasks .tk-row').length === 7", timeout=10)
+        self.c.aspetta("document.querySelectorAll('#s-tasks .tk-row').length === 8", timeout=10)
         self.assertIn("Haiku", self.c.valuta("document.querySelector('#s-tasks .note').textContent"))
         # la riga della dispensa: Sonnet, alto; cambio in Opus, alto → salvato
         self.assertEqual(self.c.valuta("[document.querySelector('[data-task-model=dispensa]').value, document.querySelector('[data-task-effort=dispensa]').value].join()"), "claude_code|sonnet,high")
@@ -568,7 +568,7 @@ class ModelloPerAttivita(ConChrome):
             self.c.aspetta(PRONTA, timeout=30)
             self.errori()
             self.apri_ai()
-            self.c.aspetta("document.querySelectorAll('#s-tasks .tk-row').length === 7", timeout=10)
+            self.c.aspetta("document.querySelectorAll('#s-tasks .tk-row').length === 8", timeout=10)
             self.c.aspetta("document.querySelector('#s-ostato')?.textContent.includes('2 modelli')", timeout=10)
             # una riga ha i gruppi Claude Code e Ollama, con i modelli dall'elenco di Ollama
             gruppi = self.c.valuta("[...document.querySelectorAll('[data-task-model=flashcards] optgroup')].map(g => g.label + ':' + [...g.children].map(o => o.value).join(','))")
@@ -753,7 +753,7 @@ class GeminiImpostazioni(ConChrome):
         self.clic("[data-act=settings]")
         self.c.aspetta("document.querySelector('.set-nav')")
         self.clic("[data-st=ai]")
-        self.c.aspetta("document.querySelector('#s-gkey') && document.querySelectorAll('#s-tasks .tk-row').length === 7", timeout=10)
+        self.c.aspetta("document.querySelector('#s-gkey') && document.querySelectorAll('#s-tasks .tk-row').length === 8", timeout=10)
         self.assertTrue(self.c.valuta("!!document.querySelector('input[name=prov][value=gemini]')"), "manca la scheda di Gemini")
         self.c.valuta("document.querySelector('#s-gemini').closest('details').open = true")
         # una chiave sbagliata: il motivo, e non si salva
@@ -795,7 +795,7 @@ class GeminiImpostazioni(ConChrome):
         self.clic("[data-act=settings]")
         self.c.aspetta("document.querySelector('.set-nav')")
         self.clic("[data-st=ai]")
-        self.c.aspetta("document.querySelectorAll('#s-tasks .tk-row').length === 7", timeout=10)
+        self.c.aspetta("document.querySelectorAll('#s-tasks .tk-row').length === 8", timeout=10)
         self.assertIn("Gemini e la privacy", self.c.valuta("document.querySelector('.gm-privacy-breve')?.textContent || ''"))
         self.assertEqual(self.c.valuta("[...document.querySelectorAll('[data-task-model=flashcards] option')].filter(o => o.value.startsWith('gemini')).map(o => o.textContent)"),
                          ["Collega Gemini con la tua chiave…"])
@@ -3545,6 +3545,153 @@ class NomeDellApp(ConChrome):
         sotto = self.c.valuta("document.getElementById('pg-sub').textContent")
         self.assertEqual(sotto, "Life SuiteU")
         self.s.put("/api/settings", {"name": ""})
+
+
+class IndiciInterfaccia(ConChrome):
+    """Gli indici dei materiali: la scheda in Impostazioni → Intelligenza artificiale (avanzamento, «Prepara gli indici»,
+    «Ferma», l'interruttore «Migliora con l'AI» e cosa dice sulla privacy) e la riga nella scheda Materiali di un esame."""
+
+    ambiente = {"LS_INDICI_AVVIO": "0"}
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.corso, _ = semina(cls.s)
+
+    def tearDown(self):
+        self.assertEqual(self.errori(), [])
+
+    def pronti(self, n):
+        fine = time.time() + 40
+        while time.time() < fine:
+            st = self.s.get("/api/indici").json
+            if not st["stati"].get("attesa") and st["senza_indice"] == 0 and sum(st["stati"].values()) >= n:
+                return st
+            self.c.pompa(0.3)
+        self.fail(f"gli indici non sono finiti: {self.s.get('/api/indici').json}")
+
+    def test_impostazioni_e_scheda_materiali(self):
+        self.apri("Mac", False)
+        self.errori()
+        st = self.pronti(2)
+        self.clic("[data-act=settings]")
+        self.c.aspetta("document.querySelector('.set-nav')")
+        self.clic("[data-st=ai]")
+        self.c.aspetta("document.querySelector('#s-indici .idx-card')", timeout=10)
+        testo = lambda: self.c.valuta("document.querySelector('#s-indici').textContent")
+        self.assertIn(f"{st['stati'].get('pronto', 0)} pronti su 2", testo())
+        self.assertFalse(self.c.valuta("document.querySelector('#s-idx-ai').checked"), "spento di base")
+        self.assertIn("niente lascia", testo())
+        # l'interruttore: acceso dice dove va il testo
+        self.clic("#s-idx-ai")
+        self.aspetta_api("/api/bootstrap", lambda d: d["settings"]["indici"]["migliora_ai"] is True)
+        self.c.aspetta("/accesa per gli indici/.test(document.querySelector('#s-indici').textContent)", timeout=10)
+        self.assertIn("Ollama resta sul", testo())
+        self.clic("#s-idx-ai")
+        self.aspetta_api("/api/bootstrap", lambda d: d["settings"]["indici"]["migliora_ai"] is False)
+        self.c.aspetta("/Con l'AI spenta/.test(document.querySelector('#s-indici').textContent)", timeout=10)
+        # i materiali di prima: nessuna riga → «Prepara gli indici» (e l'avanzamento arriva da solo)
+        self.s.sql("DELETE FROM materiali_indice")
+        self.c.valuta("location.hash = '#/suite'")
+        self.clic("[data-act=settings]")
+        self.c.aspetta("document.querySelector('.set-nav')")
+        self.clic("[data-st=ai]")
+        self.c.aspetta("document.querySelector('#s-indici [data-idx=avvia]')", timeout=10)
+        self.assertIn("Prepara gli indici (2)", self.c.valuta("document.querySelector('#s-indici [data-idx=avvia]').textContent"))
+        self.clic("#s-indici [data-idx=avvia]")
+        self.aspetta_api("/api/indici", lambda d: not d["stati"].get("attesa") and d["senza_indice"] == 0)
+        self.c.aspetta("/2 pronti su 2/.test(document.querySelector('#s-indici').textContent)", timeout=15)
+        # «Ferma» c'è solo quando c'è qualcosa da fare; in pausa il pulsante diventa «Riprendi»
+        self.s.post("/api/indici/ferma")
+        self.carica_nuovo()
+        self.c.valuta("document.querySelector('[data-st=sicurezza]').click()")
+        self.clic("[data-st=ai]")
+        self.c.aspetta("/Riprendi \\(1\\)/.test(document.querySelector('#s-indici').textContent)", timeout=10)
+        self.assertIn("In pausa", self.c.valuta("document.querySelector('#s-indici').textContent"))
+        self.clic("#s-indici [data-idx=avvia]")
+        self.aspetta_api("/api/indici", lambda d: not d["pausa"] and not d["stati"].get("attesa"))
+
+    def carica_nuovo(self):
+        self.s.carica(self.corso["id"], "nuovo.md", b"# Nuovo\ntesto\n")
+
+    def test_riga_nella_scheda_materiali(self):
+        self.apri("Mac", False)
+        self.pronti(2)
+        self.s.sql("DELETE FROM materiali_indice")
+        self.vai_a(f"#/studio/{self.corso['id']}/materiali", attesa=1.5)
+        self.c.aspetta("document.querySelector('.idx-bar') && !document.querySelector('.idx-bar').hidden", timeout=10)
+        self.assertIn("Indici per l'Assistente", self.c.valuta("document.querySelector('.idx-bar').textContent"))
+        self.clic(".idx-bar [data-idx=avvia]")
+        self.aspetta_api("/api/indici", lambda d: not d["stati"].get("attesa") and d["senza_indice"] == 0)
+        self.c.aspetta("/pronti su/.test(document.querySelector('.idx-bar').textContent) && !document.querySelector('.idx-bar [data-idx=avvia]')", timeout=15)
+        # nessuna riga più larga dello schermo sul telefono
+        self.apri("telefono", False)
+        self.vai_a(f"#/studio/{self.corso['id']}/materiali", attesa=1.5)
+        self.assertLessEqual(self.c.valuta("Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - innerWidth"), 1)
+
+
+class IndiciNellaChat(ConChrome):
+    """L'Assistente e gli indici: se per il piano mancano gli indici di alcuni materiali, sotto la risposta compare «Prepara gli
+    indici (N materiali)» (mai avviato da solo); dopo il clic gli indici si preparano e la riga lo dice. La nota «Ho usato gli
+    indici di…» è scritta sotto la risposta."""
+
+    ambiente = {"LS_INDICI_AVVIO": "0"}
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        import datetime, urllib.parse
+        cls.s.put("/api/settings", {"name": "Prova"})
+        cls.corso = cls.s.post("/api/courses", {"name": "Fisica II", "cfu": 9,
+                                                "exam_date": (datetime.date.today() + datetime.timedelta(days=40)).isoformat()}).json
+        testo = "Questa pagina contiene abbastanza testo per essere letta come una pagina vera di un libro di fisica."
+        cls.s.carica(cls.corso["id"], "uno.pdf", aiuti.pdf_di_prova([testo] * 3, [("Onde", 1), ("Ottica", 3)]), title=urllib.parse.quote("Dispensa uno"))
+        cls.attendi_indici()
+        cls.s.post("/api/indici/ferma")           # il secondo materiale resta senza indice
+        cls.s.carica(cls.corso["id"], "due.pdf", aiuti.pdf_di_prova([testo] * 2, [("Circuiti", 1)]), title=urllib.parse.quote("Dispensa due"))
+
+    @classmethod
+    def attendi_indici(cls, attesa=40):
+        fine = time.time() + attesa
+        while time.time() < fine:
+            st = cls.s.get("/api/indici").json
+            if not st["stati"].get("attesa") and st["senza_indice"] == 0:
+                return
+            time.sleep(0.3)
+        raise AssertionError("gli indici non sono finiti")
+
+    def chiedi(self, domanda):
+        for cv in self.s.get("/api/ai/conversations?scope=global").json:
+            self.s.delete(f"/api/ai/conversations/{cv['id']}")
+        self.s.risposta_ai("Ecco il piano.")
+        self.apri("Mac", False)
+        self.c.valuta("location.reload()")
+        self.c.aspetta(PRONTA, timeout=30)
+        self.errori()
+        self.clic("[data-act=ai]")
+        self.c.aspetta("document.querySelector('#drawer form textarea')")
+        self.c.valuta(f"""(() => {{ const t = document.querySelector('#drawer form textarea'); t.value = {json.dumps(domanda)};
+            document.querySelector('#drawer form').requestSubmit(); }})()""")
+        self.c.aspetta("document.querySelector('#drawer .msg.assistant .md') && document.querySelector('#drawer .msg-model')", timeout=20)
+        self.c.pompa(0.8)
+
+    def test_il_pulsante_prepara_gli_indici_che_mancano(self):
+        self.chiedi("Fammi un piano di studio per i miei esami")
+        testo = self.c.valuta("document.querySelector('#drawer .msg.assistant').textContent")
+        self.assertIn("Ho usato l'indice di 1 materiale su 2", testo)
+        self.assertIn("Dispensa due", testo)
+        bottone = self.c.valuta("(document.querySelector('#drawer .idx-offer [data-idx-prepara]') || {}).textContent || ''")
+        self.assertIn("Prepara gli indici (1 materiale)", bottone)
+        self.assertEqual(self.s.get("/api/indici").json["stati"].get("pronto"), 1, "la chat non prepara niente da sola")
+        self.clic("#drawer .idx-offer [data-idx-prepara]")
+        self.c.aspetta("/Gli indici sono pronti/.test(document.querySelector('#drawer .idx-offer').textContent)", timeout=30)
+        st = self.s.get("/api/indici").json
+        self.assertEqual((st["stati"].get("pronto"), st["stati"].get("attesa", 0), st["pausa"]), (2, 0, False))
+        # con tutti gli indici pronti la risposta non offre più niente e lo dice
+        self.chiedi("Fammi un piano di studio per i miei esami")
+        self.assertIsNone(self.c.valuta("document.querySelector('#drawer .idx-offer')"))
+        self.assertIn("Ho usato gli indici di tutti i 2 materiali", self.c.valuta("document.querySelector('#drawer .msg.assistant').textContent"))
+        self.assertEqual(self.errori(), [])
 
 
 if __name__ == "__main__":

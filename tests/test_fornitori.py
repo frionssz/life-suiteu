@@ -436,7 +436,7 @@ class Ragionamento(unittest.TestCase):
     def test_acceso_e_spento_per_attivita(self):
         cfg = {"provider": "claude_code", "tasks": {t: {"provider": "ollama", "model": "qwen3.5:9b"} for t in db.AI_ATTIVITA}}
         atteso = {"tutor": True, "quiz": True, "dispensa": True, "flashcards": False, "assistente": False, "mappe": False,
-                  "argomenti": False}
+                  "argomenti": False, "indici": False}
         self.assertEqual({t: ai.resolve(t, None, cfg)["think"] for t in db.AI_ATTIVITA}, atteso)
         cfg["tasks"]["tutor"]["think"] = False                                            # la riga lo spegne
         self.assertFalse(ai.resolve("tutor", None, cfg)["think"])

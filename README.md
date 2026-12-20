@@ -23,6 +23,7 @@ Una web app personale per organizzare giornata, agenda e studio universitario, c
 - **PDF e contesto con i modelli locali**: dei PDF Ollama riceve il testo estratto con i numeri di pagina (su macOS, con PDFKit); le scansioni senza testo vengono segnalate invece di essere ignorate. Il contesto si adatta al modello e alla RAM del computer; se materiali e conversazione non ci stanno si tolgono prima quelli meno recenti, e la risposta lo dice. «Tieni il modello in memoria» decide quanto il modello resta caricato dopo la risposta.
 - **L'agenda per il tutor e l'Assistente**: vedono gli impegni fino a un orizzonte regolabile (di base 90 giorni) e tutti gli eventi di un esame nominato; per i piani di studio usano gli spazi liberi calcolati dall'app (fasce di studio, giorni liberi, ore massime al giorno in Impostazioni → Studio) e il carico degli altri esami. Prima di aggiungere un evento proposto l'app controlla le sovrapposizioni e suggerisce il primo spazio libero; «Ripianifica lo studio» nell'Agenda sposta le sessioni saltate con un'anteprima e si può annullare. Il tutor e l'Assistente possono anche **proporre di eliminare** eventi (es. «elimina le lezioni di Analisi di gennaio»): l'app trova gli eventi e mostra una scheda con l'elenco da spuntare, e non si cancella niente senza il tuo clic (al massimo 100 per proposta, tutto nel cestino).
 
+- **Piani di studio su più esami**: l'Assistente della pagina principale conosce argomenti e materiali di tutti gli esami. Con «Prepara gli indici» (Impostazioni) l'app crea per ogni materiale un indice leggero (pagine, sezioni, argomenti, ore stimate), senza AI e una volta sola; volendo, «Migliora gli indici con l'AI» (spento di base) li arricchisce con un modello a scelta. L'Assistente usa gli indici, non i PDF interi, e dice quali materiali ha considerato. Gli indici non finiscono nei backup scaricati: si rifanno.
 - **Dal telefono**: interfaccia pensata anche per schermi piccoli (fino a 320 px di larghezza), accesso dalla rete di casa solo con il PIN.
 
 Inoltre: quiz e flashcard (salvabili come schede), export in PDF, timer di studio, temi chiaro e scuro con stile delle icone Opaco o Vetro, galleria di sfondi, backup automatici giornalieri, cestino recuperabile, installabile come app (PWA).
@@ -197,6 +198,7 @@ db.py          database SQLite, backup, export e import
 ai.py          Claude Code, API Anthropic, Ollama, Gemini; prompt di assistente e tutor, modello per attività, modello di riserva
 gemini.py      Google Gemini con la chiave API dell'utente: elenco dei modelli, prova della chiave, risposte a pezzi, errori
 modelli_locali.py  Ollama: modelli installati, capacità (visione, ragionamento), contesto per modello e RAM
+indici.py      indici dei materiali per l'Assistente: estrazione senza AI, coda in background, riassunto facoltativo con l'AI
 pdftesto.py    testo dei PDF per i modelli locali (PDFKit su macOS), con i numeri di pagina e le scansioni riconosciute
 agenda_ai.py   l'agenda per il tutor e l'Assistente: orizzonte, spazi liberi, carico degli esami, sovrapposizioni, ripianifica
 pdf.py         export PDF tramite Chrome senza interfaccia

@@ -68,6 +68,11 @@ Prova solo quello che hai:
 - [ ] **PDF con Ollama (pypdf).** Allega un PDF di testo a una chat con un modello locale: il modello ne vede il testo.
       Un PDF con password: dice «protetto». Un PDF scansionato (solo immagini): dice che non c'è testo.
       Se l'installazione di `pypdf` fosse fallita, l'app lo dice e il resto funziona.
+- [ ] **Indici dei materiali (pypdf).** Carica un PDF di testo con i segnalibri, uno di sole immagini (scansione) e uno con password in
+      un esame; Impostazioni → Intelligenza artificiale → «Prepara gli indici»: il primo diventa «pronto» (con pagine e sezioni, le stesse
+      dei segnalibri), la scansione «senza testo», quello con password «protetto». Percorsi con spazi e accenti (cartella dell'utente) vanno
+      bene. Un PDF grande (più di 100 pagine): l'app resta reattiva mentre gli indici si fanno e «Ferma» li ferma. Poi all'Assistente:
+      «Fammi un piano di studio per i miei esami» nomina capitoli e materiali veri, con «Ho usato gli indici di N materiali su M».
 
 ## 6. Laboratori (senza C/C++)
 

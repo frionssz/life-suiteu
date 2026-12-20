@@ -4,6 +4,7 @@ import { $, $$, esc, safeColor, safeUrl, I, modal, toast, confirmBox, debounce, 
 import { PROVIDER_LABEL, loadModels, syncModelUI, gruppiHTML, overrideOf, capacitaLocale } from './ai.js';
 import { widgetPane, montaWidgetPane } from './widgets-impostazioni.js';
 import { studioPane, montaStudioPane } from './studio-impostazioni.js';
+import { montaIndici } from './indici.js';
 
 // ogni tema: nome, colore dello sfondo (tinta unita, vedi app.css) e colore principale
 export const THEMES = {
@@ -102,6 +103,9 @@ function aiPane() {
     ${a.gemini_pagamento ? '' : `<p class="gm-privacy-breve"><b>Gemini e la privacy:</b> con il piano gratuito Google può usare quello che mandi (domande, appunti, allegati, materiali) per migliorare i suoi prodotti; non mandare materiali personali o riservati. Dettagli e link nel riquadro di Gemini, qui sotto.</p>`}
     <div id="s-ai-opts" class="fgrid"></div>
     <div id="s-tasks"></div>
+    <h4>Indici dei materiali</h4>
+    <div class="note">Per organizzare lo studio di più esami, l'Assistente usa un indice di ogni materiale: pagine, sezioni, argomenti e ore di studio stimate. Si ricava dai file sul tuo ${dispositivo()}, uno alla volta in sottofondo, e si aggiorna quando il materiale cambia. Il tutor di un esame continua invece a leggere i materiali interi che spunti.</div>
+    <div id="s-indici"></div>
     <h4>Se il fornitore non è disponibile</h4>
     <div class="fgrid"><label class="f">Prima prova<span id="s-ris-box-0"><select class="in" disabled><option>Carico i modelli…</option></select></span></label>
     <label class="f">Poi prova<span id="s-ris-box-1"><select class="in" disabled><option>Carico i modelli…</option></select></span></label></div>
@@ -287,7 +291,7 @@ export function openSettings(tab = 'generale') {
     pane.innerHTML = { generale, aspetto, widget: widgetPane, ai: aiPane, studio: studioPane, sicurezza, codice, dati, guide }[k]();
     if (k === 'widget') montaWidgetPane(pane);
     if (k === 'studio') montaStudioPane(pane, () => { if (tab === 'studio') { const y = pane.scrollTop; show('studio'); pane.scrollTop = y; } });
-    if (k === 'ai') { $('#s-ai-opts', pane).innerHTML = aiOpts(); showTasks(pane); }
+    if (k === 'ai') { $('#s-ai-opts', pane).innerHTML = aiOpts(); showTasks(pane); montaIndici($('#s-indici', pane)); }
     if (k === 'dati') { loadTrash(); loadBackups(); }
     if (k === 'aspetto') fillThumbs();
   };

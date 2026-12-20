@@ -162,6 +162,14 @@ CREATE TABLE IF NOT EXISTS borsa_cache (chiave TEXT PRIMARY KEY, aggiornato REAL
 -- utilizzo (widget «Utilizzo» della Suite): i minuti al giorno con la Life SuiteU aperta e usata. ultimo = l'ultimo minuto
 -- contato (minuti dal 1970, ora del server): ogni minuto dell'orologio vale una volta sola, anche con più schede o dispositivi
 CREATE TABLE IF NOT EXISTS uso_giorni (giorno TEXT PRIMARY KEY, minuti INTEGER NOT NULL DEFAULT 0, ultimo INTEGER);
+-- indici dei materiali (indici.py): dati RICAVATI dai file (pagine, sezioni, argomenti, ore stimate), per l'Assistente. Non
+-- entrano nell'esportazione né nei backup scaricati e si rifanno dai file: stato «attesa» = da fare (è la coda del lavoro in
+-- sottofondo), poi pronto | senza_testo | protetto | troppo_grande | errore. stored e sha dicono a quale versione del file
+-- si riferiscono: se il materiale cambia, l'indice non vale più
+CREATE TABLE IF NOT EXISTS materiali_indice (material_id TEXT PRIMARY KEY, stato TEXT NOT NULL DEFAULT 'attesa', stored TEXT,
+  sha TEXT, pagine INTEGER, sezioni TEXT, argomenti TEXT, riassunto TEXT, ore_stima REAL, metodo TEXT, modello TEXT,
+  dettaglio TEXT, aggiornato TEXT);
+CREATE INDEX IF NOT EXISTS ix_indice_stato ON materiali_indice(stato);
 """
 
 # Funzioni facoltative di un esame, salvate nella colonna courses.features. Restano solo queste chiavi, con valori
@@ -551,6 +559,8 @@ def insert(table, data, rid=None, keep_ts=False):
     cols = ",".join(d)
     with tx():
         conn().execute(f"INSERT OR REPLACE INTO {table} ({cols}) VALUES ({','.join('?' * len(d))})", list(d.values()))
+        if table == "materials" and not keep_ts:       # un materiale nuovo: l'indice si prepara in sottofondo (indici.py)
+            conn().execute("INSERT OR IGNORE INTO materiali_indice (material_id, stato) VALUES (?, 'attesa')", (d["id"],))
     return get_row(table, d["id"])
 
 
@@ -658,6 +668,9 @@ DEFAULT_SETTINGS = {
     "memoria": {"nuove_al_giorno": 20, "ritenzione": 0.9, "max_intervallo": 365},
     # la Suite a widget (clean_widgets): un elenco per il Mac e uno per il telefono; None = il layout predefinito
     "widgets": {"mac": None, "telefono": None},
+    # gli indici dei materiali (indici.py): migliora_ai = riassunti e argomenti scritti dall'AI (spento di base: il testo dei
+    # materiali va al fornitore scelto per l'attività «Indici dei materiali»); pausa = «Ferma» (resta anche dopo il riavvio)
+    "indici": {"migliora_ai": False, "pausa": False},
     # widget di borsa (borsa.py): la chiave di Twelve Data (mai mandata alla pagina) e Yahoo Finance, interfaccia non
     # ufficiale: spenta di base, accesa solo dall'utente (o da migra_borsa per chi la usava già)
     "borsa": {"twelvedata_key": "", "yahoo": False},
@@ -729,10 +742,10 @@ AI_MODELLI = ("opus", "sonnet", "haiku", "fable")
 AI_SFORZI = ("low", "medium", "high")
 AI_ATTIVITA = {"tutor": "Chat del tutor", "dispensa": "Dispensa PDF", "quiz": "Quiz", "flashcards": "Flashcard",
                "mappe": "Mappe concettuali", "assistente": "Assistente AI",
-               "argomenti": "Argomenti suggeriti e altre generazioni"}
+               "argomenti": "Argomenti suggeriti e altre generazioni", "indici": "Indici dei materiali"}
 AI_PREDEFINITI = {"dispensa": ("sonnet", "high"), "tutor": ("sonnet", "medium"), "quiz": ("sonnet", "medium"),
                   "mappe": ("sonnet", "low"), "flashcards": ("haiku", "low"), "assistente": ("haiku", "low"),
-                  "argomenti": ("haiku", "low")}
+                  "argomenti": ("haiku", "low"), "indici": ("haiku", "low")}
 
 
 # il fornitore di ogni attività (dal 7 dicembre 2026): Claude Code, API Anthropic o un modello di Ollama. Una scelta senza
@@ -741,7 +754,7 @@ AI_FORNITORI = ("claude_code", "anthropic", "ollama", "gemini")
 # il ragionamento dei modelli locali che lo sanno fare («thinking» di Ollama): acceso dove serve pensare (spiegazioni,
 # esercizi di matematica e fisica, quiz, dispense), spento dove conta la velocità. Ogni riga locale lo può cambiare («think»)
 AI_RAGIONA = {"tutor": True, "dispensa": True, "quiz": True, "flashcards": False, "mappe": False, "assistente": False,
-              "argomenti": False}
+              "argomenti": False, "indici": False}
 OLLAMA_NOME = re.compile(r"[A-Za-z0-9][\w.\-:/]{0,99}")
 GEMINI_NOME = re.compile(r"[a-z0-9][a-z0-9.\-]{0,79}")      # come gemini.NOME_RE: «gemini-3.8-flash»
 
@@ -909,6 +922,15 @@ def clean_general(key, v, cur=None):
             out["lan"] = v["lan"] is True
         return out
     raise ValueError("Impostazione sconosciuta")
+
+
+def clean_indici(v, cur=None):
+    """Le impostazioni degli indici dei materiali: solo due interruttori. Dal file di un'esportazione non arrivano mai
+    (migliora_ai manda il testo dei materiali al fornitore: si accende solo qui)."""
+    if not isinstance(v, dict):
+        raise ValueError("Impostazioni degli indici non valide")
+    base = cur if isinstance(cur, dict) else DEFAULT_SETTINGS["indici"]
+    return {k: (v[k] if isinstance(v.get(k), bool) else base.get(k) is True) for k in ("migliora_ai", "pausa")}
 
 
 def set_setting(key, value):
@@ -1448,6 +1470,7 @@ def soft_delete(table, rid):
             c.execute(f"DELETE FROM {t} WHERE id=?", (r["id"],))
         for rl in relink:
             c.execute(f"UPDATE {rl['table']} SET {rl['col']}=NULL WHERE {rl['col']}=?", (rl["value"],))
+        togli_indici([r["id"] for t, r in rows if t == "materials"])
         if table == "courses":
             c.execute("DELETE FROM chats WHERE scope=?", (f"course:{rid}",))
         if table == "conversations":
@@ -1458,6 +1481,20 @@ def soft_delete(table, rid):
         import memoria
         memoria.sync_mentions(*[r["title"] for t, r in rows if t == "cards"])
     return tid
+
+
+def togli_indici(ids):
+    """L'indice (dato ricavato) dei materiali indicati sparisce: eliminati o con un file nuovo non vale più. Dentro tx()."""
+    ids = list(ids)
+    for i in range(0, len(ids), 400):
+        parte = ids[i:i + 400]
+        conn().execute(f"DELETE FROM materiali_indice WHERE material_id IN ({','.join('?' * len(parte))})", parte)
+
+
+def accoda_indici(ids):
+    """I materiali indicati (es. tornati dal cestino) si indicizzano di nuovo in sottofondo. Dentro tx()."""
+    for i in ids:
+        conn().execute("INSERT OR IGNORE INTO materiali_indice (material_id, stato) VALUES (?, 'attesa')", (i,))
 
 
 _MESI = ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"]
@@ -1504,7 +1541,11 @@ def replace_stored(mid, stored, size, mime=None, sha=None, filename=None):
             upd["mime"] = mime
         if filename:
             upd["filename"] = filename
-        return update("materials", mid, upd), tid
+        riga = update("materials", mid, upd)
+        with tx():                    # il file è un altro: l'indice di prima non vale più, se ne prepara uno nuovo
+            togli_indici([mid])
+            accoda_indici([mid])
+        return riga, tid
 
 
 # ---------- impronte dei file (doppioni al caricamento) ----------
@@ -1803,6 +1844,7 @@ def restore_trash(tid):
             # i messaggi tornano nella loro conversazione (quelli di prima della cronologia: in una conversazione nuova)
             _chats_tornano(c, p.get("chats", []))
             c.execute("DELETE FROM trash WHERE id=?", (tid,))
+            accoda_indici([item["data"]["id"] for item in p.get("rows", []) if item["table"] == "materials"])
             # schede tornate: i loro [[Titolo]] e quelli delle schede che le citano si ricollegano, e tornano i
             # collegamenti fatti a mano che aspettavano proprio loro
             back = [item["data"]["id"] for item in p.get("rows", []) if item["table"] == "cards"]
@@ -2052,6 +2094,10 @@ def _ripulisci(path, chiavi=False):
         b.execute("PRAGMA secure_delete=ON")
         b.execute("DELETE FROM sessions")
         if chiavi:
+            try:                                              # dati ricavati: si rifanno dai file, non viaggiano nei backup scaricati
+                b.execute("DELETE FROM materiali_indice")
+            except sqlite3.OperationalError:                   # un backup di prima di questa tabella non ce l'ha
+                pass
             b.executemany("DELETE FROM settings WHERE key=?", [(k,) for k in SEGRETI_INTERI])
             for k, campi in SEGRETI.items():
                 r = b.execute("SELECT value FROM settings WHERE key=?", (k,)).fetchone()
@@ -2282,6 +2328,9 @@ def restore_backup(name, esito=None):
         conn().commit()
     init()  # ricrea eventuali tabelle/colonne più recenti del backup
     with tx():
+        # gli indici del backup si riferiscono ai materiali di quel momento: quelli che non ci sono più si tolgono (il resto
+        # si controlla da solo, con l'impronta del file, quando serve)
+        conn().execute("DELETE FROM materiali_indice WHERE material_id NOT IN (SELECT id FROM materials)")
         for k, v in keep.items():
             if v is None:
                 conn().execute("DELETE FROM settings WHERE key=?", (k,))
@@ -2368,7 +2417,7 @@ def import_all(data, mode="merge"):
         # «Unisci»: dal file arrivano solo i messaggi delle conversazioni che qui non ci sono ancora (niente doppioni)
         gia = {r[0] for r in c.execute("SELECT id FROM conversations")} if mode != "replace" else set()
         if mode == "replace":
-            for t in EXPORT_TABLES + ["daylog", "chats"]:
+            for t in EXPORT_TABLES + ["daylog", "chats", "materiali_indice"]:
                 c.execute(f"DELETE FROM {t}")
             # l'utilizzo si sostituisce solo se il file lo contiene: un'esportazione di prima non lo cancella
             if isinstance(data.get("uso"), list):

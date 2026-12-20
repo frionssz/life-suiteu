@@ -13,6 +13,7 @@ import { molCfg, molOf, molCardHTML, molStageHTML, onMolSet, molMount, molPick, 
 import { codeCfg, codeOf, codeCardHTML, codeStageHTML, onCodeSet, codeMount, apriCodice, isCodeFile, codeOpenFile, codeOpenBlock, apriProgramma, mieiProgrammi, allegatoCodice, codeHooks, guidaDoc } from '../codelab.js';
 import { fisCfg, fisOf, fisCardHTML, fisStageHTML, fisLatoHTML, fisLato, fisMount, fisPick, fisEsempio, fisLibreria, fisStageOn, onFisSet, isFisFile, fisOpenFile, fisHooks, ICONA_FISICA } from '../fislab.js';
 import { labVisibile, mostraLab } from '../labsel.js';
+import { rigaIndiciHTML, montaRigaIndici } from '../indici.js';
 // il secondo cervello: la scheda «Schede» dell'esame, «Salva come scheda» nel tutor, nei quiz e nelle flashcard
 import { memOn, summaryOf, toDoOf, cardListHTML, mountCardList, mountCardStats, saveCards, flashToCard, proposeCard, mapToCards } from '../memoria.js';
 // un circuito salvato (.circuito.svg), una molecola (.molecola.svg) o un file di codice (.py, .c, .cpp…) si riaprono nel
@@ -189,6 +190,7 @@ function materialsTab(c) {
   const mats = S.materials.filter(m => m.course_id === c.id).sort((a, b) => b.created_at.localeCompare(a.created_at));
   const nf = foldersOf(c.id).length;
   return `<div class="scope-note" style="--c:${courseColor(c)}">${I.archive}<span>Materiali di <b>${esc(c.name)}</b> · ${mats.length} file${nf ? ` in ${nf} cartell${nf === 1 ? 'a' : 'e'}` : ''}. Ogni esame ha i suoi materiali: quelli caricati qui non compaiono negli altri esami.</span></div>
+    ${rigaIndiciHTML(c.id)}
     ${molOf(c) ? molShelfHTML(c) : ''}
     <div class="row"><span class="muted" style="font-size:12px">Collega i nuovi file a:</span><select class="in" id="uptopic" style="width:auto;max-width:min(340px,100%)">${topicOpts(c.id, st.uploadTopic)}</select>
       <span style="flex:1"></span><button class="btn ghost sm" data-newfolder>${I.folderPlus} Nuova cartella</button><button class="btn ghost sm" data-pickdir>${I.folder} Carica una cartella</button></div>
@@ -348,6 +350,7 @@ export function render(view) {
     if ($('.lab-stage[data-lab="fis"]', view)) fisMount(c);
     if ($('.lab-stage[data-lab="code"]', view)) codeMount(c);
   }
+  if (st.tab === 'materiali') montaRigaIndici(view);
   if (st.tab === 'mappe' && st.mapId) mountMap();
   if (st.tab === 'schede') { mountCardStats($('[data-skstats]', view), c.id); mountCardList($('[data-sklist]', view), { courseId: c.id }); }
 }

@@ -2,6 +2,7 @@
 import { S, api, db, changed, onChange, saveSettings, convAperte, dispositivo, catColor } from './store.js';
 import { $, esc, I, md, toast, today, fmtShort, parse, debounce, modal, confirmBox } from './util.js';
 import { eliminaEventi } from './selezione.js';
+import { offertaIndiciHTML, montaOffertaIndici } from './indici.js';
 import { hydrate, releasePlots } from './visual.js';
 import { splitDoc, docHTML, makePdf, fillDocRead } from './dispensa.js';
 import { MAX_ALLEGATI, prepara, carica, anteprimeHTML, allegatiMsgHTML, apriAllegato, salvaNeiMateriali } from './allegati.js';
@@ -715,7 +716,7 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
     if (!history.length) { releasePlots(box); box.innerHTML = ''; }
     history.push({ role: 'user', content: text, attachments: caricati }); bubble('user', text, '', '', caricati);
     const out = bubble('assistant', ''); out.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>'; scrollEnd();
-    let acc = '', fine = false, rifai = null, pensato = '', avviso = '';
+    let acc = '', fine = false, rifai = null, pensato = '', avviso = '', offerta = null;    // offerta: mancano indici dei materiali (evento «indici»)
     // il riquadro del ragionamento resta aperto se l'hai aperto tu, anche mentre la risposta si ridisegna
     const think = live => pensieroHTML(pensato, { live, aperto: !!out.querySelector('.msg-think')?.open });
     const disegnaLive = () => {
@@ -772,6 +773,7 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
             richiediDisegno();
           }
           if (ev.model) usato = ev.model;
+          if (ev.t === 'indici') offerta = ev;
           if (ev.t === 'riserva' && !acc) { avviso = `<div class="msg-model riserva">${esc(ev.model)}</div>`; disegnaLive(); }
           if (ev.t === 'error') { nata(ev); rifai = ev.rifai || null; if (ev.status) { S.ai = ev.status; changed('ai'); } throw new Error(ev.msg); }
           if (ev.t === 'done') { fine = true; nata(ev); if (ev.status) { S.ai = ev.status; changed('ai'); } }
@@ -783,6 +785,7 @@ export function createChat(root, { scope, chips = [], placeholder = 'Scrivi un m
       const done = assistantHTML(acc, { courseId, fresh: true });
       out.innerHTML = think(false) + done.html; collega(out, done, courseId);
       hydrate(out, { courseId }); tools(out, acc); etichetta(out, usato);
+      if (offerta) { out.insertAdjacentHTML('beforeend', offertaIndiciHTML(offerta)); montaOffertaIndici(out, offerta); }
       history.push({ role: 'assistant', content: acc, model: usato });
       onHistory(history.length);
       // la dispensa appena scritta (e chiusa: arrivata tutta) diventa subito un PDF tra i materiali dell'esame

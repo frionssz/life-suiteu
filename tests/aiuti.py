@@ -564,9 +564,10 @@ def errore_gemini(stato, status, messaggio, dettagli=()):
 
 
 # ------------------------------------------------------------------------------------------------ PDF finti
-def pdf_di_prova(pagine):
+def pdf_di_prova(pagine, segnalibri=None):
     """Un PDF piccolo e valido, una pagina per elemento: una stringa = una pagina con quel testo (Helvetica), None = una
-    pagina con solo un rettangolo disegnato (come una scansione: nessun testo da estrarre)."""
+    pagina con solo un rettangolo disegnato (come una scansione: nessun testo da estrarre). segnalibri = [(titolo, pagina da 1)]:
+    l'indice del PDF (livello unico)."""
     oggetti = ["<< /Type /Catalog /Pages 2 0 R >>", None, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
     figli = []
     for t in pagine:
@@ -582,6 +583,16 @@ def pdf_di_prova(pagine):
                        f"/Contents {n_flusso} 0 R >>")
         figli.append(f"{len(oggetti)} 0 R")
     oggetti[1] = f"<< /Type /Pages /Kids [{' '.join(figli)}] /Count {len(figli)} >>"
+    if segnalibri:
+        radice = len(oggetti) + 1
+        voci = [radice + 1 + i for i in range(len(segnalibri))]
+        oggetti[0] = f"<< /Type /Catalog /Pages 2 0 R /Outlines {radice} 0 R >>"
+        oggetti.append(f"<< /Type /Outlines /First {voci[0]} 0 R /Last {voci[-1]} 0 R /Count {len(voci)} >>")
+        for i, (titolo, pag) in enumerate(segnalibri):
+            t = titolo.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            ref = figli[min(max(pag, 1), len(figli)) - 1]
+            oggetti.append(f"<< /Title ({t}) /Parent {radice} 0 R /Dest [{ref} /Fit]"
+                           + (f" /Prev {voci[i - 1]} 0 R" if i else "") + (f" /Next {voci[i + 1]} 0 R" if i + 1 < len(voci) else "") + " >>")
     out, pos = b"%PDF-1.4\n", []
     for i, o in enumerate(oggetti, 1):
         pos.append(len(out))

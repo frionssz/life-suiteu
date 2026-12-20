@@ -18,6 +18,7 @@ import piattaforma
 
 QUI = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(QUI, "strumenti", "pdf-testo.js")
+SCRIPT_INDICE = os.path.join(QUI, "strumenti", "pdf-indice.js")      # pagine, segnalibri e testo a blocchi (gli indici dei materiali)
 MAX_CARATTERI = 400_000      # oltre, il testo si tronca (il taglio per il contesto del modello viene dopo, in ai.py)
 MIN_CARATTERI_PAGINA = 20    # una pagina con meno caratteri di così non ha testo (es. solo una figura o una scansione)
 _RICORDATI = {}              # (percorso, mtime, dimensione) → risultato
@@ -141,3 +142,100 @@ def testo(percorso):
     if len(out) > MAX_CARATTERI:
         out = out[:MAX_CARATTERI] + "\n[…il resto del PDF è stato tagliato…]"
     return out, None
+
+
+# ---------------------------------------------------------------- struttura e testo a blocchi (gli indici dei materiali, indici.py)
+# Non ricordano niente e non caricano in memoria tutto il testo: un PDF di 1000 pagine si legge a blocchi di poche pagine.
+SEGNALIBRI_MAX = 400
+_SCRIPT_PYPDF_BLOCCHI = r"""
+import json, sys
+def fine(d):
+    sys.stdout.write(json.dumps(d))
+    sys.exit(0)
+try:
+    from pypdf import PdfReader
+except ImportError:
+    fine({"errore": "non disponibile"})
+try:
+    r = PdfReader(sys.argv[1], strict=False)
+    if r.is_encrypted:
+        try:
+            ok = r.decrypt("")
+        except Exception:
+            ok = 0
+        if not ok:
+            fine({"errore": "protetto"})
+    n = len(r.pages)
+    if sys.argv[2] == "info":
+        out = []
+        def visita(lista, livello):
+            for x in lista:
+                if len(out) >= 400:
+                    return
+                if isinstance(x, list):
+                    if livello < 3:
+                        visita(x, livello + 1)
+                    continue
+                try:
+                    p = r.get_destination_page_number(x) + 1
+                except Exception:
+                    p = None
+                out.append({"t": str(getattr(x, "title", "") or ""), "p": p, "l": livello})
+        try:
+            visita(r.outline, 0)
+        except Exception:
+            pass
+        fine({"pagine": n, "segnalibri": out})
+    da, a = max(1, int(sys.argv[3])), min(n, int(sys.argv[4]))
+    pagine = []
+    for i in range(da - 1, a):
+        try:
+            pagine.append(r.pages[i].extract_text() or "")
+        except Exception:
+            pagine.append("")
+    fine({"pagine": pagine})
+except Exception:
+    fine({"errore": "illeggibile"})
+"""
+
+
+def _json(cmd, timeout):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        d = json.loads(p.stdout or "{}")
+        return d if isinstance(d, dict) and (d.get("errore") or "pagine" in d) else {"errore": "illeggibile"}
+    except subprocess.TimeoutExpired:
+        return {"errore": "tempo scaduto"}
+    except (OSError, ValueError):
+        return {"errore": "illeggibile"}
+
+
+def _blocchi(percorso, args, timeout):
+    """Il JSON di pdf-indice.js (PDFKit, su macOS) o dello script di pypdf (Windows, Linux e riserva su macOS)."""
+    out = None
+    if _pdfkit_ok() and os.path.exists(SCRIPT_INDICE):
+        out = _json(["osascript", "-l", "JavaScript", SCRIPT_INDICE, percorso, *args], timeout)
+    if (out is None or out.get("errore") in ("non disponibile", "illeggibile")) and _pypdf_ok():
+        altro = _json([piattaforma.python_console(), "-I", "-c", _SCRIPT_PYPDF_BLOCCHI, percorso, *args], timeout)
+        if out is None or not altro.get("errore") or altro["errore"] == "protetto":
+            out = altro
+    return out or {"errore": "non disponibile"}
+
+
+def struttura(percorso, timeout=60):
+    """{"pagine": N, "segnalibri": [{"t": titolo, "p": pagina da 1 o None, "l": livello da 0}], "errore": None}, oppure
+    {"pagine": 0, "segnalibri": [], "errore": "protetto" | "illeggibile" | "non disponibile" | "tempo scaduto"}."""
+    d = _blocchi(percorso, ["info"], timeout)
+    if d.get("errore"):
+        return {"pagine": 0, "segnalibri": [], "errore": d["errore"]}
+    segn = [{"t": str(x.get("t") or ""), "p": x["p"] if isinstance(x.get("p"), int) else None, "l": int(x.get("l") or 0)}
+            for x in (d.get("segnalibri") or [])[:SEGNALIBRI_MAX] if isinstance(x, dict)]
+    return {"pagine": int(d.get("pagine") or 0), "segnalibri": segn, "errore": None}
+
+
+def intervallo(percorso, da, a, timeout=60):
+    """{"pagine": [testo delle pagine da…a (da 1, estremi compresi)], "errore": None} oppure con un errore come struttura()."""
+    d = _blocchi(percorso, ["testo", str(int(da)), str(int(a))], timeout)
+    if d.get("errore"):
+        return {"pagine": [], "errore": d["errore"]}
+    return {"pagine": [str(x) for x in d.get("pagine") or []], "errore": None}

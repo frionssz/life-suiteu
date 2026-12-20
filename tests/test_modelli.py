@@ -10,7 +10,7 @@ import db
 
 PREDEFINITI = {"dispensa": ("sonnet", "high"), "tutor": ("sonnet", "medium"), "quiz": ("sonnet", "medium"),
                "mappe": ("sonnet", "low"), "flashcards": ("haiku", "low"), "assistente": ("haiku", "low"),
-               "argomenti": ("haiku", "low")}
+               "argomenti": ("haiku", "low"), "indici": ("haiku", "low")}
 
 
 class Risolvi(unittest.TestCase):

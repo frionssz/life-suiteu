@@ -13,6 +13,7 @@ import ai
 import coderun
 import db
 import gemini
+import indici
 import memoria
 import borsa
 import palazzi
@@ -686,6 +687,29 @@ class Handler(BaseHTTPRequestHandler):
             out["memoria"] = memoria.summary()
             return self.send_json(200, out)
 
+        # gli indici dei materiali (indici.py): lo stato, «Prepara gli indici», «Ferma» e «Riprendi». Il lavoro è in sottofondo
+        if head == "indici":
+            if parts[1:] == [] and method == "GET":
+                return self.send_json(200, indici.stato())
+            if parts[1:] == ["avvia"] and method == "POST":
+                b = self.body_json(limit=4096)
+                corso = b.get("course_id") if isinstance(b, dict) else None
+                corso = corso if isinstance(corso, str) and db.get_row("courses", corso) else None
+                n = indici.prepara(corso)
+                indici.riprendi()                  # chi preme «Prepara» vuole che parta: toglie anche la pausa
+                indici.avvia_lavoratore()
+                return self.send_json(200, {"in_coda": n, **indici.stato()})
+            if parts[1:] == ["ferma"] and method == "POST":
+                self.body_json(limit=1024)
+                indici.ferma()
+                return self.send_json(200, indici.stato())
+            if parts[1:] == ["riprendi"] and method == "POST":
+                self.body_json(limit=1024)
+                indici.riprendi()
+                indici.avvia_lavoratore()
+                return self.send_json(200, indici.stato())
+            return self.err(404, "Non trovato")
+
         # le proposte «evento» dell'AI controllate contro l'agenda e tra loro, con il primo spazio libero (agenda_ai)
         if head == "agenda" and len(parts) == 2 and parts[1] == "controlla" and method == "POST":
             b = self.body_json(limit=256 * 1024)
@@ -800,6 +824,10 @@ class Handler(BaseHTTPRequestHandler):
                 db.set_setting("studio", agenda_ai.pulisci_studio({**db.get_settings()["studio"], **b["studio"]}))
             if isinstance(b.get("memoria"), dict):
                 db.set_setting("memoria", memoria.clean_settings({**memoria.settings(), **b["memoria"]}))
+            if isinstance(b.get("indici"), dict):      # solo «Migliora gli indici con l'AI»: la pausa ha le sue rotte
+                cur = db.get_settings()["indici"]
+                db.set_setting("indici", db.clean_indici({**cur, "migliora_ai": b["indici"].get("migliora_ai", cur.get("migliora_ai"))}, cur))
+                indici.sveglia()
             if isinstance(b.get("ai"), dict):
                 cur = db.get_settings()["ai"]
                 new = dict(b["ai"])
@@ -1732,22 +1760,28 @@ class Handler(BaseHTTPRequestHandler):
                 return self.err(404, "La conversazione non c'è più (forse è nel cestino): aprine un'altra o iniziane una nuova")
             if conv["scope"] != scope:
                 return self.err(400, "La conversazione non è di questo tutor")
+        # l'attività si riconosce dal percorso: la chat dell'assistente, quella del tutor, e per il tutor le richieste che
+        # la pagina segna come «dispensa» o «argomenti» (pulsante Dispensa PDF, Suggerisci gli argomenti). Si decide prima del
+        # contesto: la grandezza del blocco degli esami dell'Assistente dipende dal modello (un modello locale ha meno spazio)
+        task = "assistente" if scope == "global" else b.get("task") if b.get("task") in ("dispensa", "argomenti") else "tutor"
+        res = ai.resolve(task, b.get("model") if isinstance(b.get("model"), dict) else None)
+        nota_esami, dati_indici = "", None
         if scope.startswith("course:"):
             system, mats = ai.course_context(scope.split(":", 1)[1], b.get("material_ids") or [], message=message)
             snapshot = ""
         else:
             # lo stato di oggi riletto adesso dal database: prevale su ciò che dice la conversazione salvata
-            system, mats, snapshot = ai.global_context(message), [], ai.today_snapshot()
+            esami = indici.testo_esami(ai.budget_assistente(res))
+            # gli indici dei materiali (fase 3) solo per piani e domande su più esami o sui materiali: il tutor di un esame non li usa
+            dati_indici = indici.testo_indici(ai.budget_indici(res), message) if indici.vuole_indici(message) else None
+            system, mats, snapshot = ai.global_context(message, esami=esami, dati_indici=dati_indici), [], ai.today_snapshot()
+            nota_esami = indici.nota_taglio(esami) if indici.riguarda_esami(message) else ""
         # il contesto: solo i messaggi di QUESTA conversazione, con il tetto di caratteri di trim_history. Gli allegati dei
         # messaggi di prima non tornano: l'AI legge solo che c'erano
         vecchi = [{**h, "content": h["content"] + ("\n" + ai.nota_allegati(h["attachments"]) if h.get("attachments") else "")}
                   for h in (db.conv_messages(conv["id"], 20) if conv else [])]
         history = ai.trim_history(vecchi)
         mats = list(mats) + [ai.allegato_come_materiale(r) for r in allegati]
-        # l'attività si riconosce dal percorso: la chat dell'assistente, quella del tutor, e per il tutor le richieste che
-        # la pagina segna come «dispensa» o «argomenti» (pulsante Dispensa PDF, Suggerisci gli argomenti)
-        task = "assistente" if scope == "global" else b.get("task") if b.get("task") in ("dispensa", "argomenti") else "tutor"
-        res = ai.resolve(task, b.get("model") if isinstance(b.get("model"), dict) else None)
         # un modello di Ollama: le immagini solo se le legge, i PDF se se ne estrae il testo; Gemini: niente GIF, PDF
         # protetti o oltre le 1000 pagine, e tutti insieme entro il limite della richiesta. Meglio dirlo prima che
         # ignorarli in silenzio (o ricevere un errore di Google)
@@ -1792,9 +1826,17 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             emit({"t": "start", "conversation_id": conv["id"] if conv else None, "model": res["label"], "task": res["task"]})
+            if dati_indici and dati_indici["mancanti"]:     # mancano indici: la pagina offre «Prepara gli indici» (mai da sola)
+                emit({"t": "indici", "mancanti": dati_indici["mancanti"], "esami": dati_indici["mancanti_corsi"]})
             for piece in gen:
                 parts.append(piece)
                 emit({"t": "delta", "text": piece})
+            nota_indici = indici.nota_indici(dati_indici) if dati_indici else ""
+            for nota in (nota_esami, nota_indici):    # cosa è stato tagliato e quali indici sono stati usati: lo dice anche l'app
+                if nota and parts:
+                    piece = f"\n\n_({nota})_"
+                    parts.append(piece)
+                    emit({"t": "delta", "text": piece})
             full = "".join(parts).strip()
             cid = salva(full)
             emit({"t": "done", "status": ai.status(), "conversation_id": cid, "title": conv["title"],
@@ -2013,6 +2055,7 @@ def main():
     threading.Thread(target=backup_loop, daemon=True).start()
     threading.Thread(target=controllo_file_loop, daemon=True).start()
     threading.Thread(target=hash_loop, daemon=True).start()
+    indici.avvia_lavoratore()          # gli indici dei materiali, un file alla volta, in sottofondo (parte dopo qualche secondo)
     threading.Thread(target=dopo_l_avvio, daemon=True).start()
     ip = lan_ip()
     print("\n  ✦ Life SuiteU è attiva", flush=True)
